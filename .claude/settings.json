@@ -35,6 +35,8 @@
       "Read(~/.config/google-chrome/**)",
       "Read(~/.config/ccswitch/**)",
       "Read(~/.local/share/ccswitch/**)",
+      "Read(~/.config/agentctl/**)",
+      "Read(~/.local/share/agentctl/**)",
       "Bash(git commit:*)",
       "Bash(git push:*)",
       "Bash(git reset:*)",
