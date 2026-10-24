@@ -4,9 +4,12 @@
 
 # agent tooling
 strix_runs/
-graphify-out/cache/
+graphify-out/
 
 # local
 .env
 *.local.toml
 .claude/settings.local.json
+
+# private: any top-level directory with the ___ prefix (e.g. ___specs — spec and ADR, own private repo)
+/___*/
