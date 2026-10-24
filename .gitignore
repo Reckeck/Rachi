@@ -1,0 +1,12 @@
+# build
+/tools/target/
+/target/
+
+# agent tooling
+strix_runs/
+graphify-out/cache/
+
+# local
+.env
+*.local.toml
+.claude/settings.local.json
