@@ -1,0 +1,24 @@
+# Дистрибутив-хост: Fedora. Формат — см. ../README.md
+# Статус planned: кода нет, caps не объявляются.
+id = "fedora"
+name = "Fedora"
+status = "planned"
+
+[packages]
+manager = "dnf"
+format = "rpm"
+# AUR отсутствует; его место занимает COPR.
+# Карта имён обязательна: соглашения об именах другие.
+map_required = true
+
+[boot]
+# Своя цепочка загрузки и свой initramfs: наша не переносится.
+loader = "own"
+initramfs = "own"
+
+[system]
+init = "systemd"
+# Хуков менеджера пакетов в нашем виде нет — нужен другой механизм события.
+post_change = "undecided"
+# Обязательный контроль доступа включён: системные файлы требуют правильных меток.
+mandatory_access_control = true
