@@ -6,6 +6,9 @@
 strix_runs/
 graphify-out/
 
+# design: PNG-эталоны восстановимы пересъёмкой; в репо только манифест design/exports.toml
+/design/exports/
+
 # local
 .env
 *.local.toml
