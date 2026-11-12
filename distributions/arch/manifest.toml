@@ -1,14 +1,14 @@
-# Дистрибутив-хост: Arch Linux. Формат — см. ../README.md
+# Host distribution: Arch Linux. For the format see ../README.md
 id = "arch"
 name = "Arch Linux"
 status = "supported"
-# Имена пакетов этого дистрибутива считаются каноническими,
-# поэтому карта имён (packages.map.toml) здесь не нужна.
+# This distribution's package names are treated as canonical,
+# so no name map (packages.map.toml) is needed here.
 reference = true
 
 [packages]
 manager = "pacman"
-# Дополнительные источники включаются модулями вида pkg.
+# Additional sources are enabled by modules of kind pkg.
 extra = ["aur", "flatpak", "box", "mise", "oci"]
 
 [boot]
@@ -22,7 +22,7 @@ alternatives = ["lvm-thin"]
 
 [system]
 init = "systemd"
-# Чем система сообщает, что изменилась: отсюда запускается применение конфигов.
+# How the system announces that it changed: this is what triggers config application.
 post_change = "pacman-hook"
 initramfs = "mkinitcpio"
 
@@ -30,8 +30,8 @@ initramfs = "mkinitcpio"
 builder = "archiso"
 profiles = ["rachios", "rachios-server"]
 
-# Возможности. Код и UI спрашивают их, а не id дистрибутива.
-# Список пополняется по мере появления видов модулей.
+# Capabilities. Code and UI ask about these, not about the distribution id.
+# The list grows as new kinds of module appear.
 caps = [
     "pkg.pacman",
     "pkg.aur",

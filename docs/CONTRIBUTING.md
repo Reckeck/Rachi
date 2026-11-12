@@ -1,39 +1,39 @@
-# Как участвовать в RachiOS
+# Contributing to RachiOS
 
-## Перед началом
-- Спецификация и ADR ведутся мейнтейнерами в приватном репозитории. Вопросы по устройству и решениям — в issue.
-- Крупное изменение начинается с issue: сначала договариваемся, потом пишем код.
+## Before you start
+- The specification and the ADRs are kept by the maintainers in a private repository. Questions about how things work and why — open an issue.
+- A large change starts with an issue: we agree first, then write the code.
 
-## Окружение
-- Тулчейн — `mise install` (версии закреплены в `mise.toml`).
-- Разработка в контейнере: `rachi dev shell` (до появления — `distrobox`/`podman` с `archlinux`).
-- Системные вещи (установщик, initramfs, загрузчик, polkit) проверяются только в VM: `mise run vm`, `mise run vmtest -- <сценарий>`.
+## Environment
+- Toolchain: `mise install` (versions are pinned in `mise.toml`).
+- Development in a container: `rachi dev shell` (until it exists — `distrobox`/`podman` with `archlinux`).
+- System-level things (installer, initramfs, bootloader, polkit) are only ever tested in a VM: `mise run vm`, `mise run vmtest -- <scenario>`.
 
 ## VCS: Jujutsu
-Репо colocated (jj + git). Рекомендуемый поток:
+The repository is colocated (jj + git). The recommended flow:
 ```sh
 jj git fetch
 jj new trunk()
-# правки
+# edits
 jj describe -m "feat(installer): ..."
-mise run push        # проверки + push + PR
+mise run push        # checks + push + PR
 ```
-Можно работать и чистым git — CI выполняет те же проверки.
+Plain git works too — CI runs the same checks either way.
 
-## Правила
-- Коммиты — Conventional Commits, подписанные (ssh или gpg), со строкой `Signed-off-by` (DCO, https://developercertificate.org): `git commit -s` или та же строка в конце описания `jj describe`.
-- `--json`, стабильные коды выхода и `--dry-run` — обязательны для новых CLI-команд.
-- Любая логика — с тестами; модель отдельно от I/O. Новый VM-сценарий объявляет `covers`.
-- Никаких секретов, личных данных и реальных логов в коде и фикстурах — только фейковые или обезличенные.
+## Rules
+- Commits follow Conventional Commits, are signed (ssh or gpg), and carry a `Signed-off-by` line (DCO, https://developercertificate.org): `git commit -s`, or the same line at the end of a `jj describe` message.
+- `--json`, stable exit codes and `--dry-run` are mandatory for new CLI commands.
+- Any logic comes with tests; the model stays separate from I/O. A new VM scenario declares `covers`.
+- No secrets, personal data or real logs in code or fixtures — fake or anonymised only.
 
-## PR
-- Один PR — одна задача; стек PR допустим.
-- В описании — ссылка на issue.
-- Зелёные проверки CI (выборочные тесты). Релизы проходят полный гейт.
-- Репозиторий на gitlab.com — зеркало только для чтения, изменения туда не принимаются.
+## Pull requests
+- One pull request, one task; a stack of pull requests is fine.
+- Link the issue in the description.
+- CI checks must be green (selective tests). Releases go through the full gate.
+- The repository on gitlab.com is a read-only mirror; changes are not accepted there.
 
-## Лицензия и происхождение кода
-Код проекта — `MIT OR Apache-2.0` (на выбор получателя). Отправляя вклад, вы подтверждаете [Developer Certificate of Origin](https://developercertificate.org) строкой `Signed-off-by`. Код под GPL/AGPL и другими копилефтными лицензиями не принимается; заимствования под MIT/Apache/BSD — с указанием автора в `THIRD-PARTY.md`.
+## Licence and provenance
+The project's code is `MIT OR Apache-2.0`, at the recipient's choice. By submitting a contribution you certify the [Developer Certificate of Origin](https://developercertificate.org) with a `Signed-off-by` line. Code under GPL/AGPL and other copyleft licences is not accepted; borrowings under MIT/Apache/BSD are accepted with attribution in `THIRD-PARTY.md`.
 
-## Безопасность
-Уязвимости — не в публичных issue, см. [SECURITY.md](../SECURITY.md).
+## Security
+Vulnerabilities do not go in public issues — see [SECURITY.md](../SECURITY.md).

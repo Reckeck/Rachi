@@ -1,21 +1,21 @@
-# themes — системные темы
+# themes — system themes
 
-Каталог системных тем. Каждая тема — подкаталог со своим манифестом; пакет `rachi-themes` раскладывает их в системный каталог тем.
+The system theme catalogue. Each theme is a subdirectory with its own manifest; the `rachi-themes` package lays them out into the system theme directory.
 
 ```
 themes/<id>/
-  manifest.toml     id, имя, автор, лицензия, версия, contract, что переопределяет
-  tokens.json       переопределения токенов — только diff, не снимок всех значений
-  background/       фон или ссылка на него с хэшем
-  preview/          миниатюры для списка тем
+  manifest.toml     id, name, author, licence, version, contract, what it overrides
+  tokens.json       token overrides — a diff only, never a snapshot of every value
+  background/       the background, or a reference to it with a hash
+  preview/          thumbnails for the theme list
 ```
 
-Правила формата:
+Format rules:
 
-- **Только переопределения.** Тема не хранит полный набор токенов: новые токены дизайн-системы приходят из базы, поэтому тема не устаревает от их добавления.
-- **Версия контракта.** `contract` в манифесте — версия пространства токенов, от которой зависит тема. Если она старее системной, тема не загружается и система переключается на тему по умолчанию: чужую тему нельзя починить молча, не зная замысла автора.
-- **Исполняемого кода в теме нет.** Плагины тема только заявляет — ставятся они обычным путём, с правами и подтверждением. Шейдеры помечаются как исполняемый контент и по умолчанию выключены.
-- **Лицензия обязательна.** Обои и шрифты без совместимой лицензии в репозиторий не попадают; гарнитуры тема не приносит.
-- Бинарное содержимое (видео-фоны, крупные обои) в git-историю не кладётся: тема ссылается на файл хэшем.
+- **Overrides only.** A theme does not store the full set of tokens: new design-system tokens arrive from the base, so adding one does not make the theme stale.
+- **Contract version.** `contract` in the manifest is the version of the token space the theme depends on. If it is older than the system's, the theme is not loaded and the system falls back to the default theme: someone else's theme cannot be fixed silently without knowing what its author intended.
+- **A theme contains no executable code.** It can only declare plugins — those are installed the usual way, with permissions and confirmation. Shaders are marked as executable content and are off by default.
+- **A licence is mandatory.** Wallpapers and fonts without a compatible licence do not enter the repository; a theme does not ship typefaces.
+- Binary content (video backgrounds, large wallpapers) is kept out of git history: a theme references the file by hash.
 
-Формат не зависит от места: темы ищутся по списку каталогов (системный, пользовательский `~/.local/share/rachi/themes/`, в dev-режиме — рабочее дерево). Свои темы создаются и проверяются тем же тулингом, что системные, и ставятся из любого репозитория.
+The format does not depend on location: themes are looked up along a list of directories (system, the user's `~/.local/share/rachi/themes/`, and in dev mode the working tree). Your own themes are created and checked with the same tooling as the system ones, and can be installed from any repository.

@@ -1,50 +1,50 @@
-# distributions — настройки дистрибутивов-хостов
+# distributions — host distribution settings
 
-Всё, что специфично для дистрибутива, на котором работает RachiOS: манифест возможностей, рецепты пакетов, профили образа, хуки. Общий код про дистрибутив ничего не знает и спрашивает возможности, а не имя.
+Everything specific to the distribution RachiOS runs on: the capability manifest, package recipes, image profiles, hooks. Shared code knows nothing about the distribution and asks about capabilities rather than about a name.
 
 ```
 distributions/
   README.md
   arch/
-    manifest.toml      идентификатор, статус поддержки, возможности, настройки по умолчанию
-    packaging/         рецепты пакетов, в том числе packaging/modules/
-    iso/               профили образа (rachios, rachios-server)
-    hooks/             хуки системы: mkinitcpio, pacman
+    manifest.toml      identifier, support status, capabilities, defaults
+    packaging/         package recipes, including packaging/modules/
+    iso/               image profiles (rachios, rachios-server)
+    hooks/             system hooks: mkinitcpio, pacman
   cachyos/
-    manifest.toml      base = "arch": наследует всё, кроме репозиториев и ядра
+    manifest.toml      base = "arch": inherits everything but the repositories and the kernel
   fedora/
     manifest.toml
   nixos/
     manifest.toml
 ```
 
-Каждый дистрибутив — каталог с одинаковым набором файлов, поэтому добавление второго — заполнение шаблона, а не изобретение места. Отсутствие обязательного файла — ошибка сборки.
+Every distribution is a directory with the same set of files, so adding a second one is filling in a template rather than inventing a place for it. A missing mandatory file is a build error.
 
-## Статус поддержки
+## Support status
 
-В манифесте — `status`:
+The manifest carries a `status`:
 
-| Статус | Что значит |
+| Status | Meaning |
 |---|---|
-| `supported` | участвует в релизном гейте: все тесты обязательны |
-| `experimental` | собирается и тестируется, но релиз не блокирует |
-| `planned` | только манифест и заготовки; код не обязан работать |
+| `supported` | part of the release gate: all tests are mandatory |
+| `experimental` | built and tested, but does not block a release |
+| `planned` | manifest and stubs only; the code is not required to work |
 
-Сейчас `supported` один — `arch`; `cachyos`, `fedora` и `nixos` — `planned`: у них есть манифест и разбор в спеке, но ни строчки кода и никаких обещаний. Второй поставляемый дистрибутив — это установщик, загрузчик, снапшоты и каналы заново, поэтому появляется он только по решению мейнтейнера, а не «за компанию».
+Right now there is one `supported` distribution, `arch`; `cachyos`, `fedora` and `nixos` are `planned`: they have a manifest and an analysis in the specification, but not a line of code and no promises. A second shipped distribution means the installer, the bootloader, snapshots and channels all over again, so one appears only by a maintainer's decision, never just because it is nearby.
 
-Разбор непоставляемого дистрибутива делается не ради обещания поддержки, а чтобы проверить наши абстракции: заполняя один и тот же список столпов для чужой системы, видно, какие решения случайно оказались арчевыми. Выигрыш достаётся основной версии сразу.
+Analysing a distribution we do not ship is not a promise of support; it is a way to test our abstractions. Filling in the same list of pillars for someone else's system shows which decisions turned out to be Arch-specific by accident. The main version gets the benefit immediately.
 
-## Правила
+## Rules
 
-- **Кода здесь нет.** Реализации живут крейтами в `tools/crates/` рядом со своим видом модуля; в этом каталоге — только данные и рецепты сборки. Иначе Cargo-workspace расползается.
-- **Наследование.** Манифест может указать `base = "<id>"` и переопределить только отличия — для производных дистрибутивов, которые отличаются репозиториями и ядром, а не моделью системы.
-- **У `planned` нет `caps`.** Возможности объявляет реализация; список в манифесте без кода за ним — обещание, которое никто не проверял.
-- **Возможности вместо имён.** Манифест объявляет список возможностей (загрузчик, снапшоты, источники пакетов, механизм хуков); код и UI спрашивают их, а не `id` дистрибутива.
-- **Канонические имена пакетов — арчевые.** Для референсного дистрибутива карта имён не нужна; остальным она обязательна (`packages.map.toml`). Если понадобится нейтральный слой имён, он вводится добавлением карты и для `arch`, без переделки остального.
-- **Признаки дистрибутива не выходят за этот каталог и платформенные крейты.** Имена пакетных команд, загрузчика, инструментов снапшотов и литеральные системные пути в общем коде — ошибка линтера.
-- **Императивных установок не бывает:** любое изменение пакетов идёт через манифест системы и его синхронизацию. Это то, что оставляет возможной поддержку декларативных дистрибутивов.
+- **No code here.** Implementations live as crates in `tools/crates/` next to their kind of module; this directory holds data and build recipes only. Otherwise the Cargo workspace sprawls.
+- **Inheritance.** A manifest may declare `base = "<id>"` and override only the differences — for derivative distributions that differ in repositories and kernel rather than in the system model.
+- **`planned` has no `caps`.** Capabilities are declared by an implementation; a list in a manifest with no code behind it is a promise no one has checked.
+- **Capabilities instead of names.** The manifest declares a list of capabilities (bootloader, snapshots, package sources, hook mechanism); code and UI ask about those, not about the distribution's `id`.
+- **The canonical package names are the Arch ones.** The reference distribution needs no name map; every other one must have it (`packages.map.toml`). If a neutral naming layer is ever needed, it arrives by adding a map for `arch` too, without reworking anything else.
+- **Distribution traits do not leave this directory and the platform crates.** Package command names, bootloader names, snapshot tool names and literal system paths in shared code are lint errors.
+- **There is no such thing as an imperative install:** any package change goes through the system manifest and its synchronisation. That is what keeps support for declarative distributions possible.
 
-## Чем это не является
+## What this is not
 
-- Не редакции продукта: рабочий стол и сервер — это профили образа внутри дистрибутива.
-- Не перенос настроек пользователя из другой системы — это отдельная функция переноса в самом RachiOS.
+- Not product editions: desktop and server are image profiles inside a distribution.
+- Not migration of a user's settings from another system — that is a separate migration feature in RachiOS itself.

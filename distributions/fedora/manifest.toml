@@ -1,5 +1,5 @@
-# Дистрибутив-хост: Fedora. Формат — см. ../README.md
-# Статус planned: кода нет, caps не объявляются.
+# Host distribution: Fedora. For the format see ../README.md
+# Status planned: no code, no caps declared.
 id = "fedora"
 name = "Fedora"
 status = "planned"
@@ -7,18 +7,18 @@ status = "planned"
 [packages]
 manager = "dnf"
 format = "rpm"
-# AUR отсутствует; его место занимает COPR.
-# Карта имён обязательна: соглашения об именах другие.
+# There is no AUR; COPR takes its place.
+# A name map is mandatory: the naming conventions differ.
 map_required = true
 
 [boot]
-# Своя цепочка загрузки и свой initramfs: наша не переносится.
+# Its own boot chain and its own initramfs: ours does not carry over.
 loader = "own"
 initramfs = "own"
 
 [system]
 init = "systemd"
-# Хуков менеджера пакетов в нашем виде нет — нужен другой механизм события.
+# No package-manager hooks of the kind we use — another event mechanism is needed.
 post_change = "undecided"
-# Обязательный контроль доступа включён: системные файлы требуют правильных меток.
+# Mandatory access control is enabled: system files need the right labels.
 mandatory_access_control = true

@@ -1,16 +1,17 @@
-# Дистрибутив-хост: CachyOS. Формат — см. ../README.md
-# Статус planned: кода нет, caps не объявляются.
-# Производный от Arch: наследует всё, кроме перечисленного ниже.
+# Host distribution: CachyOS. For the format see ../README.md
+# Status planned: no code, no caps declared.
+# Derived from Arch: inherits everything except what is listed below.
 id = "cachyos"
 name = "CachyOS"
 status = "planned"
 base = "arch"
 
 [packages]
-# pacman тот же; отличаются репозитории (оптимизированные сборки) и ядро.
-# Имена пакетов арчевые, поэтому карта имён не нужна.
+# Same pacman; the repositories (optimised builds) and the kernel differ.
+# Package names are the Arch ones, so no name map is needed.
 repos = "own"
 kernel = "own"
 
-# Решить до поддержки: наш канал должен иметь приоритет над репозиториями
-# дистрибутива для критичных пакетов, иначе гарантия версий не действует.
+# To settle before support: our channel must take precedence over the
+# distribution's repositories for critical packages, or the version
+# guarantee does not hold.

@@ -1,24 +1,24 @@
-# Дистрибутив-хост: NixOS. Формат — см. ../README.md
-# Статус planned: кода нет, caps не объявляются.
-# Дешёвый путь — не вторая система, а артефакт «рабочий стол» (см. спеку).
+# Host distribution: NixOS. For the format see ../README.md
+# Status planned: no code, no caps declared.
+# The cheap route is not a second system but a "desktop" artefact (see the specification).
 id = "nixos"
 name = "NixOS"
 status = "planned"
 
 [packages]
 manager = "nix"
-# Декларативная модель: «поставить пакет» означает «описать и пересобрать».
+# A declarative model: "install a package" means "declare it and rebuild".
 declarative = true
 map_required = true
 
 [boot]
-# Загрузчиком управляет сама система.
+# The system manages the bootloader itself.
 loader = "system"
 initramfs = "system"
 
 [system]
 init = "systemd"
-# Применение изменений — активационный скрипт, а не хук менеджера пакетов.
+# Changes are applied by an activation script, not by a package-manager hook.
 post_change = "activation-script"
-# Откат уже есть: поколения системы вместо снапшотов и загрузочных записей.
+# Rollback already exists: system generations instead of snapshots and boot entries.
 rollback = "generations"

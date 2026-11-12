@@ -1,17 +1,17 @@
-# Безопасность RachiOS
+# RachiOS security
 
-## Сообщить об уязвимости
-Не создавайте публичный issue. Используйте приватное сообщение об уязвимости (private vulnerability reporting) в репозитории проекта на GitHub; адрес почты проекта появится после регистрации домена.
+## Reporting a vulnerability
+Please do not open a public issue. Use private vulnerability reporting on the project's GitHub repository; a project email address will follow once the domain is registered.
 
-Укажите: компонент и версию, шаги воспроизведения, оценку влияния. Не прикладывайте реальные секреты и личные данные.
+Include the component and version, steps to reproduce, and an impact assessment. Do not attach real secrets or personal data.
 
-## Сроки
-- Подтверждение получения — до 3 рабочих дней.
-- Оценка и план — до 10 рабочих дней.
-- Исправление критичных уязвимостей — приоритетно, через канал `rachi-testing` и затем полный релизный гейт.
+## Timelines
+- Acknowledgement of receipt: within 3 working days.
+- Assessment and plan: within 10 working days.
+- Fixes for critical vulnerabilities are prioritised and ship through the `rachi-testing` channel, then through the full release gate.
 
-## Что в зоне ответственности
-Пакеты репо `rachi`, ISO, инструменты `rachi*`, polkit-правила, установщик, инфраструктура сборки и подписи. Уязвимости пакетов Arch — в upstream Arch.
+## Scope
+Packages in the `rachi` repository, the ISO, the `rachi*` tools, polkit rules, the installer, and the build and signing infrastructure. Vulnerabilities in Arch packages belong upstream with Arch.
 
-## Подпись
-Пакеты и ISO подписаны ключом из `rachi-keyring`; проверяйте SHA256 и подпись перед установкой.
+## Signing
+Packages and the ISO are signed with a key from `rachi-keyring`; verify the SHA256 and the signature before installing.
