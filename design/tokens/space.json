@@ -1,0 +1,59 @@
+{
+  "$description": "Grid, radii, density and control sizes. The base step is 4px; values outside this scale are forbidden in components (module 24, rule 2).",
+  "space": {
+    "$type": "dimension",
+    "$description": "4px grid, plus two half steps (2px, 6px) for dense places such as the bar.",
+    "xxs": { "$value": "2px" },
+    "xs": { "$value": "4px" },
+    "s": { "$value": "6px" },
+    "m": { "$value": "8px" },
+    "l": { "$value": "12px" },
+    "xl": { "$value": "16px" },
+    "2xl": { "$value": "24px" },
+    "3xl": { "$value": "32px" },
+    "4xl": { "$value": "48px" }
+  },
+  "radius": {
+    "$type": "dimension",
+    "xs": { "$value": "4px", "$description": "badge, checkbox" },
+    "s": { "$value": "8px", "$description": "button, field, bar pill" },
+    "m": { "$value": "12px", "$description": "card, window" },
+    "l": { "$value": "16px", "$description": "panel, dialog, launcher" },
+    "full": { "$value": "9999px" }
+  },
+  "border": {
+    "$type": "dimension",
+    "hairline": { "$value": "1px", "$description": "separators and quiet boundaries" },
+    "strong": { "$value": "2px", "$description": "focus ring and active window frame" }
+  },
+  "density": {
+    "$type": "number",
+    "$description": "Multiplier applied to every height and inner padding. One key changes the density of the whole system.",
+    "compact": { "$value": 0.875 },
+    "normal": { "$value": 1 },
+    "comfortable": { "$value": 1.125 }
+  },
+  "control": {
+    "$type": "dimension",
+    "$description": "Control heights at density = normal.",
+    "height": {
+      "s": { "$value": "28px" },
+      "m": { "$value": "32px" },
+      "l": { "$value": "40px" }
+    },
+    "minTargetPointer": { "$value": "24px", "$description": "minimum pointer target, WCAG 2.2 success criterion 2.5.8" },
+    "minTargetTouch": { "$value": "44px" }
+  },
+  "icon": {
+    "$type": "dimension",
+    "s": { "$value": "16px" },
+    "m": { "$value": "20px" },
+    "l": { "$value": "24px", "$description": "the source set's own grid" }
+  },
+  "layout": {
+    "$type": "dimension",
+    "contentMaxWidth": { "$value": "720px", "$description": "text column width limit on a page (24.30)" },
+    "gap": { "$value": "8px", "$description": "gap between compositor windows" },
+    "gutter": { "$value": "16px", "$description": "page margin from the window edge" }
+  }
+}

@@ -1,0 +1,19 @@
+# Manifest of design reference screenshots.
+#
+# The PNG files themselves are not committed (design/exports/ is in .gitignore):
+# they can be re-captured at any time and exist for visual review, not for
+# pixel tests. This file keeps one text record per published reference.
+#
+# Records are written by the capture command and verified in CI: the hash must
+# match the published file and the link must still resolve.
+#
+# [[export]]
+# name   = "desktop-bar-panel-dark"   # reference name
+# source = "mockups/desktop.html"     # mockup it was captured from
+# change = "<change id>"              # the change it was captured at
+# scale  = "1x"                       # 1x | 1.5x | 2x
+# theme  = "dark"                     # dark | light
+# sha256 = "<file hash>"
+# url    = "<link to the published file>"
+
+# Empty for now: references arrive with the first D3 mockups.

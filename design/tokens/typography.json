@@ -1,0 +1,38 @@
+{
+  "$description": "Typography. Families are fixed by the specification and are not chosen here; D-002 picks sizes, weights and line heights. Rule: no more than three sizes on a single shell screen.",
+  "font": {
+    "family": {
+      "$type": "fontFamily",
+      "sans": { "$value": ["Inter", "Noto Sans", "sans-serif"], "$description": "user interface" },
+      "mono": { "$value": ["JetBrains Mono", "Noto Sans Mono", "monospace"], "$description": "terminals, editors, monospaced text" },
+      "glyph": { "$value": ["Symbols Nerd Font", "Symbols Nerd Font Mono"], "$description": "glyph source for themes and bar widgets; never used in system UI" }
+    },
+    "weight": {
+      "$type": "fontWeight",
+      "regular": { "$value": 400 },
+      "medium": { "$value": 500 },
+      "semibold": { "$value": 600, "$description": "ceiling: 700 is not used in the interface" }
+    },
+    "size": {
+      "$type": "dimension",
+      "caption": { "$value": "11px" },
+      "bodyS": { "$value": "12px" },
+      "body": { "$value": "13px", "$description": "interface base size" },
+      "bodyL": { "$value": "15px" },
+      "titleS": { "$value": "17px" },
+      "title": { "$value": "20px" },
+      "display": { "$value": "28px", "$description": "lock screen clock, first-run heading" }
+    },
+    "lineHeight": {
+      "$type": "number",
+      "tight": { "$value": 1.2, "$description": "headings" },
+      "normal": { "$value": 1.35, "$description": "interface text" },
+      "relaxed": { "$value": 1.5, "$description": "description and help paragraphs" }
+    },
+    "tracking": {
+      "$type": "dimension",
+      "normal": { "$value": "0px" },
+      "tightDisplay": { "$value": "-0.5px", "$description": "display size only" }
+    }
+  }
+}

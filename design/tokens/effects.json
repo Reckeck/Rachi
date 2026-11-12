@@ -1,0 +1,34 @@
+{
+  "$description": "Shadows, blur and effect levels. Degradation rule: an effect is an addition, never a structure. At reduced and none the geometry and layout stay the same and only the effects drop; gallery snapshots check this at all three levels.",
+  "elevation": {
+    "$type": "shadow",
+    "$description": "Height is expressed by surface tone; a shadow only hints at layer order. Hence few shadows, and soft ones.",
+    "0": { "$value": { "offsetX": "0px", "offsetY": "0px", "blur": "0px", "spread": "0px", "color": "#00000000" } },
+    "1": { "$value": { "offsetX": "0px", "offsetY": "1px", "blur": "2px", "spread": "0px", "color": "#07090C40" } },
+    "2": { "$value": { "offsetX": "0px", "offsetY": "2px", "blur": "8px", "spread": "0px", "color": "#07090C4D" } },
+    "3": { "$value": { "offsetX": "0px", "offsetY": "6px", "blur": "20px", "spread": "0px", "color": "#07090C59" } },
+    "4": { "$value": { "offsetX": "0px", "offsetY": "12px", "blur": "40px", "spread": "0px", "color": "#07090C66" } }
+  },
+  "blur": {
+    "$type": "dimension",
+    "panel": { "$value": "24px", "$description": "bar panel, Control Center" },
+    "overlay": { "$value": "40px", "$description": "launcher, dialog, lock screen" }
+  },
+  "effects": {
+    "tiers": {
+      "$description": "What is enabled at each ui.effects level. The level is picked automatically (auto) or by hand.",
+      "full": {
+        "$type": "string",
+        "$value": "blur, elevation 0-4, springs, shader backgrounds"
+      },
+      "reduced": {
+        "$type": "string",
+        "$value": "elevation 0-2, transitions no longer than normal; no blur, springs or shaders — panel backgrounds become opaque"
+      },
+      "none": {
+        "$type": "string",
+        "$value": "no animation and no effects; state changes instantly or cross-fades in 100ms or less"
+      }
+    }
+  }
+}

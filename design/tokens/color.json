@@ -1,0 +1,49 @@
+{
+  "$description": "Color primitives: neutral ramp, accent, status hues. Roles live in theme-dark.json and theme-light.json. Components must never read a primitive directly — they read a role.",
+  "color": {
+    "$type": "color",
+    "neutral": {
+      "$description": "Neutral ramp, 14 steps, darkest to lightest. Slightly cool: 8-12% blue undertone.",
+      "0": { "$value": "#07090C" },
+      "50": { "$value": "#0B0D10" },
+      "100": { "$value": "#101317" },
+      "200": { "$value": "#1A1E24" },
+      "300": { "$value": "#20242B" },
+      "400": { "$value": "#2A2F38" },
+      "500": { "$value": "#3A4150" },
+      "600": { "$value": "#525A6B" },
+      "700": { "$value": "#6E7686" },
+      "800": { "$value": "#8D95A3" },
+      "900": { "$value": "#B4BAC5" },
+      "950": { "$value": "#D7DCE4" },
+      "980": { "$value": "#EDF0F4" },
+      "1000": { "$value": "#FFFFFF" }
+    },
+    "accent": {
+      "$description": "One accent for the whole system: a calm azure. Used sparingly — focus, selection, and the single primary action on a screen.",
+      "300": { "$value": "#9CC3F0" },
+      "400": { "$value": "#7FB0E8" },
+      "500": { "$value": "#4C8EDB" },
+      "600": { "$value": "#2F6FBD" },
+      "700": { "$value": "#255A9B" }
+    },
+    "success": {
+      "400": { "$value": "#6FC694" },
+      "500": { "$value": "#3FA66B" },
+      "600": { "$value": "#2E8354" },
+      "700": { "$value": "#226340" }
+    },
+    "warning": {
+      "400": { "$value": "#E0A95C" },
+      "500": { "$value": "#D9933A" },
+      "600": { "$value": "#A96E22" },
+      "700": { "$value": "#85551A" }
+    },
+    "danger": {
+      "400": { "$value": "#F08A8A" },
+      "500": { "$value": "#E05A5A" },
+      "600": { "$value": "#C0453F" },
+      "700": { "$value": "#99332E" }
+    }
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "$description": "Dark theme color roles — what components actually read. Every text-on-background pair is checked against WCAG AA automatically.",
+  "role": {
+    "$type": "color",
+    "bg": {
+      "base": { "$value": "{color.neutral.50}", "$description": "window and work area background" },
+      "sunken": { "$value": "{color.neutral.0}", "$description": "recessed area: input field, scrollbar trough" },
+      "raised": { "$value": "{color.neutral.200}", "$description": "card, list row, panel" },
+      "overlay": { "$value": "{color.neutral.300}", "$description": "floating layer: menu, popover, dialog" },
+      "scrim": { "$value": "#07090CB3", "$description": "dimming behind a modal layer" }
+    },
+    "fg": {
+      "primary": { "$value": "{color.neutral.980}" },
+      "secondary": { "$value": "{color.neutral.900}" },
+      "muted": { "$value": "{color.neutral.800}", "$description": "hints and captions; anything paler fails AA" },
+      "onAccent": { "$value": "{color.neutral.1000}" },
+      "disabled": { "$value": "{color.neutral.600}" }
+    },
+    "border": {
+      "subtle": { "$value": "{color.neutral.400}", "$description": "separator: carries no meaning, so the 3:1 rule does not apply" },
+      "strong": { "$value": "{color.neutral.700}", "$description": "boundary of an interactive element (field, unchecked box): holds 3:1 against any theme background — WCAG 1.4.11" },
+      "focus": { "$value": "{color.accent.400}" }
+    },
+    "accent": {
+      "fg": { "$value": "{color.accent.400}", "$description": "accent text and icons on a dark background" },
+      "bg": { "$value": "{color.accent.600}", "$description": "primary action fill; text on it is fg.onAccent" },
+      "hover": { "$value": "{color.accent.500}" },
+      "press": { "$value": "{color.accent.700}" }
+    },
+    "state": {
+      "hover": { "$value": "#FFFFFF0F" },
+      "press": { "$value": "#FFFFFF1A" },
+      "selected": { "$value": "#4C8EDB29" },
+      "focusRing": { "$value": "{color.accent.400}" }
+    },
+    "status": {
+      "success": {
+        "fg": { "$value": "{color.success.400}" },
+        "bg": { "$value": "{color.success.600}" },
+        "border": { "$value": "{color.success.500}" }
+      },
+      "warning": {
+        "fg": { "$value": "{color.warning.400}" },
+        "bg": { "$value": "{color.warning.700}" },
+        "border": { "$value": "{color.warning.500}" }
+      },
+      "danger": {
+        "fg": { "$value": "{color.danger.400}" },
+        "bg": { "$value": "{color.danger.600}" },
+        "border": { "$value": "{color.danger.500}" }
+      },
+      "info": {
+        "fg": { "$value": "{color.accent.400}" },
+        "bg": { "$value": "{color.accent.600}" },
+        "border": { "$value": "{color.accent.500}" }
+      }
+    }
+  }
+}

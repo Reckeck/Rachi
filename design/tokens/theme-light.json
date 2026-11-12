@@ -1,0 +1,59 @@
+{
+  "$description": "Light theme color roles. Light is not an inversion of dark: its steps are picked separately so contrast holds in both directions.",
+  "role": {
+    "$type": "color",
+    "bg": {
+      "base": { "$value": "{color.neutral.980}" },
+      "sunken": { "$value": "{color.neutral.950}" },
+      "raised": { "$value": "{color.neutral.1000}" },
+      "overlay": { "$value": "{color.neutral.1000}" },
+      "scrim": { "$value": "#20242B66" }
+    },
+    "fg": {
+      "primary": { "$value": "{color.neutral.100}" },
+      "secondary": { "$value": "{color.neutral.500}" },
+      "muted": { "$value": "{color.neutral.600}" },
+      "onAccent": { "$value": "{color.neutral.1000}" },
+      "disabled": { "$value": "{color.neutral.800}" }
+    },
+    "border": {
+      "subtle": { "$value": "{color.neutral.950}", "$description": "separator: carries no meaning, so the 3:1 rule does not apply" },
+      "strong": { "$value": "{color.neutral.700}", "$description": "boundary of an interactive element (field, unchecked box): holds 3:1 against any theme background — WCAG 1.4.11" },
+      "focus": { "$value": "{color.accent.600}" }
+    },
+    "accent": {
+      "fg": { "$value": "{color.accent.700}" },
+      "bg": { "$value": "{color.accent.600}" },
+      "hover": { "$value": "{color.accent.700}" },
+      "press": { "$value": "{color.accent.700}" }
+    },
+    "state": {
+      "hover": { "$value": "#07090C0D" },
+      "press": { "$value": "#07090C1A" },
+      "selected": { "$value": "#2F6FBD1F" },
+      "focusRing": { "$value": "{color.accent.600}" }
+    },
+    "status": {
+      "success": {
+        "fg": { "$value": "{color.success.700}" },
+        "bg": { "$value": "{color.success.600}" },
+        "border": { "$value": "{color.success.500}" }
+      },
+      "warning": {
+        "fg": { "$value": "{color.warning.700}" },
+        "bg": { "$value": "{color.warning.700}" },
+        "border": { "$value": "{color.warning.500}" }
+      },
+      "danger": {
+        "fg": { "$value": "{color.danger.700}" },
+        "bg": { "$value": "{color.danger.600}" },
+        "border": { "$value": "{color.danger.500}" }
+      },
+      "info": {
+        "fg": { "$value": "{color.accent.700}" },
+        "bg": { "$value": "{color.accent.600}" },
+        "border": { "$value": "{color.accent.500}" }
+      }
+    }
+  }
+}
