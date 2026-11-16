@@ -8,7 +8,7 @@ distributions/
   arch/
     manifest.toml      identifier, support status, capabilities, defaults
     packaging/         package recipes, including packaging/modules/
-    iso/               image profiles (rachios, rachios-server)
+    iso/               image profiles (rachios; rachios-server after v1.0)
     hooks/             system hooks: mkinitcpio, pacman
   cachyos/
     manifest.toml      base = "arch": inherits everything but the repositories and the kernel

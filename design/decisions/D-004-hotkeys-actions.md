@@ -64,7 +64,7 @@ The registry is also how the promise that every interface action is available as
 - The cheat sheet, the settings page and the agent's list are not maintained by hand — they are consequences of the registry.
 - When the user rebinds a hotkey the registry changes, so the cheat sheet shows their bindings, not ours.
 - Checks: every action has a command; every state-changing command has an entry; bindings do not conflict with each other.
-- A shared hotkey format across niri and Hyprland becomes mandatory — otherwise the registry has to be maintained twice.
+- A shared hotkey format across compositors becomes mandatory as soon as a second compositor exists — otherwise the registry has to be maintained twice. Only one compositor is registered before v1.0, so this consequence does not apply yet; where the line falls between the shared description and the compositor-specific part is still open (question 1).
 
 ## Open questions
 1. Where the line falls between the shared description of bindings and what stays compositor-specific — to be settled when the window-management layer is implemented.

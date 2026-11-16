@@ -24,7 +24,7 @@
       "hold": { "$value": "1200ms", "$description": "minimum time on screen so the element does not flicker" }
     },
     "spring": {
-      "$description": "Direct manipulation only: slider, dragging a bar module, swipe. Carried into niri exactly; approximated with a curve for Hyprland.",
+      "$description": "Direct manipulation only: slider, dragging a bar module, swipe. Carried into niri exactly; the curve approximation for a second compositor applies only once such a module exists (after v1.0).",
       "gentle": {
         "stiffness": { "$type": "number", "$value": 180 },
         "damping": { "$type": "number", "$value": 26 },

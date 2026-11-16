@@ -18,7 +18,9 @@ secureboot = "sbctl"
 
 [filesystems]
 default = "btrfs"
-alternatives = ["lvm-thin"]
+# No alternative yet: the lvm-thin module is deferred until after v1.0, and a
+# capability without an implementation behind it is a promise no one has checked.
+alternatives = []
 
 [system]
 init = "systemd"
@@ -28,7 +30,8 @@ initramfs = "mkinitcpio"
 
 [iso]
 builder = "archiso"
-profiles = ["rachios", "rachios-server"]
+# The server profile returns together with the server edition, after v1.0.
+profiles = ["rachios"]
 
 # Capabilities. Code and UI ask about these, not about the distribution id.
 # The list grows as new kinds of module appear.
@@ -40,7 +43,6 @@ caps = [
     "boot.snapshot-entries",
     "secureboot.sbctl",
     "fs.btrfs",
-    "fs.lvm-thin",
     "snapshot.boot",
     "iso.archiso",
     "hook.pacman",
