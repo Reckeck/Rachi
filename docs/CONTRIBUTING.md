@@ -14,6 +14,8 @@
 - `development` is where work happens and the default branch: every pull request targets it. What is in it has passed the pull request checks, nothing more.
 - `stable` holds what has been released: each of its commits passed the release gate. It only ever moves forward along the history of `development`, by the release job; nobody commits or opens pull requests against it. It appears with the first release.
 
+A release is the `release` workflow, started by hand with a version number: it takes a commit of `development` whose checks are green, moves `stable` to it, tags it and writes the notes from `Note:` trailers. Locally the same rules run as `RELEASE_DRY_RUN=1 scripts/release.sh <version>`.
+
 If you want the code that users run, take `stable` or a release tag. If you want to contribute, branch from `development`.
 
 ## VCS: Jujutsu

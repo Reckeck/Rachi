@@ -1,0 +1,75 @@
+# Publishes a version to `stable`: started by hand, one click, a few minutes.
+#
+# It releases a commit of `development` whose pull request checks are green,
+# moves `stable` forward to it, tags it and opens a GitHub release with notes.
+# Nothing else may move `stable`; the rules live in scripts/release.sh.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, e.g. 0.1.0"
+        required: true
+        type: string
+      commit:
+        description: "Commit of development to release (empty = its current head)"
+        required: false
+        type: string
+      dry_run:
+        description: "Check everything and show the plan, publish nothing"
+        required: false
+        type: boolean
+        default: false
+
+# One release at a time; a second click waits instead of racing the first.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  checks: read
+
+jobs:
+  publish:
+    name: publish ${{ inputs.version }}
+    runs-on: ubuntu-latest
+    # The environment is where the owner's approval is required.
+    environment: release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      COMMIT: ${{ inputs.commit }}
+    steps:
+      - name: Clone
+        run: |
+          git clone --quiet "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Resolve the commit
+        id: commit
+        run: |
+          sha="$(git rev-parse --verify "${COMMIT:-origin/development}^{commit}")"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "releasing $sha"
+
+      - name: The commit passed the pull request checks
+        run: |
+          conclusion="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${{ steps.commit.outputs.sha }}/check-runs" \
+            --jq '[.check_runs[] | select(.name == "format, lints, rules, tests")] | sort_by(.completed_at) | last | .conclusion')"
+          if [ "$conclusion" != "success" ]; then
+            echo "the check run on this commit is '${conclusion:-absent}', not 'success': not releasing" >&2
+            exit 1
+          fi
+
+      - name: Move stable and tag
+        run: RELEASE_DRY_RUN=${{ inputs.dry_run && '1' || '0' }} scripts/release.sh "$VERSION" "${{ steps.commit.outputs.sha }}"
+
+      - name: Summary
+        run: cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: GitHub release
+        if: ${{ !inputs.dry_run }}
+        run: gh release create "v$VERSION" --verify-tag --title "RachiOS $VERSION" --notes-file release-notes.md
