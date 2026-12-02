@@ -1,0 +1,226 @@
+//! Platform paths of RachiOS.
+//!
+//! This is the only crate where a literal system path may appear. Everything
+//! else asks here, so a second host distribution or a test root changes one
+//! place. `rachi-dev lint` enforces the rule.
+
+use std::env;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+/// Overrides the system defaults directory (dev mode and tests).
+pub const DEFAULTS_DIR_ENV: &str = "RACHI_DEFAULTS_DIR";
+
+/// System-wide locations, all under one root so tests and the installer can
+/// point them at a directory other than `/`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SystemPaths {
+    root: PathBuf,
+}
+
+impl Default for SystemPaths {
+    fn default() -> Self {
+        Self::new("/")
+    }
+}
+
+impl SystemPaths {
+    /// `root` is `/` on a running system and the target mount during install.
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Machine configuration written by the installer and the administrator.
+    pub fn config_dir(&self) -> PathBuf {
+        self.root.join("etc/rachi")
+    }
+
+    /// How this machine was installed.
+    pub fn install_record(&self) -> PathBuf {
+        self.config_dir().join("install.toml")
+    }
+
+    /// Modules enabled system-wide.
+    pub fn modules_config(&self) -> PathBuf {
+        self.config_dir().join("modules.toml")
+    }
+
+    /// Read-only data shipped by packages.
+    pub fn data_dir(&self) -> PathBuf {
+        self.root.join("usr/share/rachi")
+    }
+
+    /// Shipped defaults of applications, the lowest configuration layer.
+    pub fn defaults_dir(&self) -> PathBuf {
+        self.data_dir().join("defaults")
+    }
+
+    /// Declarations of installed modules, one directory per kind.
+    pub fn modules_dir(&self) -> PathBuf {
+        self.data_dir().join("modules")
+    }
+
+    /// Plugins shipped by packages.
+    pub fn plugins_dir(&self) -> PathBuf {
+        self.data_dir().join("plugins")
+    }
+
+    /// Mutable state of system services.
+    pub fn state_dir(&self) -> PathBuf {
+        self.root.join("var/lib/rachi")
+    }
+
+    /// Volatile state, gone after a reboot.
+    pub fn runtime_dir(&self) -> PathBuf {
+        self.root.join("run/rachi")
+    }
+}
+
+/// Per-user locations, resolved from the XDG variables with the standard
+/// fallbacks under the home directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UserPaths {
+    config_home: PathBuf,
+    state_home: PathBuf,
+    data_home: PathBuf,
+    runtime_dir: Option<PathBuf>,
+    defaults_override: Option<PathBuf>,
+}
+
+impl UserPaths {
+    /// Reads the process environment. `None` when neither `HOME` nor the XDG
+    /// variables say where the user's files live.
+    pub fn from_env() -> Option<Self> {
+        Self::from_lookup(|name| env::var_os(name))
+    }
+
+    /// [`UserPaths::from_env`] with an explicit variable source.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<OsString>) -> Option<Self> {
+        let absolute = |name: &str| {
+            lookup(name)
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+        };
+        let home = absolute("HOME");
+        let under_home = |variable: &str, fallback: &str| {
+            absolute(variable).or_else(|| home.as_ref().map(|home| home.join(fallback)))
+        };
+        Some(Self {
+            config_home: under_home("XDG_CONFIG_HOME", ".config")?,
+            state_home: under_home("XDG_STATE_HOME", ".local/state")?,
+            data_home: under_home("XDG_DATA_HOME", ".local/share")?,
+            runtime_dir: absolute("XDG_RUNTIME_DIR"),
+            defaults_override: absolute(DEFAULTS_DIR_ENV),
+        })
+    }
+
+    /// The user's configuration layer.
+    pub fn config_dir(&self) -> PathBuf {
+        self.config_home.join("rachi")
+    }
+
+    /// The link to the shipped defaults inside the user's configuration.
+    pub fn defaults_link(&self) -> PathBuf {
+        self.config_dir().join("defaults")
+    }
+
+    /// Where the defaults link points: the override when set, else the system
+    /// defaults directory.
+    pub fn defaults_target(&self, system: &SystemPaths) -> PathBuf {
+        self.defaults_override
+            .clone()
+            .unwrap_or_else(|| system.defaults_dir())
+    }
+
+    /// Generated and remembered state that is not configuration.
+    pub fn state_dir(&self) -> PathBuf {
+        self.state_home.join("rachi")
+    }
+
+    /// Data installed by the user (themes, plugins).
+    pub fn data_dir(&self) -> PathBuf {
+        self.data_home.join("rachi")
+    }
+
+    /// Socket of a user daemon; `None` outside a session.
+    pub fn socket(&self, service: &str) -> Option<PathBuf> {
+        self.runtime_dir
+            .as_ref()
+            .map(|runtime| runtime.join("rachi").join(format!("{service}.sock")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lookup<'a>(variables: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
+        move |name| {
+            variables
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| OsString::from(value))
+        }
+    }
+
+    #[test]
+    fn system_paths_follow_the_root() {
+        let target = SystemPaths::new("/mnt/target");
+        assert_eq!(
+            target.install_record(),
+            Path::new("/mnt/target/etc/rachi/install.toml")
+        );
+        assert_eq!(
+            SystemPaths::default().defaults_dir(),
+            Path::new("/usr/share/rachi/defaults")
+        );
+    }
+
+    #[test]
+    fn user_paths_fall_back_to_home() {
+        let user = UserPaths::from_lookup(lookup(&[("HOME", "/home/test")])).unwrap();
+        assert_eq!(user.config_dir(), Path::new("/home/test/.config/rachi"));
+        assert_eq!(user.state_dir(), Path::new("/home/test/.local/state/rachi"));
+        assert_eq!(user.data_dir(), Path::new("/home/test/.local/share/rachi"));
+        assert_eq!(user.socket("wmd"), None);
+    }
+
+    #[test]
+    fn xdg_variables_win_and_relative_ones_are_ignored() {
+        let user = UserPaths::from_lookup(lookup(&[
+            ("HOME", "/home/test"),
+            ("XDG_CONFIG_HOME", "/cfg"),
+            ("XDG_STATE_HOME", "relative/state"),
+            ("XDG_RUNTIME_DIR", "/run/user/1000"),
+        ]))
+        .unwrap();
+        assert_eq!(user.config_dir(), Path::new("/cfg/rachi"));
+        assert_eq!(user.state_dir(), Path::new("/home/test/.local/state/rachi"));
+        assert_eq!(
+            user.socket("wmd").unwrap(),
+            Path::new("/run/user/1000/rachi/wmd.sock")
+        );
+    }
+
+    #[test]
+    fn defaults_override_replaces_the_system_directory() {
+        let system = SystemPaths::default();
+        let plain = UserPaths::from_lookup(lookup(&[("HOME", "/home/test")])).unwrap();
+        assert_eq!(plain.defaults_target(&system), system.defaults_dir());
+        let dev = UserPaths::from_lookup(lookup(&[
+            ("HOME", "/home/test"),
+            (DEFAULTS_DIR_ENV, "/work/defaults"),
+        ]))
+        .unwrap();
+        assert_eq!(dev.defaults_target(&system), Path::new("/work/defaults"));
+    }
+
+    #[test]
+    fn no_home_and_no_xdg_means_no_user_paths() {
+        assert_eq!(UserPaths::from_lookup(lookup(&[])), None);
+    }
+}

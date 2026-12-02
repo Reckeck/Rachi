@@ -1,0 +1,11 @@
+[package]
+name = "rachi-paths"
+description = "Platform paths of RachiOS: the only crate where literal system paths are allowed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
