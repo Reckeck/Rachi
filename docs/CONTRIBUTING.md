@@ -6,8 +6,9 @@
 
 ## Environment
 - Toolchain: `mise install` (versions are pinned in `mise.toml`).
-- Development in a container: `rachi dev shell` (until it exists — `distrobox`/`podman` with `archlinux`).
-- System-level things (installer, initramfs, bootloader, polkit) are only ever tested in a VM: `mise run vm`, `mise run vmtest -- <scenario>`.
+- Development in a container: `mise run dev-shell` (podman; only this repository is mounted, no keys or browser profiles of the host).
+- System-level things (installer, initramfs, bootloader, polkit) are only ever tested in a VM, never on the host. The VM harness is not in the repository yet.
+- Before sending anything: `mise run check`.
 
 ## VCS: Jujutsu
 The repository is colocated (jj + git). The recommended flow:

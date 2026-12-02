@@ -1,0 +1,12 @@
+# Which tests cover files that are not Rust. Rust code is mapped by the package
+# graph (`rachi-dev affected`); everything else is listed here by path.
+#
+#   [[map]]
+#   paths = ["dotfiles/apps/niri/**"]
+#   tests = ["crate:<package>", "vm:<scenario>"]
+#
+# A test named here must exist: an entry is added together with its test.
+
+[[map]]
+paths = ["docs/**", "design/**/*.md", "distributions/**/*.md", "*.md"]
+tests = ["task:links"]
