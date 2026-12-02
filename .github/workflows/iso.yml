@@ -1,0 +1,69 @@
+# Builds the live image and boots it in a VM. Started by hand: it takes much
+# longer than the pull request checks and downloads a whole system.
+name: iso
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iso-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    name: build the live image and boot it
+    runs-on: ubuntu-latest
+    steps:
+      # Plain git instead of actions/checkout: the repository uses SHA-256
+      # object names, and that action initialises a SHA-1 one and fails to fetch.
+      - name: Checkout
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --quiet origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+
+      # mkarchiso needs real root: a rootless container cannot mount devtmpfs
+      # for its chroot. The root Docker daemon of the runner can.
+      - name: Build the test image
+        run: |
+          docker run --rm --privileged -v "$PWD":/work -w /work \
+            -e CARGO_TARGET_DIR=/tmp/target \
+            archlinux/archlinux:base-devel bash -euc '
+              pacman -Syu --noconfirm --needed rust archiso
+              cargo build --release -p rachi-testagent
+              scripts/iso-build.sh rachios out --test-agent /tmp/target/release/rachi-testagent
+            '
+          sudo chown -R "$(id -u):$(id -g)" out
+          ls -lh out
+
+      - name: Open /dev/kvm to the runner user
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Boot it in a VM
+        run: DEV_SHELL_TTY= scripts/dev-shell.sh scripts/vmtest-live.sh out/*.iso out/screenshots
+
+      - name: Keep the screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: out/screenshots
+          if-no-files-found: ignore
+
+      - name: Keep the image
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rachios-test-iso
+          path: out/*.iso
+          if-no-files-found: ignore
+          retention-days: 3
+          compression-level: 0

@@ -1,0 +1,30 @@
+# Base system and what the live medium needs to boot.
+base
+linux
+linux-firmware
+mkinitcpio
+mkinitcpio-archiso
+sudo
+polkit
+networkmanager
+
+# Session: the compositor and the stand-ins for the parts the project will
+# replace with its own (bar, launcher, notifications, wallpaper, lock, idle).
+niri
+xwayland-satellite
+greetd
+greetd-tuigreet
+waybar
+fuzzel
+mako
+swaybg
+swaylock
+swayidle
+alacritty
+xdg-desktop-portal-gtk
+
+# Graphics, sound, fonts.
+mesa
+pipewire
+wireplumber
+noto-fonts

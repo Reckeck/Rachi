@@ -1,0 +1,12 @@
+[terminal]
+vt = 1
+
+# Shown only after the live session ends.
+[default_session]
+command = "tuigreet --cmd niri-session"
+user = "greeter"
+
+# The live medium goes straight into the session.
+[initial_session]
+command = "niri-session"
+user = "live"

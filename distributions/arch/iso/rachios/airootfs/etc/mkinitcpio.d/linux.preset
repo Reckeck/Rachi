@@ -1,0 +1,5 @@
+# The live medium has one initramfs, built with the archiso hooks.
+PRESETS=('archiso')
+ALL_kver='/boot/vmlinuz-linux'
+archiso_config='/etc/mkinitcpio.conf.d/archiso.conf'
+archiso_image="/boot/initramfs-linux.img"
