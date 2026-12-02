@@ -45,7 +45,7 @@ enum Command {
     },
     /// List the workspace packages a change can affect
     Affected {
-        /// Revision to compare with (default: trunk() for jj, origin/main for git)
+        /// Revision to compare with (default: trunk() for jj, origin/development for git)
         #[arg(long)]
         base: Option<String>,
         /// Changed files, instead of asking the VCS

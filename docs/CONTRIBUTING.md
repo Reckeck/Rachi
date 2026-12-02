@@ -10,8 +10,18 @@
 - System-level things (installer, initramfs, bootloader, polkit) are only ever tested in a VM, never on the host: `mise run vmtest` boots one inside the development container, using KVM of the host.
 - Before sending anything: `mise run check`.
 
+## Branches
+- `development` is where work happens and the default branch: every pull request targets it. What is in it has passed the pull request checks, nothing more.
+- `stable` holds what has been released: each of its commits passed the release gate. It only ever moves forward along the history of `development`, by the release job; nobody commits or opens pull requests against it. It appears with the first release.
+
+If you want the code that users run, take `stable` or a release tag. If you want to contribute, branch from `development`.
+
 ## VCS: Jujutsu
-The repository is colocated (jj + git). The recommended flow:
+The repository is colocated (jj + git). Point `trunk()` at the development branch once per clone:
+```sh
+jj config set --repo 'revset-aliases."trunk()"' 'development@origin'
+```
+The recommended flow:
 ```sh
 jj git fetch
 jj new trunk()
@@ -28,7 +38,7 @@ Plain git works too — CI runs the same checks either way.
 - No secrets, personal data or real logs in code or fixtures — fake or anonymised only.
 
 ## Pull requests
-- One pull request, one task; a stack of pull requests is fine.
+- Pull requests target `development`. One pull request, one task; a stack of pull requests is fine.
 - Link the issue in the description.
 - CI checks must be green (selective tests). Releases go through the full gate.
 - The repository on gitlab.com is a read-only mirror; changes are not accepted there.

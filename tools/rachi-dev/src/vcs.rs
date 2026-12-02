@@ -11,7 +11,7 @@ use rachi_agent::AgentError;
 use crate::errors;
 
 const JJ_DEFAULT_BASE: &str = "trunk()";
-const GIT_DEFAULT_BASE: &str = "origin/main";
+const GIT_DEFAULT_BASE: &str = "origin/development";
 
 /// The base that was used and the changed paths relative to `root`, sorted.
 pub struct Changes {
