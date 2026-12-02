@@ -1,0 +1,53 @@
+# Toolchain and tasks of the monorepo. `mise install`, then `mise run check`.
+
+[tools]
+rust = { version = "1.99.1", components = "rustfmt,clippy" }
+gitleaks = "8.30.1"
+"cargo:cargo-nextest" = "0.9.152"
+
+[tasks.fmt]
+description = "Format Rust sources"
+run = "cargo fmt --all"
+
+[tasks.deps]
+description = "Dependency rule: crates/ never depends on tools/, a binary never on a binary"
+run = "cargo run -q -p rachi-dev -- deps"
+
+[tasks.lint]
+description = "Isolation lint: no literal system paths outside the platform crates"
+run = "cargo run -q -p rachi-dev -- lint"
+
+[tasks.links]
+description = "Relative links in the documents resolve"
+run = "python3 -I scripts/check-links.py ."
+
+[tasks.test]
+description = "All tests of the workspace"
+run = "cargo test --workspace"
+
+[tasks.check]
+description = "Everything CI checks on a pull request"
+run = [
+    "cargo fmt --all --check",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo run -q -p rachi-dev -- deps",
+    "cargo run -q -p rachi-dev -- lint",
+    "python3 -I scripts/check-links.py .",
+    "cargo test --workspace",
+]
+
+[tasks.affected]
+description = "Packages touched by the current change and what depends on them"
+run = "cargo run -q -p rachi-dev -- affected"
+
+[tasks.graph]
+description = "Rebuild the knowledge graph (AST only, no LLM calls)"
+run = "graphify update ."
+
+[tasks.push]
+description = "Secret scan, checks, graph, then push the current change (PUSH_DRY_RUN=1 stops before the push)"
+run = "scripts/push.sh"
+
+[tasks.dev-shell]
+description = "Shell in the development container: the toolchain, only this repository mounted"
+run = "scripts/dev-shell.sh"

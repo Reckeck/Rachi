@@ -1,0 +1,13 @@
+# The development container: the toolchain and nothing personal. Only the
+# repository is mounted into it; keys, keyrings and browser profiles of the
+# host stay outside by construction.
+FROM docker.io/archlinux/archlinux:base-devel
+
+RUN pacman -Syu --noconfirm --needed \
+        rust jujutsu git python gitleaks cargo-nextest \
+    && pacman -Scc --noconfirm
+
+ENV CARGO_HOME=/cache/cargo \
+    CARGO_TARGET_DIR=/cache/target
+WORKDIR /work
+CMD ["bash"]
