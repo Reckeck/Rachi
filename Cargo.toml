@@ -1,0 +1,21 @@
+# Root workspace: crates/ holds libraries (shared code and API), tools/ holds binaries.
+# apps/<name> keep their own workspaces and are not members here.
+[workspace]
+resolver = "3"
+members = ["crates/*", "tools/*"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+rachi-agent = { path = "crates/rachi-agent", version = "0.0.0" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
