@@ -23,13 +23,17 @@ jobs:
     steps:
       - name: Toolchain
         run: pacman -Syu --noconfirm --needed rust git python cargo-nextest gitleaks
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Secret scan
+      # Plain git instead of actions/checkout: the repository uses SHA-256
+      # object names, and that action initialises a SHA-1 one and fails to fetch.
+      - name: Checkout
         run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          gitleaks git --no-banner --redact
+          git init --quiet --object-format=sha256 .
+          git config --global --add safe.directory "$PWD"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --quiet origin "$GITHUB_REF" '+refs/heads/*:refs/remotes/origin/*'
+          git checkout --quiet --detach FETCH_HEAD
+      - name: Secret scan
+        run: gitleaks git --no-banner --redact
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Dependency rule
@@ -71,7 +75,15 @@ jobs:
     needs: [check, kvm]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Plain git instead of actions/checkout: the repository uses SHA-256
+      # object names, and that action initialises a SHA-1 one and fails to fetch.
+      - name: Checkout
+        run: |
+          git init --quiet --object-format=sha256 .
+          git config --global --add safe.directory "$PWD"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --quiet origin "$GITHUB_REF" '+refs/heads/*:refs/remotes/origin/*'
+          git checkout --quiet --detach FETCH_HEAD
       - name: Open /dev/kvm to the runner user
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
