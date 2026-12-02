@@ -13,6 +13,7 @@ publish = false
 
 [workspace.dependencies]
 rachi-agent = { path = "crates/rachi-agent", version = "0.0.0" }
+rachi-vmtest = { path = "crates/rachi-vmtest", version = "0.0.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

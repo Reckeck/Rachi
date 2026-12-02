@@ -10,3 +10,7 @@
 [[map]]
 paths = ["docs/**", "design/**/*.md", "distributions/**/*.md", "*.md"]
 tests = ["task:links"]
+
+[[map]]
+paths = ["scripts/vmtest.sh", "scripts/vmtest-initramfs.sh", "scripts/dev-shell/**", "scripts/dev-shell.sh"]
+tests = ["vm:vmtest_selfcheck_bios", "vm:vmtest_selfcheck_uefi"]

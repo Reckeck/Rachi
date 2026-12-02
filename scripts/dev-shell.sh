@@ -11,6 +11,7 @@ podman build --quiet --tag "$image" scripts/dev-shell >/dev/null
 exec podman run --rm --interactive ${DEV_SHELL_TTY---tty} \
     --userns=keep-id \
     --security-opt label=disable \
+    ${DEV_SHELL_KVM---device /dev/kvm} \
     --volume "$PWD":/work \
     --volume rachios-dev-cache:/cache \
     --env HOME=/cache/home \

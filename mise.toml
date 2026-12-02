@@ -51,3 +51,7 @@ run = "scripts/push.sh"
 [tasks.dev-shell]
 description = "Shell in the development container: the toolchain, only this repository mounted"
 run = "scripts/dev-shell.sh"
+
+[tasks.vmtest]
+description = "VM scenarios on QEMU inside the development container (KVM from the host)"
+run = "DEV_SHELL_TTY= scripts/dev-shell.sh scripts/vmtest.sh"

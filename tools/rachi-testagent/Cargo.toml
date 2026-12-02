@@ -1,0 +1,18 @@
+[package]
+name = "rachi-testagent"
+description = "Guest side of the VM test harness: runs commands and moves files on request. Never part of a release image"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rachi-vmtest = { workspace = true }
+serde_json = "1.0.154"
+
+[dev-dependencies]
+tempfile = "3.27.0"

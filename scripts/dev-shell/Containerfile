@@ -1,10 +1,14 @@
 # The development container: the toolchain and nothing personal. Only the
 # repository is mounted into it; keys, keyrings and browser profiles of the
-# host stay outside by construction.
+# host stay outside by construction. QEMU and a kernel are here so that VM
+# scenarios run without installing anything on the host. The full QEMU set is
+# deliberate: with qemu-base plus the virtio-vga module alone the display device
+# crashes QEMU at start.
 FROM docker.io/archlinux/archlinux:base-devel
 
 RUN pacman -Syu --noconfirm --needed \
         rust jujutsu git python gitleaks cargo-nextest \
+        qemu-desktop edk2-ovmf linux busybox kmod cpio zstd \
     && pacman -Scc --noconfirm
 
 ENV CARGO_HOME=/cache/cargo \

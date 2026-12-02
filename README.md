@@ -2,7 +2,7 @@
 
 A preconfigured Arch Linux distribution built around the niri compositor. The system is meant to be configured by AI agents as much as by people, so every tool has `--json`, stable exit codes, `--dry-run` and transactions with rollback.
 
-The project is at its first milestone: the repository skeleton and the developer tooling. There is no installable image yet.
+The project is at its first milestone: the repository skeleton, the developer tooling and the VM test harness. There is no installable image yet.
 
 ## Layout
 
@@ -10,8 +10,10 @@ The project is at its first milestone: the repository skeleton and the developer
 crates/          libraries: shared code and API
   rachi-agent/     the agent contract: exit codes, the error envelope, --json, schemas
   rachi-paths/     platform paths, the only place for literal system paths
+  rachi-vmtest/    VM test harness: QEMU, QMP, the guest agent protocol
 tools/           binaries
   rachi-dev/       developer tooling: dependency rule, isolation lint, affected packages
+  rachi-testagent/ guest side of the VM harness; never part of a release image
 design/          design tokens and decisions
 distributions/   host distribution settings
 dotfiles/        defaults of applications
@@ -32,6 +34,7 @@ Two rules keep the tree honest and are checked on every change:
 mise install       # pinned toolchain
 mise run check     # format, clippy, both rules, links, tests
 mise run affected  # what the current change touches
+mise run vmtest    # boot a VM in the development container and run the scenarios
 ```
 
 See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for the workflow and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.

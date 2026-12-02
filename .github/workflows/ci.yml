@@ -1,0 +1,80 @@
+# Checks of a pull request. Nothing here sees a secret, so forks run it as is.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: format, lints, rules, tests
+    runs-on: ubuntu-latest
+    container: archlinux/archlinux:base-devel
+    steps:
+      - name: Toolchain
+        run: pacman -Syu --noconfirm --needed rust git python cargo-nextest gitleaks
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Secret scan
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          gitleaks git --no-banner --redact
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Dependency rule
+        run: cargo run -q -p rachi-dev -- deps
+      - name: Isolation lint
+        run: cargo run -q -p rachi-dev -- lint
+      - name: Links
+        run: python3 -I scripts/check-links.py .
+      - run: cargo nextest run --workspace
+
+  # The reason GitHub is the source of truth: hosted runners of public
+  # repositories expose /dev/kvm. This job is the proof, and the gate of the
+  # first milestone; if it turns red, the hosting decision is void.
+  kvm:
+    name: KVM is available
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open /dev/kvm to the runner user
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: test -c /dev/kvm
+      - name: An empty VM starts with KVM
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86
+          timeout 60 qemu-system-x86_64 -accel kvm -cpu host -m 256 -display none \
+            -nodefaults -no-reboot -qmp stdio <<'QMP' | tee qmp.log
+          {"execute":"qmp_capabilities"}
+          {"execute":"query-kvm"}
+          {"execute":"quit"}
+          QMP
+          grep -q '"enabled": true' qmp.log
+
+  vmtest:
+    name: VM self-check
+    needs: [check, kvm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Open /dev/kvm to the runner user
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the scenario in the development container
+        run: DEV_SHELL_TTY= scripts/dev-shell.sh scripts/vmtest.sh

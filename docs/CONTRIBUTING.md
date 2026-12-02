@@ -7,7 +7,7 @@
 ## Environment
 - Toolchain: `mise install` (versions are pinned in `mise.toml`).
 - Development in a container: `mise run dev-shell` (podman; only this repository is mounted, no keys or browser profiles of the host).
-- System-level things (installer, initramfs, bootloader, polkit) are only ever tested in a VM, never on the host. The VM harness is not in the repository yet.
+- System-level things (installer, initramfs, bootloader, polkit) are only ever tested in a VM, never on the host: `mise run vmtest` boots one inside the development container, using KVM of the host.
 - Before sending anything: `mise run check`.
 
 ## VCS: Jujutsu
