@@ -55,3 +55,7 @@ run = "scripts/dev-shell.sh"
 [tasks.vmtest]
 description = "VM scenarios on QEMU inside the development container (KVM from the host)"
 run = "DEV_SHELL_TTY= scripts/dev-shell.sh scripts/vmtest.sh"
+
+[tasks.vm]
+description = "Open a live image in a VM window: mise run vm -- out/<image>.iso"
+run = "scripts/vm.sh"

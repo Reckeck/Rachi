@@ -16,3 +16,4 @@ graphify-out/
 
 # private: any top-level directory with the ___ prefix (e.g. ___specs — spec and ADR, own private repo)
 /___*/
+/out/

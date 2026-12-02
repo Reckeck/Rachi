@@ -12,6 +12,7 @@ exec podman run --rm --interactive ${DEV_SHELL_TTY---tty} \
     --userns=keep-id \
     --security-opt label=disable \
     ${DEV_SHELL_KVM---device /dev/kvm} \
+    ${DEV_SHELL_ARGS-} \
     --volume "$PWD":/work \
     --volume rachios-dev-cache:/cache \
     --env HOME=/cache/home \
