@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use rachi_agent::testing::{assert_json_error, assert_json_ok};
-use rachi_agent::{ErrorCatalog, ExitCode};
+use rachi_agent::{DetailField, ErrorCatalog, ErrorSpec, ExitCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -200,6 +200,7 @@ fn affected_follows_reverse_dependencies_of_given_files() {
                 {"name": "fake-c", "why": "depends on fake-a"}
             ],
             "nextest_filter": "rdeps(fake-a)",
+            "tests": [],
             "unmapped": ["notes/readme.md"]
         })
     );
@@ -220,6 +221,69 @@ fn affected_lockfile_change_selects_everything() {
     assert_eq!(document["all"], json!(true));
     assert_eq!(document["nextest_filter"], json!("all()"));
     assert_eq!(document["packages"].as_array().map(Vec::len), Some(3));
+}
+
+/// The binary's own id, declared again here: the binary has no library target.
+const TESTMAP_INVALID: ErrorSpec = ErrorSpec {
+    id: "dev.testmap_invalid",
+    code: ExitCode::InvalidInput,
+    summary: "",
+    details: &[
+        DetailField::required("file", ""),
+        DetailField::required("reason", ""),
+    ],
+};
+
+#[test]
+fn affected_reports_tests_and_crates_of_the_testmap() {
+    let temp = fixture(false);
+    write(
+        temp.path(),
+        "tests/testmap.toml",
+        "[[map]]\npaths = [\"docs/**\"]\ntests = [\"task:links\", \"crate:fake-c\"]\n",
+    );
+    let output = run(&[
+        "affected",
+        "--json",
+        "--manifest-path",
+        &manifest(&temp),
+        "--files",
+        "docs/x.md",
+    ]);
+    let document = assert_json_ok(&output, ExitCode::Ok);
+    assert_eq!(
+        document["tests"],
+        json!([
+            {"kind": "crate", "name": "fake-c", "why": "changed: docs/x.md"},
+            {"kind": "task", "name": "links", "why": "changed: docs/x.md"}
+        ])
+    );
+    assert_eq!(
+        document["packages"],
+        json!([
+            {"name": "fake-b", "why": "depends on fake-c"},
+            {"name": "fake-c", "why": "testmap: docs/x.md"}
+        ])
+    );
+    assert_eq!(document["nextest_filter"], json!("rdeps(fake-c)"));
+    assert_eq!(document["unmapped"], json!([]));
+}
+
+#[test]
+fn broken_testmap_is_invalid_input() {
+    let temp = fixture(false);
+    write(temp.path(), "tests/testmap.toml", "[[map]]\npaths = []\n");
+    let output = run(&[
+        "affected",
+        "--json",
+        "--manifest-path",
+        &manifest(&temp),
+        "--files",
+        "docs/x.md",
+    ]);
+    let catalog = ErrorCatalog::core().with(&[TESTMAP_INVALID]);
+    assert_json_error(&output, &catalog, "dev.testmap_invalid");
+    assert_eq!(output.status.code(), Some(2));
 }
 
 #[test]

@@ -59,6 +59,23 @@ expression: document
       "summary": "cargo metadata could not describe the workspace"
     },
     {
+      "code": 2,
+      "details": [
+        {
+          "description": "The testmap file",
+          "name": "file",
+          "required": true
+        },
+        {
+          "description": "What is wrong with it",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "id": "dev.testmap_invalid",
+      "summary": "tests/testmap.toml is malformed or names something that does not exist"
+    },
+    {
       "code": 1,
       "details": [
         {

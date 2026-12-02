@@ -5,6 +5,7 @@ mod affected;
 mod deps;
 mod errors;
 mod lint;
+mod testmap;
 mod vcs;
 mod workspace;
 

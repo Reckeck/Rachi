@@ -32,9 +32,19 @@ pub const IO_FAILED: ErrorSpec = ErrorSpec {
     ],
 };
 
+pub const TESTMAP_INVALID: ErrorSpec = ErrorSpec {
+    id: "dev.testmap_invalid",
+    code: ExitCode::InvalidInput,
+    summary: "tests/testmap.toml is malformed or names something that does not exist",
+    details: &[
+        DetailField::required("file", "The testmap file"),
+        DetailField::required("reason", "What is wrong with it"),
+    ],
+};
+
 /// Every id this binary can print.
 pub fn catalog() -> ErrorCatalog {
-    ErrorCatalog::core().with(&[METADATA_FAILED, VCS_FAILED, IO_FAILED])
+    ErrorCatalog::core().with(&[METADATA_FAILED, VCS_FAILED, IO_FAILED, TESTMAP_INVALID])
 }
 
 pub fn metadata_failed(manifest_path: &str, cause: impl std::fmt::Display) -> AgentError {
@@ -55,6 +65,12 @@ pub fn io_failed(path: &std::path::Path, cause: impl std::fmt::Display) -> Agent
         .detail("cause", cause.to_string())
 }
 
+pub fn testmap_invalid(file: &str, reason: impl std::fmt::Display) -> AgentError {
+    AgentError::new(TESTMAP_INVALID, format!("{file} is invalid: {reason}"))
+        .detail("file", file)
+        .detail("reason", reason.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,6 +84,10 @@ mod tests {
                 Some(ExitCode::Failure)
             );
         }
+        assert_eq!(
+            catalog.get("dev.testmap_invalid").map(|spec| spec.code),
+            Some(ExitCode::InvalidInput)
+        );
         assert!(catalog.get("input.invalid").is_some());
     }
 
@@ -76,6 +96,8 @@ mod tests {
         let error = vcs_failed("jj diff", "no such file");
         assert!(error.missing_details().is_empty());
         let error = io_failed(std::path::Path::new("x"), "denied");
+        assert!(error.missing_details().is_empty());
+        let error = testmap_invalid("tests/testmap.toml", "bad glob");
         assert!(error.missing_details().is_empty());
     }
 }
