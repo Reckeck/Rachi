@@ -5,6 +5,8 @@ on:
   pull_request:
   push:
     branches: [development, stable]
+  # By hand, for a commit the push trigger missed.
+  workflow_dispatch:
 
 permissions:
   contents: read
