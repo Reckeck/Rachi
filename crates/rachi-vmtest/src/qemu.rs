@@ -33,6 +33,16 @@ pub enum Accel {
     Tcg,
 }
 
+/// What the guest gets as a video card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Graphics {
+    /// A plain framebuffer: enough for consoles and firmware screens.
+    Framebuffer,
+    /// A card with 3D through virgl, rendered off-screen on the host.
+    /// Wayland compositors need it: niri refuses a software renderer.
+    Gl,
+}
+
 #[derive(Clone, Debug)]
 pub struct MachineConfig {
     pub memory_mb: u32,
@@ -40,6 +50,7 @@ pub struct MachineConfig {
     pub firmware: Firmware,
     pub boot: Boot,
     pub accel: Accel,
+    pub graphics: Graphics,
     /// Holds the sockets, logs and the UEFI variable store.
     pub work_dir: PathBuf,
     pub qemu_binary: PathBuf,
@@ -60,6 +71,7 @@ impl MachineConfig {
             firmware: Firmware::Bios,
             boot,
             accel: Accel::Kvm,
+            graphics: Graphics::Framebuffer,
             work_dir: work_dir.into(),
             qemu_binary: PathBuf::from("qemu-system-x86_64"),
             qmp_connect_timeout: Duration::from_secs(30),
@@ -93,8 +105,11 @@ impl MachineConfig {
         push(&["-cpu", cpu]);
         push(&["-m", &self.memory_mb.to_string()]);
         push(&["-smp", &self.cpus.to_string()]);
-        push(&["-nodefaults", "-no-reboot", "-display", "none"]);
-        push(&["-device", "virtio-vga", "-nic", "none"]);
+        push(&["-nodefaults", "-no-reboot", "-nic", "none"]);
+        match self.graphics {
+            Graphics::Framebuffer => push(&["-display", "none", "-device", "virtio-vga"]),
+            Graphics::Gl => push(&["-display", "egl-headless", "-device", "virtio-vga-gl"]),
+        }
         push(&[
             "-qmp",
             &format!("unix:{},server=on,wait=off", escape(&self.qmp_socket())),
@@ -182,12 +197,12 @@ mod tests {
             "2",
             "-nodefaults",
             "-no-reboot",
+            "-nic",
+            "none",
             "-display",
             "none",
             "-device",
             "virtio-vga",
-            "-nic",
-            "none",
             "-qmp",
             "unix:work/qmp.sock,server=on,wait=off",
             "-device",
@@ -320,5 +335,27 @@ mod tests {
         assert_eq!(config.console_log(), Path::new("work/console.log"));
         assert_eq!(config.uefi_vars(), Path::new("work/OVMF_VARS.fd"));
         assert_eq!(config.qemu_binary, Path::new("qemu-system-x86_64"));
+    }
+
+    #[test]
+    fn gl_graphics_use_the_virgl_card_and_an_off_screen_display() {
+        let mut config = MachineConfig::new(Boot::Cdrom("a.iso".into()), "work");
+        config.graphics = Graphics::Gl;
+        let arguments: Vec<String> = config
+            .arguments()
+            .iter()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair == ["-display", "egl-headless"])
+        );
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair == ["-device", "virtio-vga-gl"])
+        );
+        assert!(!arguments.contains(&"virtio-vga".to_owned()));
     }
 }

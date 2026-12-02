@@ -47,6 +47,14 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      # The guest's compositor needs a 3D card, and QEMU needs a render node on
+      # the host for it. The runner has no GPU: vgem gives a software one.
+      - name: A software render node
+        run: |
+          sudo modprobe vgem
+          sudo chmod 0666 /dev/dri/renderD*
+          ls -l /dev/dri
+
       - name: Boot it in a VM
         run: DEV_SHELL_TTY= scripts/dev-shell.sh scripts/vmtest-live.sh out/*.iso out/screenshots
 

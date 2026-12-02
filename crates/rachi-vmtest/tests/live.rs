@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use rachi_vmtest::{Accel, AgentClient, Boot, Firmware, MachineConfig, Vm};
+use rachi_vmtest::{Accel, AgentClient, Boot, Firmware, Graphics, MachineConfig, Vm};
 
 type Agent = AgentClient<std::os::unix::net::UnixStream>;
 
@@ -49,6 +49,7 @@ fn live_boots_rachios() {
     let mut config = MachineConfig::new(Boot::Cdrom(required_path("VMTEST_ISO")), work_dir.path());
     // The whole root filesystem of a live medium lives in memory.
     config.memory_mb = 4096;
+    config.graphics = Graphics::Gl;
     config.firmware = Firmware::Uefi {
         code: required_path("VMTEST_OVMF_CODE"),
         vars_template: required_path("VMTEST_OVMF_VARS"),
@@ -92,13 +93,46 @@ fn live_boots_rachios() {
     let evidence = report(&mut agent);
     println!("{evidence}");
     assert_eq!(still, niri, "niri did not stay up for 30 s");
+    let in_session = |command: &str| {
+        format!(
+            "sudo -u live XDG_RUNTIME_DIR=/run/user/1000 sh -c \
+             'NIRI_SOCKET=$(ls /run/user/1000/niri.*.sock | head -n 1) {command}' 2>&1"
+        )
+    };
+    // A running process is not a picture: niri must have an output to draw on.
+    let outputs = shell(&mut agent, &in_session("niri msg outputs"));
+    println!("== outputs\n{outputs}");
+    assert!(
+        outputs.contains("Output"),
+        "niri has no output to draw on:\n{outputs}"
+    );
 
+    // QEMU cannot dump the screen of a 3D card, so the compositor takes the
+    // picture and the agent hands the file over.
+    let taken = shell(
+        &mut agent,
+        &in_session("niri msg action screenshot-screen --path /tmp/screen.png"),
+    );
+    println!("== screenshot\n{taken}");
+    wait_for(
+        &mut agent,
+        "the screenshot file",
+        "test -s /tmp/screen.png && echo ready",
+        Duration::from_secs(20),
+    );
+    let picture = agent
+        .read_file("/tmp/screen.png")
+        .expect("the agent reads the screenshot");
     let screenshot = env::var_os("VMTEST_SCREENSHOT_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| work_dir.path().to_owned())
         .join("live_boots_rachios.png");
-    vm.screenshot(&screenshot).expect("QMP takes a screenshot");
-    println!("screenshot: {}", screenshot.display());
+    std::fs::write(&screenshot, &picture).expect("the screenshot is saved");
+    println!(
+        "screenshot: {} ({} bytes)",
+        screenshot.display(),
+        picture.len()
+    );
 
     let failed_units = shell(&mut agent, "systemctl --failed --no-legend");
     assert!(failed_units.is_empty(), "failed units:\n{failed_units}");
@@ -111,6 +145,12 @@ fn live_boots_rachios() {
     agent
         .poweroff()
         .expect("the agent acknowledges before powering off");
-    vm.wait_exit(Duration::from_secs(60))
-        .expect("the guest powers off");
+    if let Err(error) = vm.wait_exit(Duration::from_secs(90)) {
+        let console = vm.console_log();
+        let tail: Vec<&str> = console.lines().rev().take(25).collect();
+        panic!(
+            "the guest did not power off: {error}\nconsole tail (newest first):\n{}",
+            tail.join("\n")
+        );
+    }
 }

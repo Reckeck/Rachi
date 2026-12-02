@@ -33,7 +33,7 @@ DEV_SHELL_TTY= DEV_SHELL_ARGS="--volume $socket:/tmp/wayland-0 --env XDG_RUNTIME
             -drive if=pflash,format=raw,readonly=on,file=$ovmf/OVMF_CODE.4m.fd \
             -drive if=pflash,format=raw,file="$vars" \
             -drive file="$1",media=cdrom,readonly=on \
-            -device virtio-vga -display gtk \
+            -device virtio-vga-gl -display gtk,gl=on \
             -device qemu-xhci -device usb-tablet -device usb-kbd \
             -nic user,model=virtio-net-pci \
             -name "RachiOS live"
