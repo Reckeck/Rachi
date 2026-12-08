@@ -27,6 +27,7 @@ steps whose `check` says "not done".
 | `mount` | every planned mount is in the mount table |
 | `fstab`, `crypttab`, `keyboard`, `session`, `finish` | the file has exactly the content the step would write |
 | `bootloader` | the loader is on the boot file system and its configuration has exactly the planned content |
+| `hwdrivers` | nothing to install, or its marker |
 | `unpack`, `locale`, `users`, `services`, `initramfs`, `snapper` | a marker in the target holding the step's parameters, written after the programs ran |
 
 An interrupted `unpack` is run again as a whole. When the package manager's lock is still in the
@@ -35,6 +36,10 @@ are trusted (a record may be half-written, a package recorded before its install
 file cut short): the step has the target emptied, on every file system mounted there, and the
 packages go into an empty one. This holds while everything mounted in the target was made by
 `format` of the same plan; a scenario that keeps an existing file system must exempt it.
+
+The lock also undoes a finished `unpack`: `hwdrivers` installs packages after it, and a package
+manager killed there leaves the same untrusted target. `unpack` is then not done, the target is
+emptied, and every step after it finds its files gone and runs again.
 
 `snapper` writes the `root` configuration itself instead of asking the snapshot tool to create
 it: the tool would make its own subvolume inside the root, and the snapshots belong in the

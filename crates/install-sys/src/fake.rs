@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use hwprobe::Hardware;
+
 use crate::paths::TargetPaths;
 use crate::secret::Secret;
 use crate::traits::{
@@ -52,6 +54,7 @@ type ChrootHook = fn(&mut Fake, &str, &[&str]) -> Result<String>;
 pub struct Fake {
     firmware: FirmwareKind,
     memory: u64,
+    hardware: Hardware,
     disks: BTreeMap<String, FakeDisk>,
     blocks: BTreeMap<String, Block>,
     /// What is inside a closed encrypted container, by its device.
@@ -85,6 +88,7 @@ impl Fake {
         Self {
             firmware,
             memory,
+            hardware: Hardware::default(),
             disks: BTreeMap::new(),
             blocks: BTreeMap::new(),
             sealed: BTreeMap::new(),
@@ -100,6 +104,11 @@ impl Fake {
 
     pub fn with_disk(mut self, path: &str, disk: FakeDisk) -> Self {
         self.disks.insert(path.to_owned(), disk);
+        self
+    }
+
+    pub fn with_hardware(mut self, hardware: Hardware) -> Self {
+        self.hardware = hardware;
         self
     }
 
@@ -247,6 +256,10 @@ impl Probe for Fake {
             .get(device)
             .map(|block| block.info.clone())
             .unwrap_or_default())
+    }
+
+    fn hardware(&mut self) -> Result<Hardware> {
+        Ok(self.hardware.clone())
     }
 }
 

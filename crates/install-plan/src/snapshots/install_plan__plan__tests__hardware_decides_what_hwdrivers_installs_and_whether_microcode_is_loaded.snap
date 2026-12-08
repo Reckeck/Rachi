@@ -1,0 +1,43 @@
+---
+source: crates/install-plan/src/plan.rs
+expression: touched
+---
+[
+  {
+    "id": "hwdrivers",
+    "params": {
+      "repository": "/live/repo",
+      "packages": [
+        "intel-ucode",
+        "vulkan-intel"
+      ]
+    }
+  },
+  {
+    "id": "initramfs",
+    "params": {
+      "disk": "/dev/disk/by-id/virtio-target",
+      "root_partition": 2,
+      "luks": {
+        "label": "RACHI_ROOT",
+        "name": "rachi-root",
+        "pbkdf": "argon2id",
+        "allow_discards": true
+      },
+      "hooks": [
+        "base",
+        "systemd",
+        "microcode",
+        "modconf",
+        "keyboard",
+        "sd-vconsole",
+        "block",
+        "sd-encrypt",
+        "filesystems",
+        "fsck"
+      ],
+      "command_line": "root=/dev/mapper/rachi-root rootflags=subvol=@ rw",
+      "image": "/efi/EFI/Linux/rachios.efi"
+    }
+  }
+]

@@ -50,7 +50,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// List the packages an installation puts on the disk; the live medium is built from this
+    /// List the packages an installation may put on the disk; the live medium is built from this
     Packages,
     /// Print a JSON Schema: of the answer file, the output, the state file or the error ids
     Schema {
@@ -120,7 +120,7 @@ fn main() -> ExitCode {
             emit(printed, true)
         }
         Some(Command::Packages) => {
-            let packages = install_plan::target_packages(&install_model::Session::default().wm);
+            let packages = install_plan::repository_packages(&install_model::Session::default().wm);
             let text = packages.join("\n");
             emit(Ok::<_, AgentError>(Report::ok(packages, text)), json)
         }

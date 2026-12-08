@@ -10,7 +10,7 @@ platform crate: system paths and tool names live here, not in the steps.
 |---|---|
 | `Probe`, `Disks`, `Crypt`, `Fs`, `Packages`, `Chroot`, `Files`, `Bootloader` | the traits, one per kind of request |
 | `System` | all of them at once: what a step is given |
-| `Real` | the system's own tools: `sfdisk`, `cryptsetup`, `mkfs`, `btrfs`, `mount`, `pacstrap`, `arch-chroot` |
+| `Real` | the system's own tools: `sfdisk`, `cryptsetup`, `mkfs`, `btrfs`, `mount`, `pacstrap`, `arch-chroot`; what they print and what the kernel's files hold is read by `hwprobe` |
 | `Fake` | a model of a machine that records each changing call as a transcript line |
 | `TargetPaths` | where things are in the system being installed |
 | `Secret` | a passphrase or hash that never reaches a log, a transcript or debug output |
@@ -20,7 +20,8 @@ platform crate: system paths and tool names live here, not in the steps.
 Files belong to the file system they were written to: unmounting hides them, formatting loses
 them, a closed encrypted container hides what is inside. `fail_on` makes one chosen call fail,
 which is how an interrupted installation is tested. A failed package installation leaves the
-package manager's lock in the target, as a killed one does.
+package manager's lock in the target, as a killed one does. `with_hardware` gives the machine a
+processor and display adapters; without it there are none to install packages for.
 
 ## Check
 

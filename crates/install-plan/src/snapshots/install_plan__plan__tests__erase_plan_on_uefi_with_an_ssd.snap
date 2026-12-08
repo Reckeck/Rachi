@@ -236,7 +236,11 @@ expression: "plan(&config(), &facts()).unwrap()"
       }
     },
     {
-      "id": "hwdrivers"
+      "id": "hwdrivers",
+      "params": {
+        "repository": "/live/repo",
+        "packages": []
+      }
     },
     {
       "id": "session",

@@ -1,0 +1,28 @@
+{
+   "partitiontable": {
+      "label": "gpt",
+      "id": "6F3C1A52-9B7E-4D0A-8C21-5E4B7A9D3F10",
+      "device": "/dev/nvme0n1",
+      "unit": "sectors",
+      "firstlba": 2048,
+      "lastlba": 1000215182,
+      "sectorsize": 512,
+      "partitions": [
+         {
+            "node": "/dev/nvme0n1p1",
+            "start": 2048,
+            "size": 2097152,
+            "type": "C12A7328-F81F-11D2-BA4B-00A0C93EC93B",
+            "uuid": "0B6E2D11-47A3-4C5F-9E08-2A1D6C7B8E90",
+            "name": "EFI"
+         },{
+            "node": "/dev/nvme0n1p2",
+            "start": 2099200,
+            "size": 998115983,
+            "type": "0FC63DAF-8483-4772-8E79-3D69D8477DE4",
+            "uuid": "5D2F8A04-1C3B-4E6D-A7F9-0B1C2D3E4F50",
+            "name": "root"
+         }
+      ]
+   }
+}

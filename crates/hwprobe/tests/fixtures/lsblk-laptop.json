@@ -1,0 +1,91 @@
+{
+   "blockdevices": [
+      {
+         "name": "sda",
+         "path": "/dev/sda",
+         "type": "disk",
+         "size": 31914983424,
+         "rota": true,
+         "rm": true,
+         "model": "Ultra Fit",
+         "tran": "usb",
+         "fstype": "iso9660",
+         "label": "RACHIOS_202612",
+         "children": [
+            {
+               "name": "sda1",
+               "path": "/dev/sda1",
+               "type": "part",
+               "size": 1524629504,
+               "rota": true,
+               "rm": true,
+               "model": null,
+               "tran": null,
+               "fstype": "iso9660",
+               "label": "RACHIOS_202612"
+            },{
+               "name": "sda2",
+               "path": "/dev/sda2",
+               "type": "part",
+               "size": 262144000,
+               "rota": true,
+               "rm": true,
+               "model": null,
+               "tran": null,
+               "fstype": "vfat",
+               "label": "ARCHISO_EFI"
+            }
+         ]
+      },{
+         "name": "nvme0n1",
+         "path": "/dev/nvme0n1",
+         "type": "disk",
+         "size": 512110190592,
+         "rota": false,
+         "rm": false,
+         "model": "SAMSUNG MZVL2512HCJQ-00BL7",
+         "tran": "nvme",
+         "fstype": null,
+         "label": null,
+         "children": [
+            {
+               "name": "nvme0n1p1",
+               "path": "/dev/nvme0n1p1",
+               "type": "part",
+               "size": 1073741824,
+               "rota": false,
+               "rm": false,
+               "model": null,
+               "tran": "nvme",
+               "fstype": "vfat",
+               "label": "EFI"
+            },{
+               "name": "nvme0n1p2",
+               "path": "/dev/nvme0n1p2",
+               "type": "part",
+               "size": 511035400192,
+               "rota": false,
+               "rm": false,
+               "model": null,
+               "tran": "nvme",
+               "fstype": "crypto_LUKS",
+               "label": "rachi-root",
+               "children": [
+                  {
+                     "name": "root",
+                     "path": "/dev/mapper/root",
+                     "type": "crypt",
+                     "size": 511018622976,
+                     "rota": false,
+                     "rm": false,
+                     "model": null,
+                     "tran": null,
+                     "fstype": "btrfs",
+                     "label": "rachi"
+                  }
+               ]
+            }
+         ]
+      }
+   ]
+}

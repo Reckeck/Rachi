@@ -1,0 +1,6 @@
+{
+   "blockdevices": [
+      {"name": "sdb", "type": "disk", "size": 2000398934016, "rota": "1", "rm": "0"},
+      {"name": "sr0", "type": "rom", "size": 1073741312, "rota": "1", "rm": "1"}
+   ]
+}

@@ -10,6 +10,8 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use hwprobe::{Hardware, PciDevice};
+
 use crate::paths::TargetPaths;
 use crate::secret::Secret;
 use crate::traits::{
@@ -19,6 +21,8 @@ use crate::traits::{
 
 const EFI_FIRMWARE_MARK: &str = "/sys/firmware/efi";
 const MEMORY_TABLE: &str = "/proc/meminfo";
+const PROCESSOR_TABLE: &str = "/proc/cpuinfo";
+const PCI_BUS: &str = "/sys/bus/pci/devices";
 const MOUNT_TABLE: &str = "/proc/self/mountinfo";
 const MAPPER_DIR: &str = "/dev/mapper";
 const LOADER_SOURCE: &str = "/usr/share/limine/BOOTX64.EFI";
@@ -83,26 +87,29 @@ fn io_failure(operation: &str, path: &str) -> impl FnOnce(std::io::Error) -> Sys
     move |error| SysError::new(operation, error.to_string())
 }
 
-/// `MemTotal:       16303428 kB` → bytes.
-fn parse_memory(table: &str) -> Option<u64> {
-    let line = table.lines().find(|line| line.starts_with("MemTotal:"))?;
-    let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
-    Some(kib * 1024)
+fn block_info_of(export: &str) -> BlockInfo {
+    let signature = hwprobe::signature(export);
+    BlockInfo {
+        kind: signature.kind,
+        label: signature.label,
+        uuid: signature.uuid,
+    }
 }
 
-/// The `KEY=value` lines of `blkid -o export`.
-fn parse_block_info(export: &str) -> BlockInfo {
-    let value = |key: &str| {
-        export
-            .lines()
-            .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
-            .map(str::to_owned)
+/// The devices on the PCI bus, each from the file the kernel keeps for it.
+/// A machine without the bus has none.
+fn pci_devices(bus: &Path) -> std::io::Result<Vec<PciDevice>> {
+    let entries = match fs::read_dir(bus) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
     };
-    BlockInfo {
-        kind: value("TYPE"),
-        label: value("LABEL"),
-        uuid: value("UUID"),
+    let mut devices = Vec::new();
+    for entry in entries {
+        let description = fs::read_to_string(entry?.path().join("uevent"))?;
+        devices.extend(hwprobe::pci_device(&description));
     }
+    Ok(devices)
 }
 
 /// Mounts at or under `root` from the kernel's mount table, outermost first.
@@ -161,7 +168,7 @@ impl Probe for Real {
 
     fn memory_bytes(&mut self) -> Result<u64> {
         let table = fs::read_to_string(MEMORY_TABLE).map_err(io_failure("read", MEMORY_TABLE))?;
-        parse_memory(&table).ok_or_else(|| failure("memory size", "no MemTotal line"))
+        hwprobe::memory_bytes(&table).ok_or_else(|| failure("memory size", "no MemTotal line"))
     }
 
     fn is_rotational(&mut self, disk: &str) -> Result<bool> {
@@ -174,8 +181,15 @@ impl Probe for Real {
         }
         // blkid exits with 2 when it recognises nothing: an empty device, not a failure.
         Ok(tool("blkid", &["-p", "-o", "export", device], None)
-            .map(|export| parse_block_info(&export))
+            .map(|export| block_info_of(&export))
             .unwrap_or_default())
+    }
+
+    fn hardware(&mut self) -> Result<Hardware> {
+        let processors =
+            fs::read_to_string(PROCESSOR_TABLE).map_err(io_failure("read", PROCESSOR_TABLE))?;
+        let devices = pci_devices(Path::new(PCI_BUS)).map_err(io_failure("read", PCI_BUS))?;
+        Ok(Hardware::from_parts(&processors, &devices))
     }
 }
 
@@ -544,27 +558,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn memory_is_read_from_the_total_line() {
-        let table = "MemFree:  1 kB\nMemTotal:       16303428 kB\nMemAvailable: 2 kB\n";
-        assert_eq!(parse_memory(table), Some(16_303_428 * 1024));
-        assert_eq!(parse_memory("nothing"), None);
-    }
-
-    #[test]
-    fn block_info_takes_type_label_and_uuid() {
-        let export = "DEVNAME=/dev/vda2\nUUID=aa-bb\nLABEL=RACHI_ROOT\nVERSION=2\nTYPE=crypto_LUKS\nUSAGE=crypto\n";
+    fn a_signature_becomes_what_the_steps_ask_about_a_device() {
+        let export = "DEVNAME=/dev/vda2\nUUID=aa-bb\nLABEL=RACHI_ROOT\nTYPE=crypto_LUKS\n";
         assert_eq!(
-            parse_block_info(export),
+            block_info_of(export),
             BlockInfo {
                 kind: Some("crypto_LUKS".into()),
                 label: Some("RACHI_ROOT".into()),
                 uuid: Some("aa-bb".into())
             }
         );
-        assert_eq!(
-            parse_block_info("DEVNAME=/dev/vda1\n"),
-            BlockInfo::default()
+        assert_eq!(block_info_of("DEVNAME=/dev/vda1\n"), BlockInfo::default());
+    }
+
+    #[test]
+    fn the_bus_gives_every_device_that_describes_itself() {
+        let scratch = tempfile::tempdir().unwrap();
+        let describe = |slot: &str, description: &str| {
+            let device = scratch.path().join(slot);
+            fs::create_dir_all(&device).unwrap();
+            fs::write(device.join("uevent"), description).unwrap();
+        };
+        describe(
+            "0000:00:02.0",
+            "DRIVER=i915\nPCI_CLASS=30000\nPCI_ID=8086:46A6\n",
         );
+        describe("0000:00:1c.0", "DRIVER=pcieport\n");
+        assert_eq!(
+            pci_devices(scratch.path()).unwrap(),
+            [PciDevice {
+                class: 0x0300,
+                vendor: 0x8086,
+                device: 0x46a6
+            }]
+        );
+        assert_eq!(pci_devices(&scratch.path().join("absent")).unwrap(), []);
     }
 
     #[test]

@@ -157,6 +157,7 @@ fn probe(
         uefi: firmware == FirmwareKind::Uefi,
         repository: repository.to_owned(),
         kernel_args: kernel_args.to_vec(),
+        hardware: system.hardware().map_err(probe_failed)?,
     };
     Ok(Machine {
         firmware,

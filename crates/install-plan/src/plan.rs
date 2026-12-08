@@ -1,7 +1,9 @@
 use std::fmt;
 
+use hwprobe::Hardware;
 use install_model::{Firmware, InstallConfig, LayoutError, erase_layout};
 
+use crate::hardware::{hardware_packages, initramfs_hooks};
 use crate::step::{FstabEntry, FstabSource, InstallPlan, Luks, MountSpec, PlannedUser, Step};
 
 const GIB: u64 = 1 << 30;
@@ -122,6 +124,8 @@ pub struct Facts {
     pub repository: String,
     /// Extra kernel arguments, such as a serial console on a test machine.
     pub kernel_args: Vec<String>,
+    /// The processor and display adapters that get packages of their own.
+    pub hardware: Hardware,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -323,7 +327,10 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
                 })
                 .collect(),
         },
-        Step::Hwdrivers,
+        Step::Hwdrivers {
+            repository: facts.repository.clone(),
+            packages: hardware_packages(&facts.hardware),
+        },
         Step::Session {
             session_command,
             autologin,
@@ -339,7 +346,7 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
             disk: initramfs_disk,
             root_partition: ROOT_PARTITION,
             luks: initramfs_luks,
-            hooks: owned(INITRAMFS_HOOKS),
+            hooks: initramfs_hooks(owned(INITRAMFS_HOOKS), &facts.hardware),
             command_line,
             image: format!("/{BOOT_TARGET}/{IMAGE}"),
         },
@@ -397,7 +404,26 @@ admin = true
             uefi: true,
             repository: "/live/repo".to_owned(),
             kernel_args: Vec::new(),
+            hardware: Hardware::default(),
         }
+    }
+
+    #[test]
+    fn hardware_decides_what_hwdrivers_installs_and_whether_microcode_is_loaded() {
+        let laptop = Facts {
+            hardware: Hardware {
+                cpu: Some(hwprobe::CpuVendor::Intel),
+                gpus: vec![hwprobe::GpuVendor::Intel, hwprobe::GpuVendor::Nvidia],
+            },
+            ..facts()
+        };
+        let planned = plan(&config(), &laptop).unwrap();
+        let touched: Vec<&Step> = planned
+            .jobs
+            .iter()
+            .filter(|step| matches!(step, Step::Hwdrivers { .. } | Step::Initramfs { .. }))
+            .collect();
+        insta::assert_json_snapshot!(touched);
     }
 
     #[test]

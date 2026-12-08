@@ -1,5 +1,7 @@
 use std::fmt;
 
+use hwprobe::Hardware;
+
 use crate::secret::Secret;
 
 /// A failed call: which operation, and what the system said.
@@ -62,6 +64,9 @@ pub trait Probe {
     fn memory_bytes(&mut self) -> Result<u64>;
     fn is_rotational(&mut self, disk: &str) -> Result<bool>;
     fn block_info(&mut self, device: &str) -> Result<BlockInfo>;
+    /// The processor and the display adapters: what decides which hardware
+    /// packages the installed system gets.
+    fn hardware(&mut self) -> Result<Hardware>;
 }
 
 pub trait Disks {

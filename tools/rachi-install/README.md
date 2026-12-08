@@ -24,8 +24,9 @@ rachi-install schema answers                      # JSON Schema of the answer fi
 | `--kernel-arg <arg>` | an extra kernel argument of the installed system (repeatable), such as `console=ttyS0` on a test machine |
 | `--json` | machine-readable output; errors follow the agent contract of `rachi-agent` |
 
-`packages` lists what an installation puts on the disk; the live medium's package repository is
-built from that list. `schema <errors|answers|install|state>` prints the schema of the error ids, the answer file,
+`packages` lists what an installation may put on the disk: the packages of every machine and
+those only some hardware gets (microcode, graphics drivers). The live medium's package repository
+is built from that list. `schema <errors|answers|install|state>` prints the schema of the error ids, the answer file,
 the output and the state file.
 
 ## Resuming

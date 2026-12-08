@@ -255,7 +255,13 @@ impl Job for StepJob {
             Step::Snapper { .. } => {
                 "set up snapshots and take the first one of the new system".to_owned()
             }
-            Step::Hwdrivers | Step::Secureboot | Step::Swapfile | Step::Persist | Step::Browser => {
+            Step::Hwdrivers { packages, .. } if packages.is_empty() => {
+                "no packages needed for this machine's hardware".to_owned()
+            }
+            Step::Hwdrivers { packages, .. } => {
+                format!("install the hardware packages: {}", packages.join(", "))
+            }
+            Step::Secureboot | Step::Swapfile | Step::Persist | Step::Browser => {
                 "nothing to do in this version".to_owned()
             }
         }
@@ -332,13 +338,19 @@ impl Job for StepJob {
                 Ok(installed && file_is(context, &paths.loader_config(boot), config)?)
             }
             Step::Initramfs { .. } | Step::Snapper { .. } => self.marked(context),
-            Step::Unpack { .. }
-            | Step::Locale { .. }
-            | Step::Users { .. }
-            | Step::Services { .. } => self.marked(context),
-            Step::Hwdrivers | Step::Secureboot | Step::Swapfile | Step::Persist | Step::Browser => {
-                Ok(true)
+            // A lock nobody holds means a package manager was killed in the
+            // target, in this step or in a later one that installs packages:
+            // the target is not trusted, so the packages are not there.
+            Step::Unpack { .. } => {
+                let paths = TargetPaths::new(context.target);
+                let interrupted = context.system.read(&paths.package_lock())?.is_some();
+                Ok(!interrupted && self.marked(context)?)
             }
+            Step::Locale { .. } | Step::Users { .. } | Step::Services { .. } => {
+                self.marked(context)
+            }
+            Step::Hwdrivers { packages, .. } => Ok(packages.is_empty() || self.marked(context)?),
+            Step::Secureboot | Step::Swapfile | Step::Persist | Step::Browser => Ok(true),
         }
     }
 
@@ -592,9 +604,17 @@ impl Job for StepJob {
                 }
                 self.mark(context)
             }
-            Step::Hwdrivers | Step::Secureboot | Step::Swapfile | Step::Persist | Step::Browser => {
-                Ok(())
+            Step::Hwdrivers { packages, .. } if packages.is_empty() => Ok(()),
+            Step::Hwdrivers {
+                repository,
+                packages,
+            } => {
+                context
+                    .system
+                    .install(context.target, repository, packages)?;
+                self.mark(context)
             }
+            Step::Secureboot | Step::Swapfile | Step::Persist | Step::Browser => Ok(()),
         }
     }
 

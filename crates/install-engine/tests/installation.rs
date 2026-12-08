@@ -7,11 +7,14 @@ use install_engine::{EngineError, Summary, run};
 use install_jobs::{Context, Secrets, jobs};
 use install_model::InstallConfig;
 use install_plan::{Facts, InstallPlan, plan};
-use install_sys::{Fake, FakeDisk, Files, FirmwareKind, Secret};
+use install_sys::{CpuVendor, Fake, FakeDisk, Files, FirmwareKind, GpuVendor, Hardware, Secret};
 
 const DISK: &str = "/dev/disk/by-id/virtio-target";
 const TARGET: &str = "/mnt";
 const GIB: u64 = 1 << 30;
+/// How the transcript starts the packages of every machine, and those of this one's hardware.
+const SYSTEM_PACKAGES: &str = "packages /mnt from /live/repo: base ";
+const HARDWARE_PACKAGES: &str = "packages /mnt from /live/repo: intel-ucode ";
 
 const ANSWERS: &str = r#"
 schema = 1
@@ -33,6 +36,13 @@ password_hash_file = "/run/credentials/install/user"
 admin = true
 "#;
 
+fn hardware() -> Hardware {
+    Hardware {
+        cpu: Some(CpuVendor::Intel),
+        gpus: vec![GpuVendor::Intel],
+    }
+}
+
 fn the_plan() -> InstallPlan {
     let config = InstallConfig::from_toml(ANSWERS).unwrap();
     let facts = Facts {
@@ -41,6 +51,7 @@ fn the_plan() -> InstallPlan {
         uefi: true,
         repository: "/live/repo".to_owned(),
         kernel_args: Vec::new(),
+        hardware: hardware(),
     };
     plan(&config, &facts).unwrap()
 }
@@ -88,8 +99,8 @@ fn a_clean_installation_does_this_to_the_machine() {
     assert_eq!(
         walk(&mut fake),
         Ok(Summary {
-            ran: 15,
-            skipped: 5
+            ran: 16,
+            skipped: 4
         })
     );
     let transcript = fake.transcript().join("\n");
@@ -212,6 +223,60 @@ fn packages_interrupted_half_way_go_into_an_emptied_target() {
 }
 
 #[test]
+fn hardware_packages_interrupted_half_way_leave_nothing_of_the_target_trusted() {
+    let mut fake = machine();
+    fake.fail_on(HARDWARE_PACKAGES);
+    assert!(walk(&mut fake).is_err());
+    fake.clear_transcript();
+    walk(&mut fake).unwrap();
+    let position = |prefix: &str| {
+        fake.transcript()
+            .iter()
+            .position(|line| line.starts_with(prefix))
+    };
+    let discarded = position("discard packages ").expect("the leftovers were kept");
+    let system = position(SYSTEM_PACKAGES).expect("the system was not installed again");
+    let hardware = position(HARDWARE_PACKAGES).expect("the hardware packages were left out");
+    assert!(discarded < system && system < hardware);
+    assert_eq!(count(&fake, "partition "), 0);
+    assert_eq!(count(&fake, "mkfs."), 0);
+}
+
+#[test]
+fn a_machine_without_known_hardware_installs_no_hardware_packages() {
+    let config = InstallConfig::from_toml(ANSWERS).unwrap();
+    let facts = Facts {
+        disk_bytes: 64 * GIB,
+        rotational: false,
+        uefi: true,
+        repository: "/live/repo".to_owned(),
+        kernel_args: Vec::new(),
+        hardware: Hardware::default(),
+    };
+    let secrets = secrets();
+    let mut fake = machine();
+    let mut context = Context {
+        system: &mut fake,
+        secrets: &secrets,
+        target: TARGET,
+    };
+    let summary = run(
+        &jobs(&plan(&config, &facts).unwrap()),
+        &mut context,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
+    assert_eq!(
+        summary,
+        Ok(Summary {
+            ran: 15,
+            skipped: 5
+        })
+    );
+    assert_eq!(count(&fake, "packages "), 1);
+}
+
+#[test]
 fn an_installation_interrupted_at_any_call_can_be_resumed() {
     let mut reference = machine();
     walk(&mut reference).unwrap();
@@ -237,17 +302,19 @@ fn an_installation_interrupted_at_any_call_can_be_resumed() {
         );
 
         // What destroys data happens at most once after the interruption.
-        for destructive in ["partition ", "luks-format ", "packages "] {
+        for destructive in ["partition ", "luks-format ", SYSTEM_PACKAGES] {
             assert!(
                 count(&fake, destructive) <= 1,
                 "call {index} `{call}`: `{destructive}` repeated"
             );
         }
-        // Packages are installed again only when the first run did not get to mark them done.
+        // The system's packages are installed again only when the first run did not get to
+        // mark them done, or when a later package installation was the one interrupted.
         if first.is_err() {
+            let distrusted = call.starts_with(HARDWARE_PACKAGES);
             assert_eq!(
-                count(&fake, "packages "),
-                usize::from(!marked_before),
+                count(&fake, SYSTEM_PACKAGES),
+                usize::from(!marked_before || distrusted),
                 "call {index} `{call}`"
             );
         }

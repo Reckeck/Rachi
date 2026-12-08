@@ -109,7 +109,12 @@ pub enum Step {
     Users {
         users: Vec<PlannedUser>,
     },
-    Hwdrivers,
+    /// Packages only this machine's hardware needs; none on a machine
+    /// that needs none.
+    Hwdrivers {
+        repository: String,
+        packages: Vec<String>,
+    },
     Session {
         /// The compositor session the greeter starts.
         session_command: String,
@@ -170,7 +175,7 @@ impl Step {
             Self::Locale { .. } => "locale",
             Self::Keyboard { .. } => "keyboard",
             Self::Users { .. } => "users",
-            Self::Hwdrivers => "hwdrivers",
+            Self::Hwdrivers { .. } => "hwdrivers",
             Self::Session { .. } => "session",
             Self::Bootloader { .. } => "bootloader",
             Self::Secureboot => "secureboot",

@@ -1,0 +1,23 @@
+{
+   "partitiontable": {
+      "label": "dos",
+      "id": "0x3f2a9c1e",
+      "device": "/dev/sdb",
+      "unit": "sectors",
+      "sectorsize": 512,
+      "partitions": [
+         {
+            "node": "/dev/sdb1",
+            "start": 2048,
+            "size": 1048576,
+            "type": "7",
+            "bootable": true
+         },{
+            "node": "/dev/sdb2",
+            "start": 1050624,
+            "size": 3906011136,
+            "type": "83"
+         }
+      ]
+   }
+}
