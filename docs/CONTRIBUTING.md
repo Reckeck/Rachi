@@ -37,6 +37,7 @@ Plain git works too — CI runs the same checks either way.
 - Commits follow Conventional Commits, are signed (ssh or gpg), and carry a `Signed-off-by` line (DCO, https://developercertificate.org): `git commit -s`, or the same line at the end of a `jj describe` message.
 - `--json`, stable exit codes and `--dry-run` are mandatory for new CLI commands.
 - Any logic comes with tests; the model stays separate from I/O. A new VM scenario declares `covers`.
+- Every crate (`crates/*`, `tools/*`) has a `README.md`: what it is, what is inside, how to check it. It changes together with the crate.
 - No secrets, personal data or real logs in code or fixtures — fake or anonymised only.
 
 ## Pull requests
