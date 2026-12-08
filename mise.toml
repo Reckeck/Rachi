@@ -40,12 +40,8 @@ run = [
 description = "Packages touched by the current change and what depends on them"
 run = "cargo run -q -p rachi-dev -- affected"
 
-[tasks.graph]
-description = "Rebuild the knowledge graph (AST only, no LLM calls)"
-run = "graphify update ."
-
 [tasks.push]
-description = "Secret scan, checks, graph, then push the current change (PUSH_DRY_RUN=1 stops before the push)"
+description = "Secret scan, checks, then push the current change (PUSH_DRY_RUN=1 stops before the push)"
 run = "scripts/push.sh"
 
 [tasks.dev-shell]

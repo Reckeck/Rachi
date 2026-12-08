@@ -38,9 +38,6 @@ else
     cargo test --workspace
 fi
 
-step "knowledge graph"
-if command -v graphify >/dev/null; then graphify update .; else echo "graphify is missing, skipped"; fi
-
 if [ "${PUSH_DRY_RUN:-0}" = "1" ]; then
     printf '\nall checks passed; PUSH_DRY_RUN=1, nothing was pushed\n'
     exit 0
