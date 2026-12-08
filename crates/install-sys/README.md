@@ -19,7 +19,8 @@ platform crate: system paths and tool names live here, not in the steps.
 
 Files belong to the file system they were written to: unmounting hides them, formatting loses
 them, a closed encrypted container hides what is inside. `fail_on` makes one chosen call fail,
-which is how an interrupted installation is tested.
+which is how an interrupted installation is tested. A failed package installation leaves the
+package manager's lock in the target, as a killed one does.
 
 ## Check
 

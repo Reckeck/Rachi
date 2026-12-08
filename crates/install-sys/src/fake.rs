@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::paths::TargetPaths;
 use crate::secret::Secret;
 use crate::traits::{
     BlockInfo, Bootloader, Chroot, Crypt, Disks, Files, FirmwareKind, Fs, LuksParams, Mount,
@@ -495,10 +496,24 @@ impl Packages for Fake {
                 "nothing is mounted there",
             ));
         }
+        // The package manager holds its lock while it works; one that is
+        // stopped half-way leaves the lock behind.
+        let lock = TargetPaths::new(root).package_lock();
+        self.put(&lock, b"", false);
         self.record(format!(
             "packages {root} from {repository}: {}",
             packages.join(" ")
-        ))
+        ))?;
+        self.files.remove(&lock);
+        Ok(())
+    }
+
+    fn discard(&mut self, root: &str) -> Result<()> {
+        self.record(format!("discard packages {root}"))?;
+        let lock = TargetPaths::new(root).package_lock();
+        self.files
+            .retain(|path, _| !is_under(path, root) || *path == lock);
+        Ok(())
     }
 }
 

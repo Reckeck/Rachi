@@ -7,6 +7,8 @@
 #
 #   VMTEST_INSTALLER=1  install with rachi-install built from the working copy
 #                       instead of the one in the image
+#   VMTEST_KILL_AFTER=N  install_resume_after_failure kills the package manager
+#                       once N packages are recorded (30 by default)
 set -euo pipefail
 
 iso="$(realpath "${1:?usage: vmtest-live.sh <image.iso> [<screenshot-dir>]}")"

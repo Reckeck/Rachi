@@ -7,7 +7,7 @@
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::paths::TargetPaths;
@@ -394,6 +394,8 @@ impl Packages for Real {
         // An installer that was killed half-way leaves its lock and its
         // mounts in the target. Nothing else works on a target that is being
         // installed, so both are leftovers, and the next attempt clears them.
+        // The lock goes last before the package manager starts: while it is
+        // there, the step knows the target is not to be trusted.
         let paths = TargetPaths::new(root);
         for mount in paths.installer_mounts() {
             let _ = tool("umount", &["--recursive", &mount], None);
@@ -420,6 +422,68 @@ impl Packages for Real {
         let _ = tool("gpgconf", &["--homedir", &keyring, "--kill", "all"], None);
         installed
     }
+
+    fn discard(&mut self, root: &str) -> Result<()> {
+        let paths = TargetPaths::new(root);
+        for mount in paths.installer_mounts() {
+            let _ = tool("umount", &["--recursive", &mount], None);
+        }
+        let mounts = self.mounts_under(root)?;
+        // Only the disks of the target are emptied. Anything else still
+        // mounted there (the kernel's file systems of a killed installer
+        // that would not unmount) is a reason to stop, not something to
+        // walk into and delete from.
+        if let Some(foreign) = foreign_mount(&mounts) {
+            return Err(failure(
+                &format!("empty {root}"),
+                format!(
+                    "{} is mounted at {}; it is not a disk of the target",
+                    foreign.device, foreign.target
+                ),
+            ));
+        }
+        if !mounts.iter().any(|mount| mount.target == root) {
+            return Err(failure(
+                &format!("empty {root}"),
+                "nothing is mounted there",
+            ));
+        }
+        let mut stay: Vec<PathBuf> = mounts
+            .iter()
+            .map(|mount| PathBuf::from(&mount.target))
+            .collect();
+        let lock = PathBuf::from(paths.package_lock());
+        stay.push(lock.clone());
+        empty_tree(Path::new(root), &stay, &lock)
+            .map_err(|error| failure(&format!("empty {root}"), error.to_string()))
+    }
+}
+
+/// The first mount that is not a block device: not a disk of the target.
+fn foreign_mount(mounts: &[Mount]) -> Option<&Mount> {
+    mounts
+        .iter()
+        .find(|mount| !mount.device.starts_with("/dev/"))
+}
+
+/// Removes everything under `directory` except `kept` and the directories
+/// that are in `stay` or lead to them. Links are removed, never followed.
+fn empty_tree(directory: &Path, stay: &[PathBuf], kept: &Path) -> std::io::Result<()> {
+    for entry in fs::read_dir(directory)? {
+        let path = entry?.path();
+        if path == kept {
+            continue;
+        }
+        if fs::symlink_metadata(&path)?.is_dir() {
+            empty_tree(&path, stay, kept)?;
+            if !stay.iter().any(|staying| staying.starts_with(&path)) {
+                fs::remove_dir(&path)?;
+            }
+        } else {
+            fs::remove_file(&path)?;
+        }
+    }
+    Ok(())
 }
 
 impl Chroot for Real {
@@ -538,6 +602,73 @@ mod tests {
             ]
         );
         assert_eq!(found[0].options, "rw,compress=zstd:1,subvolid=256,subvol=@");
+    }
+
+    #[test]
+    fn emptying_a_target_keeps_mount_points_and_the_lock_and_follows_no_link() {
+        let scratch = tempfile::tempdir().unwrap();
+        let outside = scratch.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("precious"), "").unwrap();
+        let root = scratch.path().join("target");
+        let log_mount = root.join("var/log");
+        let lock = root.join("var/lib/pacman/db.lck");
+        fs::create_dir_all(&log_mount).unwrap();
+        fs::create_dir_all(root.join("var/lib/pacman/local/ncurses-6.6-2")).unwrap();
+        fs::create_dir_all(root.join("usr/lib")).unwrap();
+        fs::write(&lock, "").unwrap();
+        fs::write(log_mount.join("pacman.log"), "half").unwrap();
+        fs::write(root.join("usr/lib/libncurses.so"), "half").unwrap();
+        symlink(&outside, root.join("usr/elsewhere")).unwrap();
+
+        let stay = [root.clone(), log_mount.clone(), lock.clone()];
+        empty_tree(&root, &stay, &lock).unwrap();
+
+        let mut left: Vec<String> = Vec::new();
+        let mut pending = vec![root.clone()];
+        while let Some(directory) = pending.pop() {
+            for entry in fs::read_dir(&directory).unwrap() {
+                let path = entry.unwrap().path();
+                left.push(path.strip_prefix(&root).unwrap().display().to_string());
+                if path.is_dir() {
+                    pending.push(path);
+                }
+            }
+        }
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                "var",
+                "var/lib",
+                "var/lib/pacman",
+                "var/lib/pacman/db.lck",
+                "var/log"
+            ]
+        );
+        assert!(outside.join("precious").exists());
+    }
+
+    #[test]
+    fn a_mount_that_is_not_a_disk_stops_the_emptying() {
+        let mount = |device: &str, target: &str| Mount {
+            device: device.to_owned(),
+            target: target.to_owned(),
+            options: String::new(),
+        };
+        let disks = [
+            mount("/dev/mapper/root", "/mnt"),
+            mount("/dev/vda1", "/mnt/boot"),
+        ];
+        assert_eq!(foreign_mount(&disks), None);
+        let leftover = [
+            mount("/dev/mapper/root", "/mnt"),
+            mount("efivarfs", "/mnt/sys/firmware/efi/efivars"),
+        ];
+        assert_eq!(
+            foreign_mount(&leftover).map(|found| found.target.as_str()),
+            Some("/mnt/sys/firmware/efi/efivars")
+        );
     }
 
     #[test]

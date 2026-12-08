@@ -423,6 +423,15 @@ impl Job for StepJob {
                 repository,
                 packages,
             } => {
+                // A lock nobody holds is what a package manager killed in
+                // the middle leaves. Neither its record nor the files are the
+                // whole truth then: a record may be half-written, a package
+                // recorded before its install script ran, a file cut short.
+                // Nothing but the packages is in the target at this step, so
+                // nothing of it is kept and the packages go into an empty one.
+                if context.system.read(&paths.package_lock())?.is_some() {
+                    context.system.discard(context.target)?;
+                }
                 context
                     .system
                     .install(context.target, repository, packages)?;

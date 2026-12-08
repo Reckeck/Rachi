@@ -413,6 +413,9 @@ dependencies = [
 [[package]]
 name = "install-sys"
 version = "0.0.0"
+dependencies = [
+ "tempfile",
+]
 
 [[package]]
 name = "is_terminal_polyfill"

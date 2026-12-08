@@ -29,6 +29,13 @@ steps whose `check` says "not done".
 | `bootloader` | the loader is on the boot file system and its configuration has exactly the planned content |
 | `unpack`, `locale`, `users`, `services`, `initramfs` | a marker in the target holding the step's parameters, written after the programs ran |
 
+An interrupted `unpack` is run again as a whole. When the package manager's lock is still in the
+target, it was killed in the middle, and neither its record of installed packages nor the files
+are trusted (a record may be half-written, a package recorded before its install script ran, a
+file cut short): the step has the target emptied, on every file system mounted there, and the
+packages go into an empty one. This holds while everything mounted in the target was made by
+`format` of the same plan; a scenario that keeps an existing file system must exempt it.
+
 `mount` is the one step that holds something: its `cleanup` unmounts the target and closes the
 container.
 

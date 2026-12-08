@@ -18,6 +18,41 @@ const PROMPT: &str = "Please enter passphrase";
 const USER: &str = "rachi";
 const INSTALL_LIMIT: Duration = Duration::from_secs(1500);
 
+/// Starts the installation and kills it once `@recorded@` packages are
+/// recorded in the target and the next one is being unpacked. Succeeds only
+/// when what is left is what such a kill leaves: the lock and that many
+/// records. The half-unpacked package may have been finished by the time
+/// the kill lands; then the package manager died between two packages or
+/// in an install script, which is as good an interruption.
+const INTERRUPT_UNPACKING: &str = r#"
+records=/run/rachi-install/target/var/lib/pacman/local
+half_recorded() {
+    for entry in "$records"/*/; do
+        [ -d "$entry" ] && [ ! -e "$entry/desc" ] && echo "$entry"
+    done
+}
+setsid @install@ >/tmp/first.log 2>&1 &
+installer=$!
+for attempt in $(seq 9000); do
+    if [ "$(ls "$records" 2>/dev/null | wc -l)" -gt @recorded@ ] && [ -n "$(half_recorded)" ]; then
+        break
+    fi
+    kill -0 "$installer" 2>/dev/null || break
+    sleep 0.1
+done
+pkill -KILL -x pacman; pkill -KILL -x rachi-install; pkill -KILL -x pacstrap
+sleep 1
+half="$(half_recorded)"
+count="$(ls "$records" 2>/dev/null | wc -l)"
+if [ -e "$records/../db.lck" ] && [ "$count" -gt @recorded@ ]; then
+    echo "killed with $count records, ${half:+half-way through }${half:-between two packages}"
+else
+    echo "lock: $(ls "$records/../db.lck" 2>&1); records: $count; half: $half"
+    cat /tmp/first.log
+    exit 1
+fi
+"#;
+
 fn required_path(variable: &str) -> PathBuf {
     let value = env::var_os(variable).unwrap_or_else(|| panic!("{variable} is not set"));
     PathBuf::from(value)
@@ -296,23 +331,22 @@ fn install_luks() {
 #[ignore = "needs a test image, QEMU and OVMF: the iso workflow runs it"]
 fn install_resume_after_failure() {
     let (mut scenario, mut live) = live_machine("resume");
-    // The installer and the package manager it runs are killed while the
-    // packages are being unpacked, as a crash or an impatient hand would.
-    let interrupted = format!(
-        "setsid {} >/tmp/first.log 2>&1 & \
-         for attempt in $(seq 600); do pgrep -x pacman >/dev/null && break; sleep 0.5; done; \
-         pgrep -x pacman >/dev/null || {{ cat /tmp/first.log; exit 1; }}; \
-         sleep 5; \
-         pkill -KILL -x rachi-install; pkill -KILL -x pacstrap; pkill -KILL -x pacman; sleep 1; \
-         test -e /run/rachi-install/target/var/lib/pacman/db.lck",
-        install_command(scenario.vm.as_ref())
-    );
+    // The package manager is killed in the middle of a package, as a crash
+    // or an impatient hand would: some packages are recorded, one is as a
+    // rule half unpacked with a record that is only a directory, the lock
+    // is left.
+    // Killing it earlier, while it still reads the packages, proves little.
+    let recorded_first = env::var("VMTEST_KILL_AFTER").unwrap_or_else(|_| "30".to_owned());
+    let interrupted = INTERRUPT_UNPACKING
+        .replace("@install@", &install_command(scenario.vm.as_ref()))
+        .replace("@recorded@", &recorded_first);
     let (code, printed) = shell(&mut live, &interrupted, Duration::from_secs(600));
     assert_eq!(
         code,
         Some(0),
         "the installation was not caught while unpacking:\n{printed}"
     );
+    println!("{printed}");
 
     let (code, report) = shell(&mut live, "rachi-install --resume --yes", INSTALL_LIMIT);
     println!("{report}");
@@ -336,6 +370,9 @@ fn install_resume_after_failure() {
     // Every package of the plan is whole: the interrupted one too.
     let broken = ask(&mut agent, "pacman -Qkq 2>/dev/null | head -n 20; true");
     assert!(broken.is_empty(), "packages with missing files:\n{broken}");
+    // No configuration file of the first attempt was kept beside a new one.
+    let set_aside = ask(&mut agent, "find /etc -name '*.pacnew'");
+    assert!(set_aside.is_empty(), "files set aside:\n{set_aside}");
     let failed = ask(&mut agent, "systemctl --failed --no-legend");
     assert!(failed.is_empty(), "failed units:\n{failed}");
     power_off(&mut scenario, agent);

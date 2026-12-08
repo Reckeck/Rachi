@@ -120,6 +120,28 @@ fn walking_a_finished_installation_again_only_mounts_it() {
 }
 
 #[test]
+fn packages_interrupted_half_way_go_into_an_emptied_target() {
+    let mut fake = machine();
+    fake.fail_on("packages ");
+    assert!(walk(&mut fake).is_err());
+    fake.clear_transcript();
+    walk(&mut fake).unwrap();
+    let position = |prefix: &str| {
+        fake.transcript()
+            .iter()
+            .position(|line| line.starts_with(prefix))
+    };
+    let discarded = position("discard packages ").expect("the leftovers were kept");
+    let installed = position("packages ").expect("nothing was installed");
+    assert!(discarded < installed);
+
+    // An installation that was not interrupted leaves nothing to distrust.
+    let mut clean = machine();
+    walk(&mut clean).unwrap();
+    assert_eq!(count(&clean, "discard packages "), 0);
+}
+
+#[test]
 fn an_installation_interrupted_at_any_call_can_be_resumed() {
     let mut reference = machine();
     walk(&mut reference).unwrap();

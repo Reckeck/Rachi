@@ -28,7 +28,7 @@ A new hypervisor is a new adapter and one more arm in the factory; scenarios do 
 | `tests/live.rs` | the live image boots to a niri session with a picture on the screen |
 | `tests/install.rs` `install_erase_uefi` | the installer puts a system on an empty disk from the test answers; it boots from the disk to a niri session, on the planned subvolumes, with no failed unit |
 | `tests/install.rs` `install_luks` | nothing but the boot partition is readable on the disk; a wrong passphrase does not open it, the right one does |
-| `tests/install.rs` `install_resume_after_failure` | the installer is killed while unpacking; `--resume` finishes without partitioning or formatting again, and the system boots with every package whole |
+| `tests/install.rs` `install_resume_after_failure` | the package manager is killed in the middle of a package (after `VMTEST_KILL_AFTER` recorded ones, 30 by default); `--resume` finishes without partitioning or formatting again, and the system boots with every package whole |
 
 All are ignored by default: they need QEMU, firmware images and a guest. `scripts/vmtest.sh`
 runs the self-check and `scripts/vmtest-live.sh <image.iso>` the rest, inside the development

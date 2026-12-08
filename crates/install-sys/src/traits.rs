@@ -115,6 +115,10 @@ pub trait Packages {
     /// Installs `packages` into the system mounted at `root` from the
     /// package repository at `repository` (a directory on the live medium).
     fn install(&mut self, root: &str, repository: &str, packages: &[String]) -> Result<()>;
+    /// Removes what an interrupted `install` left at `root`: every file on
+    /// the file systems mounted at or under it. The mount points stay, and
+    /// so does the package manager's lock, until the next `install`.
+    fn discard(&mut self, root: &str) -> Result<()>;
 }
 
 pub trait Chroot {
