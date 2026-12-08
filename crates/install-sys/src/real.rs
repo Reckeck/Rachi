@@ -388,12 +388,18 @@ impl Packages for Real {
         // an offline installation that quietly reaches for the network is not offline.
         let config = format!("{SCRATCH_DIR}/pacman-offline.conf");
         let content = format!(
-            "[options]\nArchitecture = auto\nSigLevel = Optional TrustAll\n\n[{OFFLINE_REPOSITORY}]\nServer = file://{repository}\n"
+            "[options]\nArchitecture = auto\nSigLevel = Never\n\n[{OFFLINE_REPOSITORY}]\nServer = file://{repository}\n"
         );
         self.write(&config, content.as_bytes(), 0o644)?;
         let mut arguments = vec!["-K", "-C", config.as_str(), root];
         arguments.extend(packages.iter().map(String::as_str));
-        let installed = tool("pacstrap", &arguments, None).map(drop);
+        // The repository is part of the live medium, so the medium is what is
+        // trusted: its packages are not checked against a keyring a second
+        // time. The target's own keyring starts empty (-K) and is filled here,
+        // so that the installed system can verify what it downloads later.
+        let installed = tool("pacstrap", &arguments, None)
+            .and_then(|_| tool("arch-chroot", &[root, "pacman-key", "--populate"], None))
+            .map(drop);
         // Creating the target's package keyring leaves a key agent running with
         // its home inside the target; it would keep the target from unmounting.
         let keyring = TargetPaths::new(root).package_keyring();

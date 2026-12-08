@@ -411,6 +411,24 @@ pub fn type_keys(
     ))
 }
 
+/// Sends raw keyboard scancodes (set 1, hexadecimal): for key combinations
+/// that are not text, such as a compositor's shortcut.
+pub fn press(
+    runner: &mut dyn Runner,
+    name: &str,
+    scancodes: &[String],
+) -> Result<Report<VboxOutput>, AgentError> {
+    let mut arguments = vec!["controlvm", name, "keyboardputscancode"];
+    arguments.extend(scancodes.iter().map(String::as_str));
+    call(runner, &arguments)?;
+    Ok(finish(
+        runner,
+        name,
+        VboxOutput::default(),
+        &format!("Pressed keys in {name}."),
+    ))
+}
+
 pub enum Snapshot<'a> {
     Take(&'a str),
     Restore(&'a str),

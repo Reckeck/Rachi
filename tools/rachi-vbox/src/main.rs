@@ -82,6 +82,11 @@ enum Command {
         #[arg(long)]
         enter: bool,
     },
+    /// Send raw keyboard scancodes (set 1, hex), e.g. Super+T: e0 5b 14 94 e0 db
+    Press {
+        #[arg(required = true)]
+        scancodes: Vec<String>,
+    },
     /// Show the last lines of the guest's serial console
     Console {
         #[arg(long, default_value_t = 40)]
@@ -186,6 +191,7 @@ fn act(cli: &Cli, runner: &mut dyn Runner) -> Result<Report<VboxOutput>, AgentEr
             };
             machine::type_keys(runner, name, typed, *enter)
         }
+        Command::Press { scancodes } => machine::press(runner, name, scancodes),
         Command::Console { lines } => {
             let file = Files::new(&directory(cli)?, name).console();
             machine::console(runner, name, &file, *lines)
