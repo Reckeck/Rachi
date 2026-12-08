@@ -6,10 +6,12 @@
 //! disk; the real implementation runs the system's own tools.
 
 mod fake;
+mod real;
 mod secret;
 mod traits;
 
 pub use fake::{Fake, FakeDisk};
+pub use real::Real;
 pub use secret::Secret;
 pub use traits::{
     BlockInfo, Bootloader, Chroot, Crypt, Disks, Files, FirmwareKind, Fs, LuksParams, Mount,

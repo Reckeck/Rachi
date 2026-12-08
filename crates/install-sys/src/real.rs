@@ -1,0 +1,529 @@
+//! The system's own tools behind the installer's traits.
+//!
+//! Every method is one tool run to completion. Nothing here decides what to
+//! do: the steps do, and they can be tested against `Fake`. What can be
+//! tested here without a disk is the reading of the tools' output.
+
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use crate::secret::Secret;
+use crate::traits::{
+    BlockInfo, Bootloader, Chroot, Crypt, Disks, Files, FirmwareKind, Fs, LuksParams, Mount,
+    Packages, Probe, Result, SysError,
+};
+
+const EFI_FIRMWARE_MARK: &str = "/sys/firmware/efi";
+const MEMORY_TABLE: &str = "/proc/meminfo";
+const MOUNT_TABLE: &str = "/proc/self/mountinfo";
+const MAPPER_DIR: &str = "/dev/mapper";
+const LOADER_SOURCE: &str = "/usr/share/limine/BOOTX64.EFI";
+const LOADER_FILE: &str = "EFI/BOOT/BOOTX64.EFI";
+const SCRATCH_DIR: &str = "/run/rachi-install";
+const OFFLINE_REPOSITORY: &str = "rachi-offline";
+
+/// Runs the system's tools. Needs root.
+#[derive(Debug, Default)]
+pub struct Real;
+
+fn failure(operation: &str, message: impl Into<String>) -> SysError {
+    SysError::new(operation, message)
+}
+
+/// Runs a tool and returns its standard output. A non-zero exit is an error
+/// carrying the end of what the tool wrote to standard error. `input`, when
+/// given, is fed to the tool and appears nowhere else.
+fn tool(program: &str, arguments: &[&str], input: Option<&[u8]>) -> Result<String> {
+    let operation = format!("{program} {}", arguments.join(" "));
+    let mut child = Command::new(program)
+        .args(arguments)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| failure(&operation, format!("cannot start: {error}")))?;
+    if let Some(bytes) = input {
+        let mut stdin = child.stdin.take().expect("stdin was requested as a pipe");
+        // A tool that fails early closes its input; its exit status tells the story.
+        let _ = stdin.write_all(bytes);
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| failure(&operation, error.to_string()))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let tail: Vec<&str> = stderr.lines().rev().take(5).collect();
+        let said: Vec<&str> = tail.into_iter().rev().collect();
+        return Err(failure(
+            &operation,
+            format!("{}: {}", output.status, said.join(" | ")),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn io_failure(operation: &str, path: &str) -> impl FnOnce(std::io::Error) -> SysError {
+    let operation = format!("{operation} {path}");
+    move |error| SysError::new(operation, error.to_string())
+}
+
+/// `MemTotal:       16303428 kB` → bytes.
+fn parse_memory(table: &str) -> Option<u64> {
+    let line = table.lines().find(|line| line.starts_with("MemTotal:"))?;
+    let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kib * 1024)
+}
+
+/// The `KEY=value` lines of `blkid -o export`.
+fn parse_block_info(export: &str) -> BlockInfo {
+    let value = |key: &str| {
+        export
+            .lines()
+            .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+            .map(str::to_owned)
+    };
+    BlockInfo {
+        kind: value("TYPE"),
+        label: value("LABEL"),
+        uuid: value("UUID"),
+    }
+}
+
+/// Mounts at or under `root` from the kernel's mount table, outermost first.
+/// The options are the file system's own, with btrfs's `subvol=/@` written
+/// the way it is asked for, `subvol=@`.
+fn parse_mounts(table: &str, root: &str) -> Vec<Mount> {
+    let under = |target: &str| {
+        target == root
+            || root == "/"
+            || target
+                .strip_prefix(root)
+                .is_some_and(|rest| rest.starts_with('/'))
+    };
+    let mut found: Vec<Mount> = table
+        .lines()
+        .filter_map(|line| {
+            let (before, after) = line.split_once(" - ")?;
+            let target = before.split(' ').nth(4)?;
+            let mut source = after.split(' ');
+            let (_kind, device, options) = (
+                source.next()?,
+                source.next()?,
+                source.next().unwrap_or_default(),
+            );
+            under(target).then(|| Mount {
+                device: device.to_owned(),
+                target: target.to_owned(),
+                options: options.replace("subvol=/", "subvol="),
+            })
+        })
+        .collect();
+    found.sort_by_key(|mount| mount.target.len());
+    found
+}
+
+/// The partitions of a disk in `lsblk -lnpo NAME,TYPE` output, in order.
+fn parse_partitions(listing: &str) -> Vec<String> {
+    listing
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let (name, kind) = (fields.next()?, fields.next()?);
+            (kind == "part").then(|| name.to_owned())
+        })
+        .collect()
+}
+
+impl Probe for Real {
+    fn firmware(&mut self) -> Result<FirmwareKind> {
+        Ok(if Path::new(EFI_FIRMWARE_MARK).exists() {
+            FirmwareKind::Uefi
+        } else {
+            FirmwareKind::Bios
+        })
+    }
+
+    fn memory_bytes(&mut self) -> Result<u64> {
+        let table = fs::read_to_string(MEMORY_TABLE).map_err(io_failure("read", MEMORY_TABLE))?;
+        parse_memory(&table).ok_or_else(|| failure("memory size", "no MemTotal line"))
+    }
+
+    fn is_rotational(&mut self, disk: &str) -> Result<bool> {
+        Ok(tool("lsblk", &["-dno", "ROTA", disk], None)?.trim() == "1")
+    }
+
+    fn block_info(&mut self, device: &str) -> Result<BlockInfo> {
+        if !Path::new(device).exists() {
+            return Ok(BlockInfo::default());
+        }
+        // blkid exits with 2 when it recognises nothing: an empty device, not a failure.
+        Ok(tool("blkid", &["-p", "-o", "export", device], None)
+            .map(|export| parse_block_info(&export))
+            .unwrap_or_default())
+    }
+}
+
+impl Disks for Real {
+    fn disk_size(&mut self, disk: &str) -> Result<u64> {
+        let printed = tool("blockdev", &["--getsize64", disk], None)?;
+        printed
+            .trim()
+            .parse()
+            .map_err(|_| failure("disk size", format!("`{}` is not a size", printed.trim())))
+    }
+
+    fn table(&mut self, disk: &str) -> Result<Option<String>> {
+        // A disk without a partition table makes sfdisk fail; that is "none", not an error.
+        Ok(tool("sfdisk", &["--dump", disk], None).ok())
+    }
+
+    fn write_table(&mut self, disk: &str, script: &str) -> Result<()> {
+        tool(
+            "sfdisk",
+            &["--wipe", "always", "--wipe-partitions", "always", disk],
+            Some(script.as_bytes()),
+        )?;
+        tool("udevadm", &["settle"], None)?;
+        Ok(())
+    }
+
+    fn partition(&mut self, disk: &str, number: u32) -> Result<String> {
+        let listing = tool("lsblk", &["-lnpo", "NAME,TYPE", disk], None)?;
+        let index = usize::try_from(number)
+            .ok()
+            .and_then(|number| number.checked_sub(1));
+        index
+            .and_then(|index| parse_partitions(&listing).into_iter().nth(index))
+            .ok_or_else(|| {
+                failure(
+                    &format!("partition {number} of {disk}"),
+                    "no such partition",
+                )
+            })
+    }
+}
+
+impl Crypt for Real {
+    fn luks_format(
+        &mut self,
+        device: &str,
+        passphrase: &Secret,
+        params: &LuksParams,
+    ) -> Result<()> {
+        let arguments = [
+            "luksFormat",
+            "--type",
+            "luks2",
+            "--pbkdf",
+            &params.pbkdf,
+            "--batch-mode",
+            "--key-file=-",
+            device,
+        ];
+        tool(
+            "cryptsetup",
+            &arguments,
+            Some(passphrase.expose().as_bytes()),
+        )
+        .map(drop)
+    }
+
+    fn luks_set_label(&mut self, device: &str, label: &str) -> Result<()> {
+        tool("cryptsetup", &["config", "--label", label, device], None).map(drop)
+    }
+
+    fn luks_open(
+        &mut self,
+        device: &str,
+        name: &str,
+        passphrase: &Secret,
+        params: &LuksParams,
+    ) -> Result<String> {
+        let mut arguments = vec!["open", "--key-file=-"];
+        if params.allow_discards {
+            // Persistent: the flag is stored in the header, so the installed system opens it the same way.
+            arguments.extend(["--allow-discards", "--persistent"]);
+        }
+        arguments.extend([device, name]);
+        tool(
+            "cryptsetup",
+            &arguments,
+            Some(passphrase.expose().as_bytes()),
+        )?;
+        Ok(format!("{MAPPER_DIR}/{name}"))
+    }
+
+    fn luks_opened(&mut self, name: &str) -> Result<Option<String>> {
+        let mapped = format!("{MAPPER_DIR}/{name}");
+        Ok(Path::new(&mapped).exists().then_some(mapped))
+    }
+
+    fn luks_close(&mut self, name: &str) -> Result<()> {
+        tool("cryptsetup", &["close", name], None).map(drop)
+    }
+}
+
+impl Fs for Real {
+    fn mkfs_fat32(&mut self, device: &str, label: &str) -> Result<()> {
+        tool("mkfs.fat", &["-F", "32", "-n", label, device], None).map(drop)
+    }
+
+    fn mkfs_btrfs(&mut self, device: &str, label: &str) -> Result<()> {
+        tool("mkfs.btrfs", &["--force", "--label", label, device], None).map(drop)
+    }
+
+    fn create_subvolumes(
+        &mut self,
+        device: &str,
+        names: &[String],
+        default: Option<&str>,
+    ) -> Result<()> {
+        let top = format!("{SCRATCH_DIR}/top-level");
+        tool(
+            "mount",
+            &["--mkdir", "-o", "subvolid=5", device, &top],
+            None,
+        )?;
+        let made = (|| {
+            for name in names {
+                tool(
+                    "btrfs",
+                    &["subvolume", "create", &format!("{top}/{name}")],
+                    None,
+                )?;
+            }
+            if let Some(name) = default {
+                tool(
+                    "btrfs",
+                    &["subvolume", "set-default", &format!("{top}/{name}")],
+                    None,
+                )?;
+            }
+            Ok(())
+        })();
+        let unmounted = tool("umount", &[&top], None).map(drop);
+        made.and(unmounted)
+    }
+
+    fn mount(&mut self, device: &str, target: &str, options: &str) -> Result<()> {
+        let mut arguments = vec!["--mkdir"];
+        if !options.is_empty() {
+            arguments.extend(["-o", options]);
+        }
+        arguments.extend([device, target]);
+        tool("mount", &arguments, None).map(drop)
+    }
+
+    fn mounts_under(&mut self, root: &str) -> Result<Vec<Mount>> {
+        let table = fs::read_to_string(MOUNT_TABLE).map_err(io_failure("read", MOUNT_TABLE))?;
+        Ok(parse_mounts(&table, root))
+    }
+
+    fn unmount_under(&mut self, root: &str) -> Result<()> {
+        let mut found = self.mounts_under(root)?;
+        found.reverse();
+        for mount in found {
+            tool("umount", &[&mount.target], None)?;
+        }
+        Ok(())
+    }
+
+    fn make_swapfile(&mut self, path: &str, bytes: u64) -> Result<u64> {
+        tool(
+            "btrfs",
+            &[
+                "filesystem",
+                "mkswapfile",
+                "--size",
+                &bytes.to_string(),
+                path,
+            ],
+            None,
+        )?;
+        let printed = tool(
+            "btrfs",
+            &["inspect-internal", "map-swapfile", "-r", path],
+            None,
+        )?;
+        printed.trim().parse().map_err(|_| {
+            failure(
+                "swap file offset",
+                format!("`{}` is not an offset", printed.trim()),
+            )
+        })
+    }
+}
+
+impl Packages for Real {
+    fn install(&mut self, root: &str, repository: &str, packages: &[String]) -> Result<()> {
+        // The packages come from the directory on the live medium and from nowhere else:
+        // an offline installation that quietly reaches for the network is not offline.
+        let config = format!("{SCRATCH_DIR}/pacman-offline.conf");
+        let content = format!(
+            "[options]\nArchitecture = auto\nSigLevel = Optional TrustAll\n\n[{OFFLINE_REPOSITORY}]\nServer = file://{repository}\n"
+        );
+        self.write(&config, content.as_bytes(), 0o644)?;
+        let mut arguments = vec!["-K", "-C", config.as_str(), root];
+        arguments.extend(packages.iter().map(String::as_str));
+        tool("pacstrap", &arguments, None).map(drop)
+    }
+}
+
+impl Chroot for Real {
+    fn run_in(&mut self, root: &str, argv: &[&str], stdin: Option<&Secret>) -> Result<String> {
+        let mut arguments = vec![root];
+        arguments.extend(argv);
+        tool(
+            "arch-chroot",
+            &arguments,
+            stdin.map(|secret| secret.expose().as_bytes()),
+        )
+    }
+}
+
+impl Files for Real {
+    fn read(&mut self, path: &str) -> Result<Option<Vec<u8>>> {
+        match fs::read(path) {
+            Ok(content) => Ok(Some(content)),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(io_failure("read", path)(error)),
+        }
+    }
+
+    fn write(&mut self, path: &str, content: &[u8], mode: u32) -> Result<()> {
+        if let Some(parent) = Path::new(path).parent() {
+            fs::create_dir_all(parent).map_err(io_failure("create the directory of", path))?;
+        }
+        fs::write(path, content).map_err(io_failure("write", path))?;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+            .map_err(io_failure("set the mode of", path))
+    }
+
+    fn symlink(&mut self, target: &str, link: &str) -> Result<()> {
+        if let Some(parent) = Path::new(link).parent() {
+            fs::create_dir_all(parent).map_err(io_failure("create the directory of", link))?;
+        }
+        if fs::symlink_metadata(link).is_ok() {
+            fs::remove_file(link).map_err(io_failure("replace", link))?;
+        }
+        symlink(target, link).map_err(io_failure("link", link))
+    }
+
+    fn read_link(&mut self, link: &str) -> Result<Option<String>> {
+        Ok(fs::read_link(link)
+            .ok()
+            .map(|target| target.to_string_lossy().into_owned()))
+    }
+}
+
+impl Bootloader for Real {
+    fn install_uefi(&mut self, boot: &str) -> Result<()> {
+        let loader = fs::read(LOADER_SOURCE).map_err(io_failure("read", LOADER_SOURCE))?;
+        self.write(&format!("{boot}/{LOADER_FILE}"), &loader, 0o755)
+    }
+
+    fn uefi_installed(&mut self, boot: &str) -> Result<bool> {
+        Ok(Path::new(&format!("{boot}/{LOADER_FILE}")).exists())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_is_read_from_the_total_line() {
+        let table = "MemFree:  1 kB\nMemTotal:       16303428 kB\nMemAvailable: 2 kB\n";
+        assert_eq!(parse_memory(table), Some(16_303_428 * 1024));
+        assert_eq!(parse_memory("nothing"), None);
+    }
+
+    #[test]
+    fn block_info_takes_type_label_and_uuid() {
+        let export = "DEVNAME=/dev/vda2\nUUID=aa-bb\nLABEL=RACHI_ROOT\nVERSION=2\nTYPE=crypto_LUKS\nUSAGE=crypto\n";
+        assert_eq!(
+            parse_block_info(export),
+            BlockInfo {
+                kind: Some("crypto_LUKS".into()),
+                label: Some("RACHI_ROOT".into()),
+                uuid: Some("aa-bb".into())
+            }
+        );
+        assert_eq!(
+            parse_block_info("DEVNAME=/dev/vda1\n"),
+            BlockInfo::default()
+        );
+    }
+
+    #[test]
+    fn mounts_under_a_root_come_outermost_first_with_plain_subvolume_names() {
+        let table = "\
+31 1 0:27 /@ / rw,noatime shared:1 - btrfs /dev/mapper/live rw,subvol=/@
+90 31 0:40 /@home /mnt/home rw,noatime shared:5 - btrfs /dev/mapper/root rw,compress=zstd:1,subvolid=257,subvol=/@home
+88 31 0:40 /@ /mnt rw,noatime shared:4 - btrfs /dev/mapper/root rw,compress=zstd:1,subvolid=256,subvol=/@
+92 88 254:1 / /mnt/efi rw shared:6 - vfat /dev/vda1 rw,fmask=0077
+95 31 0:50 / /mnt2 rw - tmpfs tmpfs rw
+";
+        let found = parse_mounts(table, "/mnt");
+        let summary: Vec<(&str, &str)> = found
+            .iter()
+            .map(|mount| (mount.target.as_str(), mount.device.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("/mnt", "/dev/mapper/root"),
+                ("/mnt/efi", "/dev/vda1"),
+                ("/mnt/home", "/dev/mapper/root")
+            ]
+        );
+        assert_eq!(found[0].options, "rw,compress=zstd:1,subvolid=256,subvol=@");
+    }
+
+    #[test]
+    fn partitions_are_the_part_rows_in_order() {
+        let listing = "/dev/vda  disk\n/dev/vda1 part\n/dev/vda2 part\n/dev/mapper/root crypt\n";
+        assert_eq!(parse_partitions(listing), ["/dev/vda1", "/dev/vda2"]);
+    }
+
+    #[test]
+    fn a_failing_tool_reports_its_status_and_its_last_words() {
+        let error = tool("sh", &["-c", "echo first >&2; echo last >&2; exit 3"], None).unwrap_err();
+        assert!(error.message.contains("exit status: 3"), "{error}");
+        assert!(error.message.ends_with("first | last"), "{error}");
+        assert_eq!(tool("cat", &[], Some(b"fed")).unwrap(), "fed");
+    }
+
+    #[test]
+    fn files_are_written_with_their_mode_and_links_replaced() {
+        let directory = std::env::temp_dir().join(format!("install-sys-{}", std::process::id()));
+        let path = directory.join("a/b/file").to_string_lossy().into_owned();
+        let link = directory.join("a/link").to_string_lossy().into_owned();
+        let mut real = Real;
+        real.write(&path, b"content", 0o600).unwrap();
+        assert_eq!(real.read(&path).unwrap().as_deref(), Some(&b"content"[..]));
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(real.read(&format!("{path}/below")).unwrap(), None);
+        real.symlink("one", &link).unwrap();
+        real.symlink("two", &link).unwrap();
+        assert_eq!(real.read_link(&link).unwrap().as_deref(), Some("two"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+}
