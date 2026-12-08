@@ -29,3 +29,10 @@ pipewire
 wireplumber
 noto-fonts
 otf-font-awesome
+
+# What the installer runs.
+arch-install-scripts
+btrfs-progs
+cryptsetup
+dosfstools
+limine

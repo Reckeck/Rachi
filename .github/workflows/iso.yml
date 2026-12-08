@@ -34,8 +34,10 @@ jobs:
             -e CARGO_TARGET_DIR=/tmp/target \
             archlinux/archlinux:base-devel bash -euc '
               pacman -Syu --noconfirm --needed rust archiso
-              cargo build --release -p rachi-testagent
-              scripts/iso-build.sh rachios out --test-agent /tmp/target/release/rachi-testagent
+              cargo build --release -p rachi-testagent -p rachi-install
+              scripts/iso-build.sh rachios out \
+                --installer /tmp/target/release/rachi-install \
+                --test-agent /tmp/target/release/rachi-testagent
             '
           sudo chown -R "$(id -u):$(id -g)" out
           ls -lh out

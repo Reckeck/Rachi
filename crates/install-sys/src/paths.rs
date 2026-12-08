@@ -138,7 +138,7 @@ impl LivePaths {
 
     /// The package repository carried by the live medium.
     pub fn repository() -> &'static str {
-        "/run/archiso/bootmnt/rachios/repo"
+        "/usr/share/rachios/repo"
     }
 }
 

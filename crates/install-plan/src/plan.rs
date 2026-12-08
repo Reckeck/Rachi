@@ -145,6 +145,15 @@ fn btrfs_options(rotational: bool) -> String {
     format!("noatime,compress=zstd:1,{medium}")
 }
 
+/// Every package an installation with these compositors puts on the disk.
+/// The live medium carries exactly these, with their dependencies.
+pub fn target_packages(compositors: &[String]) -> Vec<String> {
+    let mut packages = owned(BASE_PACKAGES);
+    packages.extend(compositors.iter().cloned());
+    packages.extend(owned(SESSION_PACKAGES));
+    packages
+}
+
 /// Builds the steps of an erase-the-disk installation. The configuration is
 /// taken as valid: `install_model::validate` comes first.
 pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanError> {
@@ -220,9 +229,7 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
         pass: 2,
     });
 
-    let mut packages = owned(BASE_PACKAGES);
-    packages.extend(config.session.wm.iter().cloned());
-    packages.extend(owned(SESSION_PACKAGES));
+    let packages = target_packages(&config.session.wm);
 
     let names: Vec<&str> = config.users.iter().map(|user| user.name.as_str()).collect();
     let autologin = (names.len() == 1).then(|| names[0].to_owned());
