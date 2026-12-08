@@ -30,6 +30,14 @@ const OFFLINE_REPOSITORY: &str = "rachi-offline";
 #[derive(Debug, Default)]
 pub struct Real;
 
+impl Real {
+    /// Whether the process may do what an installation needs.
+    pub fn is_root() -> bool {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata("/proc/self").is_ok_and(|process| process.uid() == 0)
+    }
+}
+
 fn failure(operation: &str, message: impl Into<String>) -> SysError {
     SysError::new(operation, message)
 }
@@ -173,7 +181,19 @@ impl Probe for Real {
 
 impl Disks for Real {
     fn disk_size(&mut self, disk: &str) -> Result<u64> {
-        let printed = tool("blockdev", &["--getsize64", disk], None)?;
+        // Unlike `blockdev`, this needs no privileges, so a dry run works for anyone.
+        let printed = tool(
+            "lsblk",
+            &[
+                "--bytes",
+                "--nodeps",
+                "--noheadings",
+                "--output",
+                "SIZE",
+                disk,
+            ],
+            None,
+        )?;
         printed
             .trim()
             .parse()

@@ -90,6 +90,32 @@ impl TargetPaths {
     }
 }
 
+/// Where the installer keeps its own things in the live system.
+#[derive(Clone, Copy, Debug)]
+pub struct LivePaths;
+
+impl LivePaths {
+    /// The configuration and the plan of the installation in progress. Gone
+    /// with the live session.
+    pub fn state_file() -> &'static str {
+        "/run/rachi-install/state.json"
+    }
+
+    pub fn log_file() -> &'static str {
+        "/var/log/rachi-install.jsonl"
+    }
+
+    /// Where the system being installed is mounted.
+    pub fn target() -> &'static str {
+        "/run/rachi-install/target"
+    }
+
+    /// The package repository carried by the live medium.
+    pub fn repository() -> &'static str {
+        "/run/archiso/bootmnt/rachios/repo"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

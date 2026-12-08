@@ -1,0 +1,122 @@
+//! `rachi-install`: the installer without a user interface. Wiring only.
+
+mod errors;
+mod install;
+
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::process::ExitCode;
+use std::sync::atomic::AtomicBool;
+
+use clap::{Parser, Subcommand, ValueEnum};
+use install_model::InstallConfig;
+use install_sys::{LivePaths, Real};
+use rachi_agent::{
+    AgentError, DryRunFlag, OutputFlags, Report, emit, errors_schema, ids, output_schema,
+};
+use serde_json::Value;
+
+#[derive(Parser)]
+#[command(
+    name = "rachi-install",
+    version,
+    about = "Installs RachiOS from an answer file",
+    args_conflicts_with_subcommands = true
+)]
+struct Cli {
+    #[command(flatten)]
+    output: OutputFlags,
+    #[command(flatten)]
+    dry_run: DryRunFlag,
+    /// The answer file (TOML); its schema: `rachi-install schema answers`
+    #[arg(long)]
+    answers: Option<String>,
+    /// Confirm that the target disk is erased
+    #[arg(long)]
+    yes: bool,
+    /// Go on with the installation that failed or was stopped in this live session
+    #[arg(long)]
+    resume: bool,
+    /// Package repository to install from (default: the one on the live medium)
+    #[arg(long)]
+    repository: Option<String>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Print a JSON Schema: of the answer file, the output, the state file or the error ids
+    Schema {
+        #[arg(value_enum)]
+        name: SchemaName,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum SchemaName {
+    Errors,
+    Answers,
+    Install,
+    State,
+}
+
+fn schema(name: SchemaName) -> Value {
+    match name {
+        SchemaName::Errors => errors_schema(&errors::catalog()),
+        SchemaName::Answers => output_schema::<InstallConfig>(),
+        SchemaName::Install => output_schema::<install::InstallOutput>(),
+        SchemaName::State => output_schema::<install::State>(),
+    }
+}
+
+fn install(cli: &Cli) -> Result<Report<install::InstallOutput>, AgentError> {
+    let request = install::Request {
+        answers: cli.answers.clone(),
+        yes: cli.yes,
+        dry_run: cli.dry_run.dry_run,
+        resume: cli.resume,
+        repository: cli.repository.clone(),
+        target: None,
+    };
+    let writes = !request.dry_run && request.yes;
+    if writes && !Real::is_root() {
+        return Err(AgentError::new(
+            ids::AUTH_REQUIRED,
+            "an installation needs root: run it with sudo",
+        ));
+    }
+    let mut log: Box<dyn Write> = if writes {
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(LivePaths::log_file());
+        Box::new(file.map_err(AgentError::internal)?)
+    } else {
+        Box::new(std::io::sink())
+    };
+    install::run(&request, &mut Real, &AtomicBool::new(false), &mut log)
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let json = cli.output.json;
+    let code = match &cli.command {
+        Some(Command::Schema { name }) => {
+            let printed: Result<Report<Value>, AgentError> = Ok(Report::ok(schema(*name), ""));
+            emit(printed, true)
+        }
+        None => emit(install(&cli), json),
+    };
+    code.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_error_ids_are_the_published_ones() {
+        insta::assert_json_snapshot!(schema(SchemaName::Errors));
+    }
+}

@@ -1,0 +1,45 @@
+# rachi-install
+
+The RachiOS installer without a user interface: it installs from an answer file. The same
+engine and steps will sit behind the graphical installer.
+
+It **erases the target disk**. Nothing is written without `--yes`.
+
+## Use
+
+```
+rachi-install --answers answers.toml --dry-run    # the plan and every call it would make; writes nothing
+sudo rachi-install --answers answers.toml --yes   # install
+sudo rachi-install --resume --yes                 # go on after a failure, in the same live session
+rachi-install schema answers                      # JSON Schema of the answer file
+```
+
+| Flag | Does |
+|---|---|
+| `--answers <file>` | the answer file (TOML). Passphrases and password hashes are not in it: it names the files that hold them |
+| `--dry-run` | runs the steps against a model of this machine and prints what they would do |
+| `--yes` | confirms that the disk is erased |
+| `--resume` | walks the plan of the interrupted installation again; steps that are done are skipped |
+| `--repository <dir>` | package repository to install from, instead of the one on the live medium |
+| `--json` | machine-readable output; errors follow the agent contract of `rachi-agent` |
+
+`schema <errors|answers|install|state>` prints the schema of the error ids, the answer file,
+the output and the state file.
+
+## Resuming
+
+The configuration and the plan are saved before the first step, in the live session's runtime
+directory; they are gone after a reboot. What is already done is not recorded anywhere: each
+step looks at the machine. `--resume` with an answer file that differs from the saved one is
+refused.
+
+Every event of a run is appended to the installer's log as one JSON line.
+
+## Check
+
+```
+cargo test -p rachi-install
+```
+
+The tests run whole installations against the fake machine of `install-sys`. Against real
+disks the installer is run only in a VM scenario.

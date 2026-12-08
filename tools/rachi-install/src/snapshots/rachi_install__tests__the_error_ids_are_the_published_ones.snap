@@ -1,0 +1,260 @@
+---
+source: tools/rachi-install/src/main.rs
+expression: "schema(SchemaName::Errors)"
+---
+{
+  "envelope": {
+    "error": {
+      "code": "integer",
+      "details": "object",
+      "id": "string",
+      "message": "string"
+    }
+  },
+  "errors": [
+    {
+      "code": 3,
+      "details": [
+        {
+          "description": "The privileged action that was refused",
+          "name": "action",
+          "required": false
+        }
+      ],
+      "id": "auth.required",
+      "summary": "Privileges are missing; retrying after obtaining them may succeed"
+    },
+    {
+      "code": 2,
+      "details": [
+        {
+          "description": "Name of the offending argument or key",
+          "name": "argument",
+          "required": false
+        },
+        {
+          "description": "The rejected value",
+          "name": "value",
+          "required": false
+        },
+        {
+          "description": "Accepted values or format",
+          "name": "expected",
+          "required": false
+        }
+      ],
+      "id": "input.invalid",
+      "summary": "An argument, flag or input file is wrong"
+    },
+    {
+      "code": 2,
+      "details": [
+        {
+          "description": "The answer file",
+          "name": "file",
+          "required": false
+        },
+        {
+          "description": "What is wrong, one entry per field",
+          "name": "issues",
+          "required": false
+        }
+      ],
+      "id": "install.answers_invalid",
+      "summary": "The answer file is missing, cannot be parsed or asks for something impossible"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "Id of the step that did not start",
+          "name": "before",
+          "required": true
+        }
+      ],
+      "id": "install.cancelled",
+      "summary": "The installation was stopped on request between two steps"
+    },
+    {
+      "code": 2,
+      "details": [
+        {
+          "description": "The disk that would be erased",
+          "name": "disk",
+          "required": true
+        }
+      ],
+      "id": "install.confirmation_required",
+      "summary": "The installation erases a disk and was not confirmed with --yes"
+    },
+    {
+      "code": 6,
+      "details": [],
+      "id": "install.firmware_unsupported",
+      "summary": "This version does not install on the machine's firmware"
+    },
+    {
+      "code": 2,
+      "details": [
+        {
+          "description": "Why, not localised",
+          "name": "cause",
+          "required": false
+        }
+      ],
+      "id": "install.plan_refused",
+      "summary": "The machine cannot take the installation that was asked for"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "What was being asked of the system",
+          "name": "operation",
+          "required": true
+        },
+        {
+          "description": "Underlying error text, not localised",
+          "name": "cause",
+          "required": false
+        }
+      ],
+      "id": "install.probe_failed",
+      "summary": "The machine could not be examined"
+    },
+    {
+      "code": 2,
+      "details": [
+        {
+          "description": "The missing file",
+          "name": "file",
+          "required": true
+        }
+      ],
+      "id": "install.secret_missing",
+      "summary": "A file with a passphrase or a password hash named by the answer file is missing or empty"
+    },
+    {
+      "code": 2,
+      "details": [
+        {
+          "description": "The state file",
+          "name": "file",
+          "required": true
+        }
+      ],
+      "id": "install.state_mismatch",
+      "summary": "The answer file differs from the one the interrupted installation was started with"
+    },
+    {
+      "code": 2,
+      "details": [
+        {
+          "description": "The state file",
+          "name": "file",
+          "required": true
+        },
+        {
+          "description": "Underlying error text, not localised",
+          "name": "cause",
+          "required": false
+        }
+      ],
+      "id": "install.state_missing",
+      "summary": "There is no installation to resume, or its record cannot be read"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "Id of the step",
+          "name": "step",
+          "required": true
+        },
+        {
+          "description": "What was being asked of the system",
+          "name": "operation",
+          "required": false
+        },
+        {
+          "description": "Underlying error text, not localised",
+          "name": "cause",
+          "required": false
+        }
+      ],
+      "id": "install.step_failed",
+      "summary": "A step of the installation failed; what it held was released and the installation can be resumed"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "Underlying error text, not localised",
+          "name": "cause",
+          "required": false
+        }
+      ],
+      "id": "internal.error",
+      "summary": "The command failed for a reason that has no id of its own"
+    },
+    {
+      "code": 6,
+      "details": [
+        {
+          "description": "Module id, <kind>.<id>",
+          "name": "module",
+          "required": true
+        }
+      ],
+      "id": "module.deferred",
+      "summary": "The module is known but its implementation is deferred"
+    },
+    {
+      "code": 6,
+      "details": [
+        {
+          "description": "Module id, <kind>.<id>",
+          "name": "module",
+          "required": true
+        },
+        {
+          "description": "The capability that is missing",
+          "name": "cap",
+          "required": false
+        }
+      ],
+      "id": "module.unsupported",
+      "summary": "The module is disabled, not installed or lacks the capability"
+    }
+  ],
+  "exit_codes": [
+    {
+      "code": 0,
+      "meaning": "ok"
+    },
+    {
+      "code": 1,
+      "meaning": "the command failed"
+    },
+    {
+      "code": 2,
+      "meaning": "invalid input"
+    },
+    {
+      "code": 3,
+      "meaning": "privileges required"
+    },
+    {
+      "code": 4,
+      "meaning": "problems found"
+    },
+    {
+      "code": 5,
+      "meaning": "booted from a snapshot, changes are refused"
+    },
+    {
+      "code": 6,
+      "meaning": "not supported"
+    }
+  ]
+}

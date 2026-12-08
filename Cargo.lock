@@ -558,6 +558,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rachi-install"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "insta",
+ "install-engine",
+ "install-jobs",
+ "install-model",
+ "install-plan",
+ "install-sys",
+ "rachi-agent",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rachi-paths"
 version = "0.0.0"
 

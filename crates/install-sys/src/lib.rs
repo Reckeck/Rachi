@@ -12,7 +12,7 @@ mod secret;
 mod traits;
 
 pub use fake::{Fake, FakeDisk};
-pub use paths::TargetPaths;
+pub use paths::{LivePaths, TargetPaths};
 pub use real::Real;
 pub use secret::Secret;
 pub use traits::{
