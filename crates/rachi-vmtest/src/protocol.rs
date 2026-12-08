@@ -12,6 +12,10 @@ use serde::{Deserialize, Serialize};
 /// Name of the virtio-serial port on both sides.
 pub const PORT_NAME: &str = "org.rachios.testagent";
 
+/// The serial port the agent falls back to where there is no virtio-serial:
+/// the machine's second one.
+pub const SERIAL_PORT: &str = "ttyS1";
+
 /// Bumped on any incompatible change; the harness refuses another version.
 pub const PROTOCOL_VERSION: u32 = 1;
 

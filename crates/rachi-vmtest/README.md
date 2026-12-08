@@ -12,11 +12,11 @@ guest what happened; `tools/rachi-vm` is the same interface as a command.
 | `machine(hypervisor, spec)` | the factory: the one place that knows which adapters exist |
 | `MachineSpec` | the machine, described once for every hypervisor: UEFI, one disk, a drive, memory, CPUs |
 | `qemu_machine::QemuMachine` | adapter: a QEMU process driven over QMP, found again through its socket |
-| `virtualbox::VirtualBoxMachine` | adapter: `VBoxManage` commands, behind the `Tool` trait so tests record them |
+| `virtualbox::VirtualBoxMachine` | adapter: `VBoxManage` commands, behind the `Tool` trait so tests record them; the agent's channel is the second serial port, a socket `agent.sock` in the machine's folder |
 | `keys` | key names shared by both, and their scancodes |
 | `AgentClient` | the guest side: `ping`, `exec`, `read_file`, `write_file`, `poweroff` |
 | `MachineConfig`, `Vm`, `Qmp` | the QEMU layer underneath: command line, process, protocol; the self-check boots a bare kernel with it |
-| `protocol` | the JSON-lines protocol shared with `rachi-testagent` |
+| `protocol` | the JSON-lines protocol shared with `rachi-testagent`, and the names of the two ports it travels over |
 
 A new hypervisor is a new adapter and one more arm in the factory; scenarios do not change.
 

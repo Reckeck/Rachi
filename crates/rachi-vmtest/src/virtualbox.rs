@@ -2,7 +2,8 @@
 //!
 //! The machine is close to a modern laptop: UEFI, a SATA SSD, a 3D-capable
 //! display adapter, a USB tablet, NAT networking, the first serial port
-//! written to a file. VirtualBox has no channel for the guest agent.
+//! written to a file, the second one a socket on the host: the guest agent's
+//! channel, since VirtualBox has no virtio-serial.
 
 use std::fs;
 use std::io::{ErrorKind, Write};
@@ -12,6 +13,7 @@ use std::process::Command;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use crate::agent::AgentClient;
 use crate::error::{Result, VmError};
 use crate::keys;
 use crate::machine::{Agent, Hypervisor, Machine, MachineSpec};
@@ -107,6 +109,26 @@ impl VirtualBoxMachine {
 
     fn console_file(&self) -> PathBuf {
         self.folder().join("console.log")
+    }
+
+    fn agent_socket(&self) -> PathBuf {
+        self.folder().join("agent.sock")
+    }
+
+    /// The second serial port as a socket on the host. Set at every start:
+    /// a machine made before this, or taken back to an older snapshot, gets
+    /// it too.
+    fn agent_port(&self) -> Vec<String> {
+        owned(&[
+            "modifyvm",
+            &self.spec.name,
+            "--uart2",
+            "0x2F8",
+            "3",
+            "--uart-mode2",
+            "server",
+            &shown(&self.agent_socket()),
+        ])
     }
 
     fn call(&mut self, arguments: &[&str]) -> Result<String> {
@@ -260,6 +282,7 @@ impl VirtualBoxMachine {
         } else {
             Vec::new()
         };
+        steps.push(self.agent_port());
         if let Some(image) = &self.spec.image {
             steps.push(self.drive(&shown(image)));
         }
@@ -339,10 +362,8 @@ impl Machine for VirtualBoxMachine {
         "/dev/sda"
     }
 
-    fn agent(&mut self, _timeout: Duration) -> Result<Agent> {
-        Err(VmError::Unsupported(
-            "VirtualBox has no channel for the guest agent: use the console, the keyboard and screenshots".into(),
-        ))
+    fn agent(&mut self, timeout: Duration) -> Result<Agent> {
+        AgentClient::connect(&self.agent_socket(), timeout)
     }
 
     fn console(&self) -> String {
@@ -480,6 +501,7 @@ mod tests {
                 "createmedium",
                 "storagectl",
                 "storageattach",
+                "modifyvm",
                 "storageattach",
                 "startvm"
             ]
@@ -496,15 +518,19 @@ mod tests {
             commands[3],
             "VBoxManage createmedium disk --filename /machines/test/disk.vdi --size 65536 --format VDI"
         );
-        assert!(commands[6].ends_with("--type dvddrive --medium /images/live.iso"));
-        assert_eq!(commands[7], "VBoxManage startvm test --type headless");
+        assert_eq!(
+            commands[6],
+            "VBoxManage modifyvm test --uart2 0x2F8 3 --uart-mode2 server /machines/test/agent.sock"
+        );
+        assert!(commands[7].ends_with("--type dvddrive --medium /images/live.iso"));
+        assert_eq!(commands[8], "VBoxManage startvm test --type headless");
     }
 
     #[test]
     fn a_known_machine_is_only_started() {
         let (mut machine, commands) = machine(Path::new("/machines"), Some("poweroff"), None);
         machine.start().unwrap();
-        assert_eq!(verbs(&commands), ["showvminfo", "startvm"]);
+        assert_eq!(verbs(&commands), ["showvminfo", "modifyvm", "startvm"]);
     }
 
     #[test]
@@ -547,11 +573,12 @@ mod tests {
     }
 
     #[test]
-    fn there_is_no_agent() {
+    fn the_agent_is_looked_for_on_the_second_serial_port() {
         let (mut machine, _) = machine(Path::new("/machines"), Some("running"), None);
+        // Nothing listens there in a test: the wait for the socket runs out.
         assert!(matches!(
             machine.agent(Duration::ZERO),
-            Err(VmError::Unsupported(_))
+            Err(VmError::Timeout { what, .. }) if what.contains("/machines/test/agent.sock")
         ));
     }
 }
