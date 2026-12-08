@@ -10,6 +10,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use crate::paths::TargetPaths;
 use crate::secret::Secret;
 use crate::traits::{
     BlockInfo, Bootloader, Chroot, Crypt, Disks, Files, FirmwareKind, Fs, LuksParams, Mount,
@@ -372,7 +373,12 @@ impl Packages for Real {
         self.write(&config, content.as_bytes(), 0o644)?;
         let mut arguments = vec!["-K", "-C", config.as_str(), root];
         arguments.extend(packages.iter().map(String::as_str));
-        tool("pacstrap", &arguments, None).map(drop)
+        let installed = tool("pacstrap", &arguments, None).map(drop);
+        // Creating the target's package keyring leaves a key agent running with
+        // its home inside the target; it would keep the target from unmounting.
+        let keyring = TargetPaths::new(root).package_keyring();
+        let _ = tool("gpgconf", &["--homedir", &keyring, "--kill", "all"], None);
+        installed
     }
 }
 

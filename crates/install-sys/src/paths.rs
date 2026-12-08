@@ -74,6 +74,11 @@ impl TargetPaths {
         self.at("etc/greetd/config.toml")
     }
 
+    /// The keyring the package manager checks signatures with.
+    pub fn package_keyring(&self) -> String {
+        self.at("etc/pacman.d/gnupg")
+    }
+
     pub fn install_record(&self) -> String {
         self.at("etc/rachi/install.toml")
     }
