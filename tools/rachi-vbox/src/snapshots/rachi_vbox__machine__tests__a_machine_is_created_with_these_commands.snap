@@ -1,0 +1,10 @@
+---
+source: tools/rachi-vbox/src/machine.rs
+expression: "report.data.commands.join(\"\\n\")"
+---
+VBoxManage createvm --name rachios-test --ostype ArchLinux_64 --basefolder /vms --register
+VBoxManage modifyvm rachios-test --memory 4096 --cpus 4 --firmware efi --ioapic on --rtc-use-utc on --graphicscontroller vmsvga --vram 128 --accelerate-3d on --mouse usbtablet --usb-xhci on --audio-enabled off --nic1 nat --uart1 0x3F8 4 --uart-mode1 file /vms/rachios-test/console.log --boot1 dvd --boot2 disk --boot3 none --boot4 none
+VBoxManage createmedium disk --filename /vms/rachios-test/disk.vdi --size 65536 --format VDI
+VBoxManage storagectl rachios-test --name SATA --add sata --portcount 2
+VBoxManage storageattach rachios-test --storagectl SATA --port 0 --device 0 --type hdd --medium /vms/rachios-test/disk.vdi --nonrotational on --discard on
+VBoxManage storageattach rachios-test --storagectl SATA --port 1 --device 0 --type dvddrive --medium /images/rachios.iso

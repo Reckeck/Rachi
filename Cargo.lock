@@ -588,6 +588,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rachi-vbox"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "insta",
+ "rachi-agent",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rachi-vmtest"
 version = "0.0.0"
 dependencies = [

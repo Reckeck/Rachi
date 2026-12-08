@@ -1,0 +1,21 @@
+[package]
+name = "rachi-vbox"
+description = "Test machines in VirtualBox: create one from an image, drive it, look at it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rachi-agent = { workspace = true }
+clap = { version = "4.6.10", features = ["derive", "env"] }
+schemars = "1.2.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[dev-dependencies]
+insta = { version = "1.49.0", features = ["json"] }

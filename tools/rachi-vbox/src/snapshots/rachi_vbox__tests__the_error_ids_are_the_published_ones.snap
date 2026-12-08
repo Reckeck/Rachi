@@ -1,0 +1,195 @@
+---
+source: tools/rachi-vbox/src/main.rs
+expression: "errors_schema(&errors::catalog())"
+---
+{
+  "envelope": {
+    "error": {
+      "code": "integer",
+      "details": "object",
+      "id": "string",
+      "message": "string"
+    }
+  },
+  "errors": [
+    {
+      "code": 3,
+      "details": [
+        {
+          "description": "The privileged action that was refused",
+          "name": "action",
+          "required": false
+        }
+      ],
+      "id": "auth.required",
+      "summary": "Privileges are missing; retrying after obtaining them may succeed"
+    },
+    {
+      "code": 2,
+      "details": [
+        {
+          "description": "Name of the offending argument or key",
+          "name": "argument",
+          "required": false
+        },
+        {
+          "description": "The rejected value",
+          "name": "value",
+          "required": false
+        },
+        {
+          "description": "Accepted values or format",
+          "name": "expected",
+          "required": false
+        }
+      ],
+      "id": "input.invalid",
+      "summary": "An argument, flag or input file is wrong"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "Underlying error text, not localised",
+          "name": "cause",
+          "required": false
+        }
+      ],
+      "id": "internal.error",
+      "summary": "The command failed for a reason that has no id of its own"
+    },
+    {
+      "code": 6,
+      "details": [
+        {
+          "description": "Module id, <kind>.<id>",
+          "name": "module",
+          "required": true
+        }
+      ],
+      "id": "module.deferred",
+      "summary": "The module is known but its implementation is deferred"
+    },
+    {
+      "code": 6,
+      "details": [
+        {
+          "description": "Module id, <kind>.<id>",
+          "name": "module",
+          "required": true
+        },
+        {
+          "description": "The capability that is missing",
+          "name": "cap",
+          "required": false
+        }
+      ],
+      "id": "module.unsupported",
+      "summary": "The module is disabled, not installed or lacks the capability"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "The command line that failed",
+          "name": "command",
+          "required": true
+        },
+        {
+          "description": "What VBoxManage printed, not localised",
+          "name": "cause",
+          "required": false
+        }
+      ],
+      "id": "vbox.command_failed",
+      "summary": "A VBoxManage command failed"
+    },
+    {
+      "code": 2,
+      "details": [],
+      "id": "vbox.directory_required",
+      "summary": "The command needs the directory of the test machines: --dir or RACHI_VBOX_DIR"
+    },
+    {
+      "code": 4,
+      "details": [
+        {
+          "description": "The text that was waited for",
+          "name": "expected",
+          "required": true
+        },
+        {
+          "description": "How long it was waited for",
+          "name": "seconds",
+          "required": true
+        },
+        {
+          "description": "The last lines of the console",
+          "name": "console_tail",
+          "required": false
+        }
+      ],
+      "id": "vbox.expectation_timed_out",
+      "summary": "The machine did not print the expected text on its console in time"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "The file",
+          "name": "path",
+          "required": true
+        },
+        {
+          "description": "Underlying error text, not localised",
+          "name": "cause",
+          "required": false
+        }
+      ],
+      "id": "vbox.file_failed",
+      "summary": "A file of the machine could not be read"
+    },
+    {
+      "code": 6,
+      "details": [
+        {
+          "description": "Underlying error text, not localised",
+          "name": "cause",
+          "required": false
+        }
+      ],
+      "id": "vbox.not_installed",
+      "summary": "VBoxManage was not found: VirtualBox is not installed on this machine"
+    }
+  ],
+  "exit_codes": [
+    {
+      "code": 0,
+      "meaning": "ok"
+    },
+    {
+      "code": 1,
+      "meaning": "the command failed"
+    },
+    {
+      "code": 2,
+      "meaning": "invalid input"
+    },
+    {
+      "code": 3,
+      "meaning": "privileges required"
+    },
+    {
+      "code": 4,
+      "meaning": "problems found"
+    },
+    {
+      "code": 5,
+      "meaning": "booted from a snapshot, changes are refused"
+    },
+    {
+      "code": 6,
+      "meaning": "not supported"
+    }
+  ]
+}
