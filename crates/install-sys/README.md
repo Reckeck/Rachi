@@ -12,6 +12,7 @@ platform crate: system paths and tool names live here, not in the steps.
 | `System` | all of them at once: what a step is given |
 | `Real` | the system's own tools: `sfdisk`, `cryptsetup`, `mkfs`, `btrfs`, `mount`, `pacstrap`, `arch-chroot` |
 | `Fake` | a model of a machine that records each changing call as a transcript line |
+| `TargetPaths` | where things are in the system being installed |
 | `Secret` | a passphrase or hash that never reaches a log, a transcript or debug output |
 
 ## The fake

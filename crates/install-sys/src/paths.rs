@@ -1,0 +1,107 @@
+/// Where things are in the system being installed. The steps name files
+/// through this, so the layout of the distribution stays in the platform
+/// crate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TargetPaths {
+    root: String,
+}
+
+impl TargetPaths {
+    /// `root` is where the target is mounted in the live system.
+    pub fn new(root: &str) -> Self {
+        Self {
+            root: root.trim_end_matches('/').to_owned(),
+        }
+    }
+
+    /// A path of the installed system as the live system sees it. An empty
+    /// `inside` is the root itself.
+    pub fn at(&self, inside: &str) -> String {
+        match inside.trim_start_matches('/') {
+            "" => self.root.clone(),
+            relative => format!("{}/{relative}", self.root),
+        }
+    }
+
+    pub fn fstab(&self) -> String {
+        self.at("etc/fstab")
+    }
+
+    /// The table of containers the initramfs opens before the root is mounted.
+    pub fn crypttab_initramfs(&self) -> String {
+        self.at("etc/crypttab.initramfs")
+    }
+
+    pub fn hostname(&self) -> String {
+        self.at("etc/hostname")
+    }
+
+    pub fn locale_gen(&self) -> String {
+        self.at("etc/locale.gen")
+    }
+
+    pub fn locale_conf(&self) -> String {
+        self.at("etc/locale.conf")
+    }
+
+    pub fn localtime(&self) -> String {
+        self.at("etc/localtime")
+    }
+
+    /// What `localtime` links to, as seen from inside the installed system.
+    pub fn zone_link_target(timezone: &str) -> String {
+        format!("/usr/share/zoneinfo/{timezone}")
+    }
+
+    pub fn console_keymap(&self) -> String {
+        self.at("etc/vconsole.conf")
+    }
+
+    /// The system-wide keyboard layouts, which compositors ask the locale service for.
+    pub fn keyboard_layouts(&self) -> String {
+        self.at("etc/X11/xorg.conf.d/00-keyboard.conf")
+    }
+
+    pub fn passwd(&self) -> String {
+        self.at("etc/passwd")
+    }
+
+    pub fn admin_rule(&self) -> String {
+        self.at("etc/sudoers.d/10-wheel")
+    }
+
+    pub fn greeter_config(&self) -> String {
+        self.at("etc/greetd/config.toml")
+    }
+
+    pub fn install_record(&self) -> String {
+        self.at("etc/rachi/install.toml")
+    }
+
+    /// Left by a step that ran programs in the target: its parameters, so a
+    /// changed plan runs the step again.
+    pub fn step_marker(&self, step: &str) -> String {
+        self.at(&format!("var/lib/rachi/install/steps/{step}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_are_joined_under_the_mount_point() {
+        let paths = TargetPaths::new("/mnt/");
+        assert_eq!(paths.at(""), "/mnt");
+        assert_eq!(paths.at("/home"), "/mnt/home");
+        assert_eq!(paths.fstab(), "/mnt/etc/fstab");
+        assert_eq!(
+            paths.step_marker("unpack"),
+            "/mnt/var/lib/rachi/install/steps/unpack"
+        );
+        assert_eq!(
+            TargetPaths::zone_link_target("Europe/Moscow"),
+            "/usr/share/zoneinfo/Europe/Moscow"
+        );
+    }
+}

@@ -1,5 +1,6 @@
 ---
 source: crates/install-plan/src/plan.rs
+assertion_line: 339
 expression: "plan(&config(), &facts()).unwrap()"
 ---
 {
@@ -94,7 +95,7 @@ expression: "plan(&config(), &facts()).unwrap()"
     {
       "id": "unpack",
       "params": {
-        "repository": "/run/archiso/bootmnt/rachios/repo",
+        "repository": "/live/repo",
         "packages": [
           "base",
           "linux",
@@ -130,6 +131,9 @@ expression: "plan(&config(), &facts()).unwrap()"
     {
       "id": "fstab",
       "params": {
+        "disk": "/dev/disk/by-id/virtio-target",
+        "boot_partition": 1,
+        "luks_name": "rachi-root",
         "entries": [
           {
             "source": "root",

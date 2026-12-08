@@ -1,0 +1,519 @@
+use install_model::DiskLayout;
+use install_plan::{FstabEntry, FstabSource, InstallPlan, Luks, MountSpec, PlannedUser, Step};
+use install_sys::{LuksParams, Result, Secret, SysError, TargetPaths};
+
+use crate::job::{Context, Job};
+
+const LOGIN_SHELL: &str = "/bin/bash";
+const ADMIN_GROUP: &str = "wheel";
+const GREETER_USER: &str = "greeter";
+
+/// Turns a plan into the steps that carry it out, in the plan's order.
+pub fn jobs(plan: &InstallPlan) -> Vec<Box<dyn Job>> {
+    plan.jobs
+        .iter()
+        .cloned()
+        .map(|step| Box::new(StepJob { step }) as Box<dyn Job>)
+        .collect()
+}
+
+/// One step of the plan with its parameters.
+struct StepJob {
+    step: Step,
+}
+
+fn failure(step: &Step, message: impl Into<String>) -> SysError {
+    SysError::new(format!("step {}", step.id()), message)
+}
+
+fn luks_params(luks: &Luks) -> LuksParams {
+    LuksParams {
+        pbkdf: luks.pbkdf.clone(),
+        allow_discards: luks.allow_discards,
+    }
+}
+
+fn passphrase<'a>(context: &Context<'a>, step: &Step) -> Result<&'a Secret> {
+    context
+        .secrets
+        .disk_passphrase
+        .as_ref()
+        .ok_or_else(|| failure(step, "the disk passphrase was not given"))
+}
+
+/// The partition's device, or `None` while the disk has no such partition.
+fn partition_if_any(context: &mut Context<'_>, disk: &str, number: u32) -> Option<String> {
+    context.system.partition(disk, number).ok()
+}
+
+fn mount_options(spec: &MountSpec) -> String {
+    match &spec.subvolume {
+        Some(subvolume) => format!("subvol={subvolume},{}", spec.options),
+        None => spec.options.clone(),
+    }
+}
+
+fn file_is(context: &mut Context<'_>, path: &str, content: &str) -> Result<bool> {
+    Ok(context
+        .system
+        .read(path)?
+        .is_some_and(|found| found == content.as_bytes()))
+}
+
+fn fstab_text(context: &mut Context<'_>, step: &Step) -> Result<String> {
+    let Step::Fstab {
+        disk,
+        boot_partition,
+        luks_name,
+        entries,
+    } = step
+    else {
+        unreachable!("called for fstab only")
+    };
+    let mapped = context
+        .system
+        .luks_opened(luks_name)?
+        .ok_or_else(|| failure(step, "the root container is not open"))?;
+    let root = context.system.block_info(&mapped)?.uuid;
+    let boot_device = context.system.partition(disk, *boot_partition)?;
+    let boot = context.system.block_info(&boot_device)?.uuid;
+    let mut text = String::from("# Written by the installer.\n");
+    for FstabEntry {
+        source,
+        target,
+        kind,
+        options,
+        pass,
+    } in entries
+    {
+        let uuid = match source {
+            FstabSource::Root => &root,
+            FstabSource::Boot => &boot,
+        };
+        let uuid = uuid
+            .as_ref()
+            .ok_or_else(|| failure(step, format!("no file system identifier for {target}")))?;
+        text.push_str(&format!(
+            "UUID={uuid}\t{target}\t{kind}\t{options}\t0\t{pass}\n"
+        ));
+    }
+    Ok(text)
+}
+
+fn crypttab_text(context: &mut Context<'_>, step: &Step) -> Result<String> {
+    let Step::Crypttab {
+        disk,
+        root_partition,
+        luks,
+    } = step
+    else {
+        unreachable!("called for crypttab only")
+    };
+    let device = context.system.partition(disk, *root_partition)?;
+    let uuid = context
+        .system
+        .block_info(&device)?
+        .uuid
+        .ok_or_else(|| failure(step, "the root container has no identifier"))?;
+    let options = if luks.allow_discards {
+        "luks,discard"
+    } else {
+        "luks"
+    };
+    Ok(format!(
+        "# Written by the installer.\n{}\tUUID={uuid}\tnone\t{options}\n",
+        luks.name
+    ))
+}
+
+fn keyboard_files(paths: &TargetPaths, layouts: &[String]) -> [(String, String); 2] {
+    let console = layouts.first().map_or("us", String::as_str);
+    [
+        (paths.console_keymap(), format!("KEYMAP={console}\n")),
+        (
+            paths.keyboard_layouts(),
+            format!(
+                "Section \"InputClass\"\n    Identifier \"system-keyboard\"\n    MatchIsKeyboard \"on\"\n    \
+                 Option \"XkbLayout\" \"{}\"\nEndSection\n",
+                layouts.join(",")
+            ),
+        ),
+    ]
+}
+
+fn greeter_text(session_command: &str, autologin: Option<&str>) -> String {
+    let mut text = format!(
+        "[terminal]\nvt = 1\n\n[default_session]\ncommand = \"tuigreet --cmd {session_command}\"\nuser = \"{GREETER_USER}\"\n"
+    );
+    if let Some(user) = autologin {
+        text.push_str(&format!(
+            "\n[initial_session]\ncommand = \"{session_command}\"\nuser = \"{user}\"\n"
+        ));
+    }
+    text
+}
+
+impl StepJob {
+    /// What a finished step that ran programs in the target leaves behind:
+    /// its own parameters, so a changed plan runs it again.
+    fn marker(&self) -> String {
+        serde_json::to_string(&self.step).expect("a step is plain data")
+    }
+
+    fn marker_path(&self, context: &Context<'_>) -> String {
+        TargetPaths::new(context.target).step_marker(self.step.id())
+    }
+
+    fn marked(&self, context: &mut Context<'_>) -> Result<bool> {
+        let path = self.marker_path(context);
+        file_is(context, &path, &self.marker())
+    }
+
+    fn mark(&self, context: &mut Context<'_>) -> Result<()> {
+        let path = self.marker_path(context);
+        context.system.write(&path, self.marker().as_bytes(), 0o644)
+    }
+
+    fn create_users(&self, context: &mut Context<'_>, users: &[PlannedUser]) -> Result<()> {
+        let paths = TargetPaths::new(context.target);
+        for user in users {
+            let hash = context
+                .secrets
+                .password_hashes
+                .get(&user.name)
+                .ok_or_else(|| {
+                    failure(
+                        &self.step,
+                        format!("no password hash was given for {}", user.name),
+                    )
+                })?;
+            let known = context.system.read(&paths.passwd())?.unwrap_or_default();
+            let exists = String::from_utf8_lossy(&known)
+                .lines()
+                .any(|line| line.split(':').next() == Some(&user.name));
+            if !exists {
+                let mut argv = vec!["useradd", "--create-home", "--shell", LOGIN_SHELL];
+                if user.admin {
+                    argv.extend(["--groups", ADMIN_GROUP]);
+                }
+                argv.push(&user.name);
+                context.system.run_in(context.target, &argv, None)?;
+            }
+            let line = Secret::new(format!("{}:{}\n", user.name, hash.expose().trim()));
+            context
+                .system
+                .run_in(context.target, &["chpasswd", "--encrypted"], Some(&line))?;
+        }
+        context.system.write(
+            &paths.admin_rule(),
+            format!("%{ADMIN_GROUP} ALL=(ALL:ALL) ALL\n").as_bytes(),
+            0o440,
+        )
+    }
+}
+
+impl Job for StepJob {
+    fn id(&self) -> &'static str {
+        self.step.id()
+    }
+
+    fn describe(&self) -> String {
+        match &self.step {
+            Step::Partition { disk, .. } => {
+                format!("write a new partition table to {disk}; everything on it is lost")
+            }
+            Step::Format { .. } => "create the boot file system and the encrypted root".to_owned(),
+            Step::Mount { .. } => "open the encrypted root and mount the new system".to_owned(),
+            Step::Unpack { packages, .. } => {
+                format!("install {} packages from the live medium", packages.len())
+            }
+            Step::Fstab { .. } => "write the table of file systems".to_owned(),
+            Step::Crypttab { .. } => "write the table of encrypted devices".to_owned(),
+            Step::Locale {
+                locale,
+                timezone,
+                hostname,
+            } => {
+                format!(
+                    "set the language to {locale}, the time zone to {timezone}, the host name to {hostname}"
+                )
+            }
+            Step::Keyboard { layouts } => {
+                format!("set the keyboard layouts: {}", layouts.join(", "))
+            }
+            Step::Users { users } => {
+                let names: Vec<&str> = users.iter().map(|user| user.name.as_str()).collect();
+                format!("create the users: {}", names.join(", "))
+            }
+            Step::Session { .. } => "set up the login screen and the session".to_owned(),
+            Step::Services { enable } => format!("enable the services: {}", enable.join(", ")),
+            Step::Finish { .. } => "write the install record".to_owned(),
+            Step::Hwdrivers
+            | Step::Bootloader
+            | Step::Secureboot
+            | Step::Initramfs
+            | Step::Snapper
+            | Step::Swapfile
+            | Step::Persist
+            | Step::Browser => "nothing to do in this version".to_owned(),
+        }
+    }
+
+    fn check(&self, context: &mut Context<'_>) -> Result<bool> {
+        let paths = TargetPaths::new(context.target);
+        match &self.step {
+            Step::Partition { disk, script } => {
+                let Some(found) = context.system.table(disk)? else {
+                    return Ok(false);
+                };
+                let geometry =
+                    |text: &str| DiskLayout::from_sfdisk(text, 0).map(|layout| layout.geometry());
+                Ok(geometry(&found).is_ok_and(|found| Ok(found) == geometry(script)))
+            }
+            Step::Format {
+                disk,
+                boot_partition,
+                boot_label,
+                root_partition,
+                luks,
+                ..
+            } => {
+                let (Some(boot), Some(root)) = (
+                    partition_if_any(context, disk, *boot_partition),
+                    partition_if_any(context, disk, *root_partition),
+                ) else {
+                    return Ok(false);
+                };
+                let boot = context.system.block_info(&boot)?;
+                let root = context.system.block_info(&root)?;
+                // The container gets its label last, so the label means "all of it is done".
+                Ok(boot.kind.as_deref() == Some("vfat")
+                    && boot.label.as_deref() == Some(boot_label)
+                    && root.kind.as_deref() == Some("crypto_LUKS")
+                    && root.label.as_deref() == Some(&luks.label))
+            }
+            Step::Mount { mounts, boot, .. } => {
+                let found = context.system.mounts_under(context.target)?;
+                Ok(mounts.iter().chain([boot]).all(|spec| {
+                    found
+                        .iter()
+                        .any(|mount| mount.target == paths.at(&spec.target))
+                }))
+            }
+            Step::Fstab { .. } => {
+                let text = fstab_text(context, &self.step)?;
+                file_is(context, &paths.fstab(), &text)
+            }
+            Step::Crypttab { .. } => {
+                let text = crypttab_text(context, &self.step)?;
+                file_is(context, &paths.crypttab_initramfs(), &text)
+            }
+            Step::Keyboard { layouts } => {
+                for (path, content) in keyboard_files(&paths, layouts) {
+                    if !file_is(context, &path, &content)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            Step::Session {
+                session_command,
+                autologin,
+            } => file_is(
+                context,
+                &paths.greeter_config(),
+                &greeter_text(session_command, autologin.as_deref()),
+            ),
+            Step::Finish { record } => file_is(context, &paths.install_record(), record),
+            Step::Unpack { .. }
+            | Step::Locale { .. }
+            | Step::Users { .. }
+            | Step::Services { .. } => self.marked(context),
+            Step::Hwdrivers
+            | Step::Bootloader
+            | Step::Secureboot
+            | Step::Initramfs
+            | Step::Snapper
+            | Step::Swapfile
+            | Step::Persist
+            | Step::Browser => Ok(true),
+        }
+    }
+
+    fn run(&self, context: &mut Context<'_>) -> Result<()> {
+        let paths = TargetPaths::new(context.target);
+        match &self.step {
+            Step::Partition { disk, script } => context.system.write_table(disk, script),
+            Step::Format {
+                disk,
+                boot_partition,
+                boot_label,
+                root_partition,
+                luks,
+                fs_label,
+                subvolumes,
+                default_subvolume,
+            } => {
+                let secret = passphrase(context, &self.step)?;
+                let boot = context.system.partition(disk, *boot_partition)?;
+                let root = context.system.partition(disk, *root_partition)?;
+                // Left open by a run that died half-way: start over from a closed device.
+                if context.system.luks_opened(&luks.name)?.is_some() {
+                    context.system.luks_close(&luks.name)?;
+                }
+                context.system.mkfs_fat32(&boot, boot_label)?;
+                context
+                    .system
+                    .luks_format(&root, secret, &luks_params(luks))?;
+                let mapped =
+                    context
+                        .system
+                        .luks_open(&root, &luks.name, secret, &luks_params(luks))?;
+                context.system.mkfs_btrfs(&mapped, fs_label)?;
+                context.system.create_subvolumes(
+                    &mapped,
+                    subvolumes,
+                    default_subvolume.as_deref(),
+                )?;
+                context.system.luks_close(&luks.name)?;
+                context.system.luks_set_label(&root, &luks.label)
+            }
+            Step::Mount {
+                disk,
+                boot_partition,
+                root_partition,
+                luks,
+                mounts,
+                boot,
+            } => {
+                let mapped = match context.system.luks_opened(&luks.name)? {
+                    Some(mapped) => mapped,
+                    None => {
+                        let secret = passphrase(context, &self.step)?;
+                        let root = context.system.partition(disk, *root_partition)?;
+                        context
+                            .system
+                            .luks_open(&root, &luks.name, secret, &luks_params(luks))?
+                    }
+                };
+                let boot_device = context.system.partition(disk, *boot_partition)?;
+                let wanted = mounts
+                    .iter()
+                    .map(|spec| (&mapped, spec))
+                    .chain([(&boot_device, boot)]);
+                for (device, spec) in wanted {
+                    let target = paths.at(&spec.target);
+                    let present = context
+                        .system
+                        .mounts_under(context.target)?
+                        .iter()
+                        .any(|mount| mount.target == target);
+                    if !present {
+                        context
+                            .system
+                            .mount(device, &target, &mount_options(spec))?;
+                    }
+                }
+                Ok(())
+            }
+            Step::Unpack {
+                repository,
+                packages,
+            } => {
+                context
+                    .system
+                    .install(context.target, repository, packages)?;
+                self.mark(context)
+            }
+            Step::Fstab { .. } => {
+                let text = fstab_text(context, &self.step)?;
+                context.system.write(&paths.fstab(), text.as_bytes(), 0o644)
+            }
+            Step::Crypttab { .. } => {
+                let text = crypttab_text(context, &self.step)?;
+                context
+                    .system
+                    .write(&paths.crypttab_initramfs(), text.as_bytes(), 0o600)
+            }
+            Step::Locale {
+                locale,
+                timezone,
+                hostname,
+            } => {
+                let mut generated = format!("{locale} UTF-8\n");
+                if locale != "en_US.UTF-8" {
+                    generated.push_str("en_US.UTF-8 UTF-8\n");
+                }
+                context
+                    .system
+                    .write(&paths.locale_gen(), generated.as_bytes(), 0o644)?;
+                context.system.write(
+                    &paths.locale_conf(),
+                    format!("LANG={locale}\n").as_bytes(),
+                    0o644,
+                )?;
+                context.system.write(
+                    &paths.hostname(),
+                    format!("{hostname}\n").as_bytes(),
+                    0o644,
+                )?;
+                context
+                    .system
+                    .symlink(&TargetPaths::zone_link_target(timezone), &paths.localtime())?;
+                context
+                    .system
+                    .run_in(context.target, &["locale-gen"], None)?;
+                self.mark(context)
+            }
+            Step::Keyboard { layouts } => {
+                for (path, content) in keyboard_files(&paths, layouts) {
+                    context.system.write(&path, content.as_bytes(), 0o644)?;
+                }
+                Ok(())
+            }
+            Step::Users { users } => {
+                self.create_users(context, users)?;
+                self.mark(context)
+            }
+            Step::Session {
+                session_command,
+                autologin,
+            } => {
+                let text = greeter_text(session_command, autologin.as_deref());
+                context
+                    .system
+                    .write(&paths.greeter_config(), text.as_bytes(), 0o644)
+            }
+            Step::Services { enable } => {
+                let mut argv = vec!["systemctl", "enable"];
+                argv.extend(enable.iter().map(String::as_str));
+                context.system.run_in(context.target, &argv, None)?;
+                self.mark(context)
+            }
+            Step::Finish { record } => {
+                context
+                    .system
+                    .write(&paths.install_record(), record.as_bytes(), 0o644)
+            }
+            Step::Hwdrivers
+            | Step::Bootloader
+            | Step::Secureboot
+            | Step::Initramfs
+            | Step::Snapper
+            | Step::Swapfile
+            | Step::Persist
+            | Step::Browser => Ok(()),
+        }
+    }
+
+    fn cleanup(&self, context: &mut Context<'_>) -> Result<()> {
+        let Step::Mount { luks, .. } = &self.step else {
+            return Ok(());
+        };
+        context.system.unmount_under(context.target)?;
+        if context.system.luks_opened(&luks.name)?.is_some() {
+            context.system.luks_close(&luks.name)?;
+        }
+        Ok(())
+    }
+}

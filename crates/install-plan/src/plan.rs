@@ -245,7 +245,12 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
             repository: facts.repository.clone(),
             packages,
         },
-        Step::Fstab { entries },
+        Step::Fstab {
+            disk: disk.clone(),
+            boot_partition: BOOT_PARTITION,
+            luks_name: luks.name.clone(),
+            entries,
+        },
         Step::Crypttab {
             disk,
             root_partition: ROOT_PARTITION,
@@ -324,7 +329,7 @@ admin = true
             disk_bytes: 64 * GIB,
             rotational: false,
             uefi: true,
-            repository: "/run/archiso/bootmnt/rachios/repo".to_owned(),
+            repository: "/live/repo".to_owned(),
             root_selection: RootSelection::Named,
         }
     }
@@ -395,7 +400,7 @@ admin = true
             panic!("format is the second step")
         };
         assert_eq!(default_subvolume.as_deref(), Some("@"));
-        let Step::Fstab { entries } = &planned.jobs[4] else {
+        let Step::Fstab { entries, .. } = &planned.jobs[4] else {
             panic!("fstab is the fifth step")
         };
         assert_eq!(entries[0].options, "noatime,compress=zstd:1,discard=async");

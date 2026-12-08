@@ -90,6 +90,10 @@ pub enum Step {
         packages: Vec<String>,
     },
     Fstab {
+        disk: String,
+        boot_partition: u32,
+        /// The name the root container is open under.
+        luks_name: String,
         entries: Vec<FstabEntry>,
     },
     Crypttab {

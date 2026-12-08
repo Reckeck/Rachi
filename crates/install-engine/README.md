@@ -18,3 +18,6 @@ steps that are done say so themselves.
 ```
 cargo test -p install-engine
 ```
+
+`tests/installation.rs` runs a whole installation against the fake machine: the transcript of
+a clean run is a snapshot, and the run is interrupted at every single call and resumed.

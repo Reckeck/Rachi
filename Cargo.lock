@@ -370,7 +370,10 @@ dependencies = [
 name = "install-engine"
 version = "0.0.0"
 dependencies = [
+ "insta",
  "install-jobs",
+ "install-model",
+ "install-plan",
  "install-sys",
 ]
 
@@ -378,7 +381,10 @@ dependencies = [
 name = "install-jobs"
 version = "0.0.0"
 dependencies = [
+ "install-model",
+ "install-plan",
  "install-sys",
+ "serde_json",
 ]
 
 [[package]]

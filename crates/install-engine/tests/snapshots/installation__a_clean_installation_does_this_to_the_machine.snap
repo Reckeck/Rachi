@@ -1,0 +1,56 @@
+---
+source: crates/install-engine/tests/installation.rs
+expression: transcript
+---
+partition /dev/disk/by-id/virtio-target
+label: gpt
+unit: sectors
+sector-size: 512
+
+start=2048, size=4194304, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="RACHI_BOOT"
+start=4196352, size=130019328, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name="RACHI_ROOT"
+mkfs.fat32 /dev/disk/by-id/virtio-target-part1 label=RACHI_BOOT
+luks-format /dev/disk/by-id/virtio-target-part2 pbkdf=argon2id
+luks-open /dev/disk/by-id/virtio-target-part2 as rachi-root discards
+mkfs.btrfs /dev/mapper/rachi-root label=rachios
+subvolumes /dev/mapper/rachi-root @ @home @snapshots @var_log @var_cache @containers @swap
+luks-close rachi-root
+luks-label /dev/disk/by-id/virtio-target-part2 RACHI_ROOT
+luks-open /dev/disk/by-id/virtio-target-part2 as rachi-root discards
+mount /dev/mapper/rachi-root /mnt subvol=@,noatime,compress=zstd:1,discard=async
+mount /dev/mapper/rachi-root /mnt/home subvol=@home,noatime,compress=zstd:1,discard=async
+mount /dev/mapper/rachi-root /mnt/.snapshots subvol=@snapshots,noatime,compress=zstd:1,discard=async
+mount /dev/mapper/rachi-root /mnt/var/log subvol=@var_log,noatime,compress=zstd:1,discard=async
+mount /dev/mapper/rachi-root /mnt/var/cache subvol=@var_cache,noatime,compress=zstd:1,discard=async
+mount /dev/mapper/rachi-root /mnt/var/lib/containers subvol=@containers,noatime,compress=zstd:1,discard=async
+mount /dev/mapper/rachi-root /mnt/swap subvol=@swap,noatime,compress=zstd:1,discard=async
+mount /dev/disk/by-id/virtio-target-part1 /mnt/efi umask=0077
+packages /mnt from /live/repo: base linux linux-firmware mkinitcpio btrfs-progs cryptsetup dosfstools sudo polkit networkmanager limine niri xwayland-satellite greetd greetd-tuigreet waybar fuzzel mako swaybg swaylock swayidle alacritty xdg-desktop-portal-gtk mesa pipewire wireplumber noto-fonts otf-font-awesome
+write /mnt/var/lib/rachi/install/steps/unpack mode=644 bytes=404
+write /mnt/etc/fstab mode=644 bytes=688
+write /mnt/etc/crypttab.initramfs mode=600 bytes=79
+write /mnt/etc/locale.gen mode=644 bytes=36
+write /mnt/etc/locale.conf mode=644 bytes=17
+write /mnt/etc/hostname mode=644 bytes=6
+symlink /mnt/etc/localtime -> /usr/share/zoneinfo/Europe/Moscow
+chroot /mnt: locale-gen
+write /mnt/var/lib/rachi/install/steps/locale mode=644 bytes=95
+write /mnt/etc/vconsole.conf mode=644 bytes=10
+write /mnt/etc/X11/xorg.conf.d/00-keyboard.conf mode=644 bytes=121
+chroot /mnt: useradd --create-home --shell /bin/bash --groups wheel user
+chroot /mnt: chpasswd --encrypted
+write /mnt/etc/sudoers.d/10-wheel mode=440 bytes=25
+write /mnt/var/lib/rachi/install/steps/users mode=644 bytes=64
+write /mnt/etc/greetd/config.toml mode=644 bytes=152
+chroot /mnt: systemctl enable NetworkManager.service greetd.service fstrim.timer
+write /mnt/var/lib/rachi/install/steps/services mode=644 bytes=96
+write /mnt/etc/rachi/install.toml mode=644 bytes=505
+umount /mnt/var/lib/containers
+umount /mnt/.snapshots
+umount /mnt/var/cache
+umount /mnt/var/log
+umount /mnt/swap
+umount /mnt/home
+umount /mnt/efi
+umount /mnt
+luks-close rachi-root

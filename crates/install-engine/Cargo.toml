@@ -11,5 +11,10 @@ publish.workspace = true
 install-jobs = { workspace = true }
 install-sys = { workspace = true }
 
+[dev-dependencies]
+install-model = { workspace = true }
+install-plan = { workspace = true }
+insta = "1.49.0"
+
 [lints]
 workspace = true

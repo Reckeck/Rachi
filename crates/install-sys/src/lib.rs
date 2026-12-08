@@ -6,11 +6,13 @@
 //! disk; the real implementation runs the system's own tools.
 
 mod fake;
+mod paths;
 mod real;
 mod secret;
 mod traits;
 
 pub use fake::{Fake, FakeDisk};
+pub use paths::TargetPaths;
 pub use real::Real;
 pub use secret::Secret;
 pub use traits::{
