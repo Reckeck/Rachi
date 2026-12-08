@@ -391,6 +391,20 @@ impl Packages for Real {
             "[options]\nArchitecture = auto\nSigLevel = Never\n\n[{OFFLINE_REPOSITORY}]\nServer = file://{repository}\n"
         );
         self.write(&config, content.as_bytes(), 0o644)?;
+        // An installer that was killed half-way leaves its lock and its
+        // mounts in the target. Nothing else works on a target that is being
+        // installed, so both are leftovers, and the next attempt clears them.
+        let paths = TargetPaths::new(root);
+        for mount in paths.installer_mounts() {
+            let _ = tool("umount", &["--recursive", &mount], None);
+        }
+        let lock = paths.package_lock();
+        match fs::remove_file(&lock) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(io_failure("remove", &lock)(error));
+            }
+            _ => {}
+        }
         let mut arguments = vec!["-K", "-C", config.as_str(), root];
         arguments.extend(packages.iter().map(String::as_str));
         // The repository is part of the live medium, so the medium is what is
@@ -402,7 +416,7 @@ impl Packages for Real {
             .map(drop);
         // Creating the target's package keyring leaves a key agent running with
         // its home inside the target; it would keep the target from unmounting.
-        let keyring = TargetPaths::new(root).package_keyring();
+        let keyring = paths.package_keyring();
         let _ = tool("gpgconf", &["--homedir", &keyring, "--kill", "all"], None);
         installed
     }

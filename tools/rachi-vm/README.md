@@ -19,6 +19,7 @@ rachi-vm --hypervisor qemu|virtualbox --dir <machines> <command>
 | `console [--lines <n>]` | the last lines of the guest's serial console |
 | `wait --expect <text> [--seconds <n>]` | waits until the console has printed the text |
 | `exec -- <command>...` | runs a command in the guest through its agent (QEMU, test images) |
+| `put <file> <guest-path> [--mode <octal>]`, `get <guest-path> <file>` | copies a file into or out of the guest through its agent (QEMU, test images) |
 | `snapshot <label>`, `restore <label>` | saves the machine's state, goes back to it |
 | `check [--expect --seconds --settle --screenshot --keep-running]` | start, wait, screenshot, power off |
 | `delete` | removes the machine with its disk |

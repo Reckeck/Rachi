@@ -44,4 +44,15 @@ if [ "${PUSH_DRY_RUN:-0}" = "1" ]; then
 fi
 
 step "push"
-jj git push --change @
+# The working copy is usually the empty change on top of the finished one:
+# that one is what goes out. A bookmark on it is pushed as it is; without one
+# jj makes a branch named after the change.
+revision="@"
+if [ -n "$(jj log --no-graph -r '@ & empty() & description(exact:"")' -T 'change_id')" ]; then
+    revision="@-"
+fi
+if [ -n "$(jj log --no-graph -r "$revision" -T 'local_bookmarks')" ]; then
+    jj git push --revisions "$revision"
+else
+    jj git push --change "$revision"
+fi

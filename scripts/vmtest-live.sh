@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Boots a test live image in a VM and checks that it reaches a working session.
+# Boots a test live image in a VM and checks that it reaches a working session,
+# then installs from it on empty disks and boots what was installed.
 # Runs where QEMU and OVMF are available: inside the development container.
 #
-#   vmtest-live.sh <image.iso> [<screenshot-dir>]
+#   vmtest-live.sh <image.iso> [<screenshot-dir>] [<test filter>...]
+#
+#   VMTEST_INSTALLER=1  install with rachi-install built from the working copy
+#                       instead of the one in the image
 set -euo pipefail
 
 iso="$(realpath "${1:?usage: vmtest-live.sh <image.iso> [<screenshot-dir>]}")"
@@ -12,6 +16,12 @@ mkdir -p "$screenshots"
 [ -w /dev/kvm ] || { echo "/dev/kvm is not writable, falling back to emulation (slow)" >&2; export VMTEST_NO_KVM=1; }
 
 ovmf_dir="${VMTEST_OVMF_DIR:-/usr/share/edk2/x64}"
-VMTEST_ISO="$iso" VMTEST_SCREENSHOT_DIR="$screenshots" \
-    VMTEST_OVMF_CODE="$ovmf_dir/OVMF_CODE.4m.fd" VMTEST_OVMF_VARS="$ovmf_dir/OVMF_VARS.4m.fd" \
-    cargo test -p rachi-vmtest --test live -- --ignored --nocapture
+export VMTEST_ISO="$iso" VMTEST_SCREENSHOT_DIR="$screenshots"
+export VMTEST_OVMF_CODE="$ovmf_dir/OVMF_CODE.4m.fd" VMTEST_OVMF_VARS="$ovmf_dir/OVMF_VARS.4m.fd"
+if [ -n "${VMTEST_INSTALLER-}" ]; then
+    cargo build -q --release -p rachi-install
+    export VMTEST_INSTALLER="${CARGO_TARGET_DIR:-target}/release/rachi-install"
+fi
+cargo test -p rachi-vmtest --test live -- --ignored --nocapture "${@:3}"
+# Each installation has a machine of its own with 4 GiB: one at a time.
+cargo test -p rachi-vmtest --test install -- --ignored --nocapture --test-threads=1 "${@:3}"

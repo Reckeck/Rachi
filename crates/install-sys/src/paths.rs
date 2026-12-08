@@ -105,6 +105,20 @@ impl TargetPaths {
         self.at("etc/pacman.d/gnupg")
     }
 
+    /// Held by a running package manager; a killed one leaves it behind.
+    pub fn package_lock(&self) -> String {
+        self.at("var/lib/pacman/db.lck")
+    }
+
+    /// Where the package installer mounts the kernel's file systems while
+    /// it works, outermost first.
+    pub fn installer_mounts(&self) -> Vec<String> {
+        ["tmp", "run", "dev", "sys", "proc"]
+            .into_iter()
+            .map(|name| self.at(name))
+            .collect()
+    }
+
     pub fn install_record(&self) -> String {
         self.at("etc/rachi/install.toml")
     }

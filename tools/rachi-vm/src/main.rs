@@ -141,6 +141,23 @@ enum Command {
         #[arg(long, default_value_t = 600)]
         seconds: u64,
     },
+    /// Copy a file into the guest through its agent (QEMU, test images)
+    Put {
+        /// The file on this side
+        file: PathBuf,
+        /// Where it goes in the guest
+        guest_path: String,
+        /// Its permission bits, octal
+        #[arg(long, default_value = "644", value_parser = octal)]
+        mode: u32,
+    },
+    /// Copy a file out of the guest through its agent (QEMU, test images)
+    Get {
+        /// The file in the guest
+        guest_path: String,
+        /// Where it goes on this side
+        file: PathBuf,
+    },
     /// Save the machine's state under a name
     Snapshot { label: String },
     /// Go back to a saved state; the machine must be off
@@ -170,6 +187,11 @@ enum Command {
         #[arg(value_enum)]
         name: SchemaName,
     },
+}
+
+fn octal(text: &str) -> Result<u32, String> {
+    u32::from_str_radix(text, 8)
+        .map_err(|error| format!("`{text}` is not an octal number: {error}"))
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -371,6 +393,36 @@ fn act(
             }
             let mut result = done(format!("Ran in {name}:"));
             result.output.text = Some(ran.stdout_text().trim_end().to_owned());
+            Ok(result)
+        }
+        Command::Put {
+            file,
+            guest_path,
+            mode,
+        } => {
+            let content = std::fs::read(file).map_err(|error| {
+                AgentError::invalid_input(format!("{}: {error}", file.display()))
+                    .detail("argument", "file")
+            })?;
+            let mut agent = target.agent(AGENT_LIMIT).map_err(vm)?;
+            agent.write_file(guest_path, &content, *mode).map_err(vm)?;
+            Ok(done(format!(
+                "Copied {} into {name} as {guest_path}.",
+                file.display()
+            )))
+        }
+        Command::Get { guest_path, file } => {
+            let mut agent = target.agent(AGENT_LIMIT).map_err(vm)?;
+            let content = agent.read_file(guest_path).map_err(vm)?;
+            std::fs::write(file, content).map_err(|error| {
+                AgentError::invalid_input(format!("{}: {error}", file.display()))
+                    .detail("argument", "file")
+            })?;
+            let mut result = done(format!(
+                "Copied {guest_path} of {name} to {}.",
+                file.display()
+            ));
+            result.output.file = Some(file.to_string_lossy().into_owned());
             Ok(result)
         }
         Command::Snapshot { label } => {

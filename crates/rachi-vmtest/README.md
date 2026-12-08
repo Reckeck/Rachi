@@ -26,9 +26,16 @@ A new hypervisor is a new adapter and one more arm in the factory; scenarios do 
 |---|---|
 | `tests/selfcheck.rs` | the harness itself: a kernel and an initramfs with the agent, on BIOS and UEFI |
 | `tests/live.rs` | the live image boots to a niri session with a picture on the screen |
+| `tests/install.rs` `install_erase_uefi` | the installer puts a system on an empty disk from the test answers; it boots from the disk to a niri session, on the planned subvolumes, with no failed unit |
+| `tests/install.rs` `install_luks` | nothing but the boot partition is readable on the disk; a wrong passphrase does not open it, the right one does |
+| `tests/install.rs` `install_resume_after_failure` | the installer is killed while unpacking; `--resume` finishes without partitioning or formatting again, and the system boots with every package whole |
 
-Both are ignored by default: they need QEMU, firmware images and a guest. `scripts/vmtest.sh`
-and `scripts/vmtest-live.sh` run them inside the development container.
+All are ignored by default: they need QEMU, firmware images and a guest. `scripts/vmtest.sh`
+runs the self-check and `scripts/vmtest-live.sh <image.iso>` the rest, inside the development
+container; a test filter may follow, and `VMTEST_INSTALLER=1` installs with `rachi-install`
+built from the working copy instead of the one in the image. The installation scenarios plant
+the guest agent in the installed system themselves, after the installer has finished, so that
+they can ask it what happened; the installer knows nothing of it.
 
 ## Notes
 
