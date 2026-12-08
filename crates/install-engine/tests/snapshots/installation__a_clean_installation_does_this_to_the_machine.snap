@@ -42,6 +42,14 @@ chroot /mnt: chpasswd --encrypted
 write /mnt/etc/sudoers.d/10-wheel mode=440 bytes=25
 write /mnt/var/lib/rachi/install/steps/users mode=644 bytes=64
 write /mnt/etc/greetd/config.toml mode=644 bytes=152
+bootloader /mnt/efi
+write /mnt/efi/limine.conf mode=644 bytes=79
+write /mnt/etc/mkinitcpio.conf.d/rachios.conf mode=644 bytes=84
+write /mnt/etc/kernel/cmdline mode=644 bytes=115
+write /mnt/etc/mkinitcpio.d/linux.preset mode=644 bytes=134
+chroot /mnt: install --directory /efi/EFI/Linux
+chroot /mnt: mkinitcpio --allpresets
+write /mnt/var/lib/rachi/install/steps/initramfs mode=644 bytes=386
 chroot /mnt: systemctl enable NetworkManager.service greetd.service fstrim.timer
 write /mnt/var/lib/rachi/install/steps/services mode=644 bytes=96
 write /mnt/etc/rachi/install.toml mode=644 bytes=505

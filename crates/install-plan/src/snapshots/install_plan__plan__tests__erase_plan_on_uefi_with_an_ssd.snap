@@ -1,6 +1,5 @@
 ---
 source: crates/install-plan/src/plan.rs
-assertion_line: 339
 expression: "plan(&config(), &facts()).unwrap()"
 ---
 {
@@ -246,13 +245,40 @@ expression: "plan(&config(), &facts()).unwrap()"
       }
     },
     {
-      "id": "bootloader"
+      "id": "bootloader",
+      "params": {
+        "boot": "efi",
+        "config": "timeout: 3\n\n/RachiOS\n    protocol: efi\n    path: boot():/EFI/Linux/rachios.efi\n"
+      }
     },
     {
       "id": "secureboot"
     },
     {
-      "id": "initramfs"
+      "id": "initramfs",
+      "params": {
+        "disk": "/dev/disk/by-id/virtio-target",
+        "root_partition": 2,
+        "luks": {
+          "label": "RACHI_ROOT",
+          "name": "rachi-root",
+          "pbkdf": "argon2id",
+          "allow_discards": true
+        },
+        "hooks": [
+          "base",
+          "systemd",
+          "modconf",
+          "keyboard",
+          "sd-vconsole",
+          "block",
+          "sd-encrypt",
+          "filesystems",
+          "fsck"
+        ],
+        "command_line": "root=/dev/mapper/rachi-root rootflags=subvol=@ rw",
+        "image": "/efi/EFI/Linux/rachios.efi"
+      }
     },
     {
       "id": "snapper"

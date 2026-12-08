@@ -74,6 +74,32 @@ impl TargetPaths {
         self.at("etc/greetd/config.toml")
     }
 
+    /// The boot loader's configuration, on the boot file system mounted at `boot`.
+    pub fn loader_config(&self, boot: &str) -> String {
+        self.at(&format!("{boot}/limine.conf"))
+    }
+
+    pub fn initramfs_config(&self) -> String {
+        self.at("etc/mkinitcpio.conf.d/rachios.conf")
+    }
+
+    /// The command line built into the unified kernel image.
+    pub fn kernel_command_line(&self) -> String {
+        self.at("etc/kernel/cmdline")
+    }
+
+    pub fn kernel_preset(&self) -> String {
+        self.at("etc/mkinitcpio.d/linux.preset")
+    }
+
+    /// The preset that makes one unified kernel image at `image`, a path
+    /// inside the installed system.
+    pub fn kernel_preset_text(image: &str) -> String {
+        format!(
+            "ALL_kver=\"/boot/vmlinuz-linux\"\nPRESETS=('default')\ndefault_image=\"/boot/initramfs-linux.img\"\ndefault_uki=\"{image}\"\n"
+        )
+    }
+
     /// The keyring the package manager checks signatures with.
     pub fn package_keyring(&self) -> String {
         self.at("etc/pacman.d/gnupg")

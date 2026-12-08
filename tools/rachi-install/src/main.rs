@@ -40,6 +40,9 @@ struct Cli {
     /// Package repository to install from (default: the one on the live medium)
     #[arg(long)]
     repository: Option<String>,
+    /// Extra kernel argument of the installed system, e.g. a serial console on a test machine; repeatable
+    #[arg(long = "kernel-arg", value_name = "ARG")]
+    kernel_args: Vec<String>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -78,6 +81,7 @@ fn install(cli: &Cli) -> Result<Report<install::InstallOutput>, AgentError> {
         resume: cli.resume,
         repository: cli.repository.clone(),
         target: None,
+        kernel_args: cli.kernel_args.clone(),
     };
     let writes = !request.dry_run && request.yes;
     if writes && !Real::is_root() {

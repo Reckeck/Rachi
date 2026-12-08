@@ -120,9 +120,23 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         autologin: Option<String>,
     },
-    Bootloader,
+    Bootloader {
+        /// Where the boot file system is mounted, relative to the root.
+        boot: String,
+        /// The whole configuration of the boot loader.
+        config: String,
+    },
     Secureboot,
-    Initramfs,
+    Initramfs {
+        disk: String,
+        root_partition: u32,
+        luks: Luks,
+        hooks: Vec<String>,
+        /// The kernel command line after the part that names the encrypted container.
+        command_line: String,
+        /// The unified kernel image, as a path inside the installed system.
+        image: String,
+    },
     Snapper,
     Swapfile,
     Persist,
@@ -151,9 +165,9 @@ impl Step {
             Self::Users { .. } => "users",
             Self::Hwdrivers => "hwdrivers",
             Self::Session { .. } => "session",
-            Self::Bootloader => "bootloader",
+            Self::Bootloader { .. } => "bootloader",
             Self::Secureboot => "secureboot",
-            Self::Initramfs => "initramfs",
+            Self::Initramfs { .. } => "initramfs",
             Self::Snapper => "snapper",
             Self::Swapfile => "swapfile",
             Self::Persist => "persist",

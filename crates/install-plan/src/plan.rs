@@ -18,6 +18,20 @@ const FS_LABEL: &str = "rachios";
 const MAPPER_NAME: &str = "rachi-root";
 const BOOT_TARGET: &str = "efi";
 const ROOT_SUBVOLUME: &str = "@";
+const IMAGE: &str = "EFI/Linux/rachios.efi";
+/// The order matters: the container is opened by `sd-encrypt` after the
+/// block devices appear and before file systems are looked for.
+const INITRAMFS_HOOKS: &[&str] = &[
+    "base",
+    "systemd",
+    "modconf",
+    "keyboard",
+    "sd-vconsole",
+    "block",
+    "sd-encrypt",
+    "filesystems",
+    "fsck",
+];
 
 /// Subvolumes and where they are mounted, relative to the root.
 const SUBVOLUMES: &[(&str, &str)] = &[
@@ -83,6 +97,8 @@ pub struct Facts {
     /// Where the live medium keeps its package repository.
     pub repository: String,
     pub root_selection: RootSelection,
+    /// Extra kernel arguments, such as a serial console on a test machine.
+    pub kernel_args: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -215,6 +231,17 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
         config.session.wm.first().map_or("niri", String::as_str)
     );
 
+    let mut command_line = format!("root=/dev/mapper/{MAPPER_NAME}");
+    if named {
+        command_line.push_str(&format!(" rootflags=subvol={ROOT_SUBVOLUME}"));
+    }
+    command_line.push_str(" rw");
+    for argument in &facts.kernel_args {
+        command_line.push(' ');
+        command_line.push_str(argument);
+    }
+    let (initramfs_disk, initramfs_luks) = (disk.clone(), luks.clone());
+
     let jobs = vec![
         Step::Partition {
             disk: disk.clone(),
@@ -279,9 +306,21 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
             session_command,
             autologin,
         },
-        Step::Bootloader,
+        Step::Bootloader {
+            boot: BOOT_TARGET.to_owned(),
+            config: format!(
+                "timeout: 3\n\n/RachiOS\n    protocol: efi\n    path: boot():/{IMAGE}\n"
+            ),
+        },
         Step::Secureboot,
-        Step::Initramfs,
+        Step::Initramfs {
+            disk: initramfs_disk,
+            root_partition: ROOT_PARTITION,
+            luks: initramfs_luks,
+            hooks: owned(INITRAMFS_HOOKS),
+            command_line,
+            image: format!("/{BOOT_TARGET}/{IMAGE}"),
+        },
         Step::Snapper,
         Step::Swapfile,
         Step::Persist,
@@ -331,6 +370,7 @@ admin = true
             uefi: true,
             repository: "/live/repo".to_owned(),
             root_selection: RootSelection::Named,
+            kernel_args: Vec::new(),
         }
     }
 

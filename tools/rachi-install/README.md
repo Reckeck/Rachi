@@ -21,6 +21,7 @@ rachi-install schema answers                      # JSON Schema of the answer fi
 | `--yes` | confirms that the disk is erased |
 | `--resume` | walks the plan of the interrupted installation again; steps that are done are skipped |
 | `--repository <dir>` | package repository to install from, instead of the one on the live medium |
+| `--kernel-arg <arg>` | an extra kernel argument of the installed system (repeatable), such as `console=ttyS0` on a test machine |
 | `--json` | machine-readable output; errors follow the agent contract of `rachi-agent` |
 
 `schema <errors|answers|install|state>` prints the schema of the error ids, the answer file,

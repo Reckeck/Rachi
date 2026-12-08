@@ -26,7 +26,8 @@ steps whose `check` says "not done".
 | `format` | the boot partition is FAT32 with its label, and the container has its label, which is set last |
 | `mount` | every planned mount is in the mount table |
 | `fstab`, `crypttab`, `keyboard`, `session`, `finish` | the file has exactly the content the step would write |
-| `unpack`, `locale`, `users`, `services` | a marker in the target holding the step's parameters, written after the programs ran |
+| `bootloader` | the loader is on the boot file system and its configuration has exactly the planned content |
+| `unpack`, `locale`, `users`, `services`, `initramfs` | a marker in the target holding the step's parameters, written after the programs ran |
 
 `mount` is the one step that holds something: its `cleanup` unmounts the target and closes the
 container.

@@ -60,6 +60,7 @@ pub struct Request {
     pub resume: bool,
     pub repository: Option<String>,
     pub target: Option<String>,
+    pub kernel_args: Vec<String>,
 }
 
 fn probe_failed(error: SysError) -> AgentError {
@@ -146,6 +147,7 @@ fn probe(
     system: &mut dyn System,
     config: &InstallConfig,
     repository: &str,
+    kernel_args: &[String],
 ) -> Result<Machine, AgentError> {
     let disk = &config.disk.target;
     let firmware = system.firmware().map_err(probe_failed)?;
@@ -155,6 +157,7 @@ fn probe(
         uefi: firmware == FirmwareKind::Uefi,
         repository: repository.to_owned(),
         root_selection: RootSelection::Named,
+        kernel_args: kernel_args.to_vec(),
     };
     Ok(Machine {
         firmware,
@@ -339,14 +342,14 @@ pub fn run(
             )
             .detail("file", LivePaths::state_file()));
         }
-        let machine = probe(system, &state.config, repository)?;
+        let machine = probe(system, &state.config, repository, &request.kernel_args)?;
         (state, machine)
     } else {
         let config = answers.ok_or_else(|| {
             AgentError::invalid_input("give --answers <file>, or --resume")
                 .detail("argument", "--answers")
         })?;
-        let machine = probe(system, &config, repository)?;
+        let machine = probe(system, &config, repository, &request.kernel_args)?;
         let plan = make_plan(&config, &machine.facts)?;
         (
             State {

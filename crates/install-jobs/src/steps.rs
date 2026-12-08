@@ -248,10 +248,10 @@ impl Job for StepJob {
             Step::Session { .. } => "set up the login screen and the session".to_owned(),
             Step::Services { enable } => format!("enable the services: {}", enable.join(", ")),
             Step::Finish { .. } => "write the install record".to_owned(),
+            Step::Bootloader { .. } => "install the boot loader".to_owned(),
+            Step::Initramfs { .. } => "build the kernel image the machine boots".to_owned(),
             Step::Hwdrivers
-            | Step::Bootloader
             | Step::Secureboot
-            | Step::Initramfs
             | Step::Snapper
             | Step::Swapfile
             | Step::Persist
@@ -325,14 +325,17 @@ impl Job for StepJob {
                 &greeter_text(session_command, autologin.as_deref()),
             ),
             Step::Finish { record } => file_is(context, &paths.install_record(), record),
+            Step::Bootloader { boot, config } => {
+                let installed = context.system.uefi_installed(&paths.at(boot))?;
+                Ok(installed && file_is(context, &paths.loader_config(boot), config)?)
+            }
+            Step::Initramfs { .. } => self.marked(context),
             Step::Unpack { .. }
             | Step::Locale { .. }
             | Step::Users { .. }
             | Step::Services { .. } => self.marked(context),
             Step::Hwdrivers
-            | Step::Bootloader
             | Step::Secureboot
-            | Step::Initramfs
             | Step::Snapper
             | Step::Swapfile
             | Step::Persist
@@ -490,15 +493,61 @@ impl Job for StepJob {
                 context.system.run_in(context.target, &argv, None)?;
                 self.mark(context)
             }
+            Step::Bootloader { boot, config } => {
+                context.system.install_uefi(&paths.at(boot))?;
+                context
+                    .system
+                    .write(&paths.loader_config(boot), config.as_bytes(), 0o644)
+            }
+            Step::Initramfs {
+                disk,
+                root_partition,
+                luks,
+                hooks,
+                command_line,
+                image,
+            } => {
+                let device = context.system.partition(disk, *root_partition)?;
+                let uuid =
+                    context.system.block_info(&device)?.uuid.ok_or_else(|| {
+                        failure(&self.step, "the root container has no identifier")
+                    })?;
+                let mut container = format!("rd.luks.name={uuid}={}", luks.name);
+                if luks.allow_discards {
+                    container.push_str(" rd.luks.options=discard");
+                }
+                let hooks = format!("HOOKS=({})\n", hooks.join(" "));
+                context
+                    .system
+                    .write(&paths.initramfs_config(), hooks.as_bytes(), 0o644)?;
+                let line = format!("{container} {command_line}\n");
+                context
+                    .system
+                    .write(&paths.kernel_command_line(), line.as_bytes(), 0o644)?;
+                let preset = TargetPaths::kernel_preset_text(image);
+                context
+                    .system
+                    .write(&paths.kernel_preset(), preset.as_bytes(), 0o644)?;
+                // The image's directory is not made by the tool that writes the image.
+                if let Some((directory, _)) = image.rsplit_once('/') {
+                    context.system.run_in(
+                        context.target,
+                        &["install", "--directory", directory],
+                        None,
+                    )?;
+                }
+                context
+                    .system
+                    .run_in(context.target, &["mkinitcpio", "--allpresets"], None)?;
+                self.mark(context)
+            }
             Step::Finish { record } => {
                 context
                     .system
                     .write(&paths.install_record(), record.as_bytes(), 0o644)
             }
             Step::Hwdrivers
-            | Step::Bootloader
             | Step::Secureboot
-            | Step::Initramfs
             | Step::Snapper
             | Step::Swapfile
             | Step::Persist

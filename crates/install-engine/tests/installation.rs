@@ -41,6 +41,7 @@ fn the_plan() -> InstallPlan {
         uefi: true,
         repository: "/live/repo".to_owned(),
         root_selection: RootSelection::Named,
+        kernel_args: Vec::new(),
     };
     plan(&config, &facts).unwrap()
 }
@@ -88,8 +89,8 @@ fn a_clean_installation_does_this_to_the_machine() {
     assert_eq!(
         walk(&mut fake),
         Ok(Summary {
-            ran: 12,
-            skipped: 8
+            ran: 14,
+            skipped: 6
         })
     );
     let transcript = fake.transcript().join("\n");
