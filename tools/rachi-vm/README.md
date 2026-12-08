@@ -51,9 +51,10 @@ got. See [`crates/rachi-vmtest`](../../crates/rachi-vmtest/README.md).
 > snapshot, eject, start, wait for the passphrase prompt, type it, open a terminal, screenshot,
 > stop, snapshot. QEMU in the container: a clean installation through `exec`, then eject, boot
 > from the disk, the passphrase typed, the login prompt; snapshot, restore, delete. VirtualBox,
-> the live image with the agent of this revision started by hand: `exec`, `put`, `get` (a
-> 300 kB file came back identical). Not run: `delete` on VirtualBox, `--window` on QEMU through
-> the launcher, an image built with the serial-port agent booting on VirtualBox by itself.
+> the live image with the agent started by hand: `exec`, `put`, `get` (a 300 kB file came back
+> identical). VirtualBox, a test image built with the serial-port agent (the `iso` workflow's):
+> `start --image`, and `exec -- uname -r` is answered by the image's own agent service 14 s
+> later with nothing done by hand; `delete`. Not run: `--window` on QEMU through the launcher.
 
 ## Check
 

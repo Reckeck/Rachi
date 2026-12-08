@@ -133,7 +133,7 @@ enum Command {
         #[arg(long, default_value_t = 300)]
         seconds: u64,
     },
-    /// Run a command in the guest through its agent (QEMU, test images)
+    /// Run a command in the guest through its agent (test images)
     Exec {
         #[arg(required = true, last = true)]
         argv: Vec<String>,
@@ -141,7 +141,7 @@ enum Command {
         #[arg(long, default_value_t = 600)]
         seconds: u64,
     },
-    /// Copy a file into the guest through its agent (QEMU, test images)
+    /// Copy a file into the guest through its agent (test images)
     Put {
         /// The file on this side
         file: PathBuf,
@@ -151,7 +151,7 @@ enum Command {
         #[arg(long, default_value = "644", value_parser = octal)]
         mode: u32,
     },
-    /// Copy a file out of the guest through its agent (QEMU, test images)
+    /// Copy a file out of the guest through its agent (test images)
     Get {
         /// The file in the guest
         guest_path: String,
