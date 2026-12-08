@@ -1,0 +1,21 @@
+[package]
+name = "install-model"
+description = "Installer model without I/O: the answer file, its validation and the disk layout"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+schemars = "1.2.3"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"
+
+[dev-dependencies]
+insta = { version = "1.49.0", features = ["json"] }
+proptest = "1.9.0"
+serde_json = "1.0.154"
+
+[lints]
+workspace = true
