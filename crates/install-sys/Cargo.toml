@@ -1,0 +1,11 @@
+[package]
+name = "install-sys"
+description = "What the installer asks of the system: disks, encryption, file systems, packages, chroot; with a fake that records a transcript"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
