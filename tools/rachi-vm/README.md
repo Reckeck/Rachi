@@ -1,0 +1,59 @@
+# rachi-vm
+
+Test machines in QEMU or VirtualBox, through one set of commands: start a machine from an
+image, drive it, look at it. It is the only tool for virtual machines in the repository.
+
+```
+rachi-vm --hypervisor qemu|virtualbox --dir <machines> <command>
+```
+
+| Command | Does |
+|---|---|
+| `start [--image <iso>] [--window] [--memory-mb --cpus --disk-gb]` | starts the machine; it and its disk are made first if they are missing |
+| `stop` | cuts the power |
+| `status` | says whether it is running |
+| `eject` | takes the image out of the drive: the next start boots the disk |
+| `screenshot <file>` | saves the screen as a PNG |
+| `press <key>...` | presses keys together, by name: `meta_l t` |
+| `type [<text>] [--file <file>] [--enter]` | types on the keyboard; `--file` for passphrases |
+| `console [--lines <n>]` | the last lines of the guest's serial console |
+| `wait --expect <text> [--seconds <n>]` | waits until the console has printed the text |
+| `exec -- <command>...` | runs a command in the guest through its agent (QEMU, test images) |
+| `snapshot <label>`, `restore <label>` | saves the machine's state, goes back to it |
+| `check [--expect --seconds --settle --screenshot --keep-running]` | start, wait, screenshot, power off |
+| `delete` | removes the machine with its disk |
+| `schema errors\|output` | the JSON Schemas |
+
+`--hypervisor` (or `RACHI_VM_HYPERVISOR`) defaults to `qemu`; `--dir` (or `RACHI_VM_DIR`) is
+where the machines live, each in `<dir>/<name>/`; `--name` defaults to `rachios-test`.
+`--json` and `--dry-run` work as in every tool; a dry run of `start` lists the hypervisor's
+own commands.
+
+## How it is built
+
+The tool is wiring. A machine is `rachi_vmtest::Machine`; the factory `rachi_vmtest::machine`
+makes the adapter for the hypervisor that was asked for, and nothing here knows which one it
+got. See [`crates/rachi-vmtest`](../../crates/rachi-vmtest/README.md).
+
+## The two hypervisors
+
+| | QEMU | VirtualBox |
+|---|---|---|
+| Runs | in the development container: `scripts/vm.sh <arguments>` or `mise run vm -- <arguments>` | on the host, directly |
+| Needs | `--firmware-dir` / `RACHI_VM_FIRMWARE_DIR` (the launcher sets it) | VirtualBox installed, `vboxdrv` loaded |
+| Guest disk | `/dev/disk/by-id/virtio-target` | `/dev/sda` |
+| `exec` | yes, on images built with the test agent | no: there is no channel for the agent |
+| `screenshot` | firmware and console screens; a compositor's picture is taken in the guest | yes |
+| `snapshot` | machine must be off | any time |
+
+> **Status:** both sides were run for real. VirtualBox 7.2.22, an installed system: restore a
+> snapshot, eject, start, wait for the passphrase prompt, type it, open a terminal, screenshot,
+> stop, snapshot. QEMU in the container: a clean installation through `exec`, then eject, boot
+> from the disk, the passphrase typed, the login prompt; snapshot, restore, delete. Not run:
+> `delete` on VirtualBox, `--window` on QEMU through the launcher.
+
+## Check
+
+```
+cargo test -p rachi-vm
+```

@@ -1,5 +1,5 @@
 ---
-source: tools/rachi-vbox/src/main.rs
+source: tools/rachi-vm/src/main.rs
 expression: "errors_schema(&errors::catalog())"
 ---
 {
@@ -88,33 +88,61 @@ expression: "errors_schema(&errors::catalog())"
       "summary": "The module is disabled, not installed or lacks the capability"
     },
     {
+      "code": 2,
+      "details": [],
+      "id": "vm.directory_required",
+      "summary": "The command needs the directory of the test machines: --dir or RACHI_VM_DIR"
+    },
+    {
       "code": 1,
       "details": [
         {
-          "description": "The command line that failed",
-          "name": "command",
+          "description": "qemu or virtualbox",
+          "name": "hypervisor",
           "required": true
         },
         {
-          "description": "What VBoxManage printed, not localised",
-          "name": "cause",
+          "description": "The hypervisor's command that failed",
+          "name": "command",
           "required": false
         }
       ],
-      "id": "vbox.command_failed",
-      "summary": "A VBoxManage command failed"
+      "id": "vm.failed",
+      "summary": "The hypervisor or a file of the machine failed"
     },
     {
       "code": 2,
       "details": [],
-      "id": "vbox.directory_required",
-      "summary": "The command needs the directory of the test machines: --dir or RACHI_VBOX_DIR"
+      "id": "vm.firmware_required",
+      "summary": "QEMU needs the directory of the UEFI firmware: --firmware-dir or RACHI_VM_FIRMWARE_DIR"
     },
     {
       "code": 4,
       "details": [
         {
-          "description": "The text that was waited for",
+          "description": "Its exit code; absent when a signal ended it",
+          "name": "exit_code",
+          "required": false
+        },
+        {
+          "description": "What it printed",
+          "name": "stdout",
+          "required": false
+        },
+        {
+          "description": "What it printed as errors",
+          "name": "stderr",
+          "required": false
+        }
+      ],
+      "id": "vm.guest_command_failed",
+      "summary": "A command run in the guest ended with an error"
+    },
+    {
+      "code": 4,
+      "details": [
+        {
+          "description": "What was waited for",
           "name": "expected",
           "required": true
         },
@@ -129,37 +157,20 @@ expression: "errors_schema(&errors::catalog())"
           "required": false
         }
       ],
-      "id": "vbox.expectation_timed_out",
-      "summary": "The machine did not print the expected text on its console in time"
-    },
-    {
-      "code": 1,
-      "details": [
-        {
-          "description": "The file",
-          "name": "path",
-          "required": true
-        },
-        {
-          "description": "Underlying error text, not localised",
-          "name": "cause",
-          "required": false
-        }
-      ],
-      "id": "vbox.file_failed",
-      "summary": "A file of the machine could not be read"
+      "id": "vm.timed_out",
+      "summary": "The machine did not do the expected in time"
     },
     {
       "code": 6,
       "details": [
         {
-          "description": "Underlying error text, not localised",
-          "name": "cause",
-          "required": false
+          "description": "qemu or virtualbox",
+          "name": "hypervisor",
+          "required": true
         }
       ],
-      "id": "vbox.not_installed",
-      "summary": "VBoxManage was not found: VirtualBox is not installed on this machine"
+      "id": "vm.unsupported",
+      "summary": "This hypervisor cannot do what was asked, or is not installed"
     }
   ],
   "exit_codes": [

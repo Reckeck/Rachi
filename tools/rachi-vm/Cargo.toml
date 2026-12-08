@@ -1,6 +1,6 @@
 [package]
-name = "rachi-vbox"
-description = "Test machines in VirtualBox: create one from an image, drive it, look at it"
+name = "rachi-vm"
+description = "Test machines in QEMU or VirtualBox: start one from an image, drive it, look at it"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 rachi-agent = { workspace = true }
+rachi-vmtest = { workspace = true }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }

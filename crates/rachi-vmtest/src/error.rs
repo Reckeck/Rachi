@@ -20,6 +20,13 @@ pub enum VmError {
         what: String,
         after: Duration,
     },
+    /// A hypervisor's own tool failed.
+    Tool {
+        command: String,
+        message: String,
+    },
+    /// The hypervisor cannot do what was asked.
+    Unsupported(String),
     QemuExited {
         status: String,
         console_tail: String,
@@ -55,6 +62,8 @@ impl fmt::Display for VmError {
             VmError::Timeout { what, after } => {
                 write!(formatter, "timed out after {after:?} waiting for {what}")
             }
+            VmError::Tool { command, message } => write!(formatter, "{command}: {message}"),
+            VmError::Unsupported(message) => write!(formatter, "not supported: {message}"),
             VmError::QemuExited {
                 status,
                 console_tail,

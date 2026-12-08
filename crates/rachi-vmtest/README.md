@@ -1,17 +1,24 @@
 # rachi-vmtest
 
-The VM test harness: it starts QEMU, controls it over QMP and talks to an agent inside the
-guest. A scenario is an ordinary Rust test that boots something and asks the guest what
-happened.
+The VM test harness: one interface to a test machine, whichever hypervisor runs it, and an
+agent inside the guest. A scenario is an ordinary Rust test that boots something and asks the
+guest what happened; `tools/rachi-vm` is the same interface as a command.
 
 ## What is inside
 
 | Part | For |
 |---|---|
-| `MachineConfig` | the machine: memory, firmware (`Bios`, `Uefi`), what to boot (`Kernel`, `Cdrom`, `Disk`), graphics (`Framebuffer`, `Gl`) |
-| `Vm` | a running machine: `agent`, `qmp`, `screenshot`, `console_log`, `wait_exit`, `kill` |
+| `Machine` | the interface: `start`, `power_off`, `wait_off`, `eject_image`, `agent`, `console`, `screenshot`, `press`, `type_text`, `snapshot`, `restore`, `delete`, `plan` |
+| `machine(hypervisor, spec)` | the factory: the one place that knows which adapters exist |
+| `MachineSpec` | the machine, described once for every hypervisor: UEFI, one disk, a drive, memory, CPUs |
+| `qemu_machine::QemuMachine` | adapter: a QEMU process driven over QMP, found again through its socket |
+| `virtualbox::VirtualBoxMachine` | adapter: `VBoxManage` commands, behind the `Tool` trait so tests record them |
+| `keys` | key names shared by both, and their scancodes |
 | `AgentClient` | the guest side: `ping`, `exec`, `read_file`, `write_file`, `poweroff` |
+| `MachineConfig`, `Vm`, `Qmp` | the QEMU layer underneath: command line, process, protocol; the self-check boots a bare kernel with it |
 | `protocol` | the JSON-lines protocol shared with `rachi-testagent` |
+
+A new hypervisor is a new adapter and one more arm in the factory; scenarios do not change.
 
 ## Scenarios
 

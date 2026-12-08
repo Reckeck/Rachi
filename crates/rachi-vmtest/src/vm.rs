@@ -29,7 +29,10 @@ impl Vm {
             "creating {}",
             config.work_dir.display()
         )))?;
-        if let Firmware::Uefi { vars_template, .. } = &config.firmware {
+        let fresh_vars = !(config.keep_uefi_vars && config.uefi_vars().exists());
+        if let Firmware::Uefi { vars_template, .. } = &config.firmware
+            && fresh_vars
+        {
             fs::copy(vars_template, config.uefi_vars()).map_err(VmError::io(format!(
                 "copying UEFI variables from {}",
                 vars_template.display()

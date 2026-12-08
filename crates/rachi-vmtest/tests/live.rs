@@ -8,9 +8,7 @@ use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use rachi_vmtest::{Accel, AgentClient, Boot, Firmware, Graphics, MachineConfig, Vm};
-
-type Agent = AgentClient<std::os::unix::net::UnixStream>;
+use rachi_vmtest::{Agent, Hypervisor, MachineSpec, machine};
 
 fn required_path(variable: &str) -> PathBuf {
     let value = env::var_os(variable).unwrap_or_else(|| panic!("{variable} is not set"));
@@ -46,24 +44,21 @@ fn wait_for(agent: &mut Agent, what: &str, probe: &str, limit: Duration) -> Stri
 #[ignore = "needs a test image, QEMU and OVMF: the iso workflow runs it"]
 fn live_boots_rachios() {
     let work_dir = tempfile::tempdir().unwrap();
-    let mut config = MachineConfig::new(Boot::Cdrom(required_path("VMTEST_ISO")), work_dir.path());
-    // The whole root filesystem of a live medium lives in memory.
-    config.memory_mb = 4096;
-    config.graphics = Graphics::Gl;
-    config.firmware = Firmware::Uefi {
-        code: required_path("VMTEST_OVMF_CODE"),
-        vars_template: required_path("VMTEST_OVMF_VARS"),
-    };
-    if env::var_os("VMTEST_NO_KVM").is_some() {
-        config.accel = Accel::Tcg;
-    }
-    let mut vm = Vm::start(config).expect("QEMU starts and answers on QMP");
+    let mut spec = MachineSpec::new("live", work_dir.path());
+    spec.image = Some(required_path("VMTEST_ISO"));
+    // Nothing is installed here: the disk only has to exist.
+    spec.disk_gb = 1;
+    spec.qemu.firmware_code = required_path("VMTEST_OVMF_CODE");
+    spec.qemu.firmware_vars = required_path("VMTEST_OVMF_VARS");
+    spec.qemu.no_kvm = env::var_os("VMTEST_NO_KVM").is_some();
+    let mut vm = machine(Hypervisor::Qemu, spec);
+    vm.start().expect("QEMU starts and answers on QMP");
 
     let mut agent = match vm.agent(Duration::from_secs(300)) {
         Ok(agent) => agent,
         Err(error) => panic!(
             "the guest agent did not answer: {error}\nconsole:\n{}",
-            vm.console_log()
+            vm.console()
         ),
     };
 
@@ -145,8 +140,8 @@ fn live_boots_rachios() {
     agent
         .poweroff()
         .expect("the agent acknowledges before powering off");
-    if let Err(error) = vm.wait_exit(Duration::from_secs(90)) {
-        let console = vm.console_log();
+    if let Err(error) = vm.wait_off(Duration::from_secs(90)) {
+        let console = vm.console();
         let tail: Vec<&str> = console.lines().rev().take(25).collect();
         panic!(
             "the guest did not power off: {error}\nconsole tail (newest first):\n{}",

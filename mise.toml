@@ -53,5 +53,5 @@ description = "VM scenarios on QEMU inside the development container (KVM from t
 run = "DEV_SHELL_TTY= scripts/dev-shell.sh scripts/vmtest.sh"
 
 [tasks.vm]
-description = "Open a VM window: mise run vm -- out/<image>.iso; VM_DIR=<dir> adds a disk that is kept"
+description = "rachi-vm with QEMU in the development container: RACHI_VM_DIR=<dir> mise run vm -- start --image out/<image>.iso --window"
 run = "scripts/vm.sh"

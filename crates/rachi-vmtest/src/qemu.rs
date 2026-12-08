@@ -25,6 +25,8 @@ pub enum Boot {
     },
     Cdrom(PathBuf),
     Disk(PathBuf),
+    /// Whatever the firmware finds on the machine's drives.
+    Firmware,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +53,13 @@ pub struct MachineConfig {
     pub boot: Boot,
     pub accel: Accel,
     pub graphics: Graphics,
+    /// A disk next to what the machine boots from, as with a live medium and
+    /// the disk it installs on. In the guest: `/dev/disk/by-id/virtio-target`.
+    pub disk: Option<PathBuf>,
+    /// Show the machine in a window instead of rendering off-screen.
+    pub window: bool,
+    /// Keep the UEFI variable store between starts instead of resetting it.
+    pub keep_uefi_vars: bool,
     /// Holds the sockets, logs and the UEFI variable store.
     pub work_dir: PathBuf,
     pub qemu_binary: PathBuf,
@@ -72,6 +81,9 @@ impl MachineConfig {
             boot,
             accel: Accel::Kvm,
             graphics: Graphics::Framebuffer,
+            disk: None,
+            window: false,
+            keep_uefi_vars: false,
             work_dir: work_dir.into(),
             qemu_binary: PathBuf::from("qemu-system-x86_64"),
             qmp_connect_timeout: Duration::from_secs(30),
@@ -106,9 +118,33 @@ impl MachineConfig {
         push(&["-m", &self.memory_mb.to_string()]);
         push(&["-smp", &self.cpus.to_string()]);
         push(&["-nodefaults", "-no-reboot", "-nic", "none"]);
-        match self.graphics {
-            Graphics::Framebuffer => push(&["-display", "none", "-device", "virtio-vga"]),
-            Graphics::Gl => push(&["-display", "egl-headless", "-device", "virtio-vga-gl"]),
+        match (self.graphics, self.window) {
+            (Graphics::Framebuffer, false) => push(&["-display", "none", "-device", "virtio-vga"]),
+            (Graphics::Framebuffer, true) => push(&["-display", "gtk", "-device", "virtio-vga"]),
+            (Graphics::Gl, false) => {
+                push(&["-display", "egl-headless", "-device", "virtio-vga-gl"])
+            }
+            (Graphics::Gl, true) => push(&["-display", "gtk,gl=on", "-device", "virtio-vga-gl"]),
+        }
+        if self.window {
+            push(&[
+                "-device",
+                "qemu-xhci",
+                "-device",
+                "usb-tablet",
+                "-device",
+                "usb-kbd",
+            ]);
+        }
+        if let Some(disk) = &self.disk {
+            push(&[
+                "-drive",
+                &format!("file={},if=none,id=target,format=qcow2", escape(disk)),
+            ]);
+            push(&[
+                "-device",
+                "virtio-blk-pci,drive=target,serial=target,bootindex=1",
+            ]);
         }
         push(&[
             "-qmp",
@@ -157,6 +193,7 @@ impl MachineConfig {
                 ]);
                 push(&["-device", "ide-cd,drive=cd,bootindex=0"]);
             }
+            Boot::Firmware => {}
             Boot::Disk(disk) => {
                 push(&[
                     "-drive",

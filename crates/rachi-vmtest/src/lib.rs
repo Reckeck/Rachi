@@ -3,14 +3,19 @@
 
 pub mod agent;
 pub mod error;
+pub mod keys;
+pub mod machine;
 pub mod protocol;
 pub mod qemu;
+pub mod qemu_machine;
 pub mod qmp;
 pub mod transport;
+pub mod virtualbox;
 pub mod vm;
 
 pub use agent::{AgentClient, ExecOutput, ExecRequest};
 pub use error::{Result, VmError};
+pub use machine::{Agent, Hypervisor, Machine, MachineSpec, QemuHost, machine};
 pub use qemu::{Accel, Boot, Firmware, Graphics, MachineConfig};
 pub use qmp::Qmp;
 pub use vm::Vm;
