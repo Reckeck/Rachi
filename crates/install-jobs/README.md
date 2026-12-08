@@ -27,7 +27,7 @@ steps whose `check` says "not done".
 | `mount` | every planned mount is in the mount table |
 | `fstab`, `crypttab`, `keyboard`, `session`, `finish` | the file has exactly the content the step would write |
 | `bootloader` | the loader is on the boot file system and its configuration has exactly the planned content |
-| `unpack`, `locale`, `users`, `services`, `initramfs` | a marker in the target holding the step's parameters, written after the programs ran |
+| `unpack`, `locale`, `users`, `services`, `initramfs`, `snapper` | a marker in the target holding the step's parameters, written after the programs ran |
 
 An interrupted `unpack` is run again as a whole. When the package manager's lock is still in the
 target, it was killed in the middle, and neither its record of installed packages nor the files
@@ -35,6 +35,11 @@ are trusted (a record may be half-written, a package recorded before its install
 file cut short): the step has the target emptied, on every file system mounted there, and the
 packages go into an empty one. This holds while everything mounted in the target was made by
 `format` of the same plan; a scenario that keeps an existing file system must exempt it.
+
+`snapper` writes the `root` configuration itself instead of asking the snapshot tool to create
+it: the tool would make its own subvolume inside the root, and the snapshots belong in the
+`@snapshots` subvolume that `mount` already put at `/.snapshots`. It then takes the first
+snapshot, unless the record of snapshot 1 is there from a run that died before the marker.
 
 `mount` is the one step that holds something: its `cleanup` unmounts the target and closes the
 container.

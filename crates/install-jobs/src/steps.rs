@@ -7,6 +7,8 @@ use crate::job::{Context, Job};
 const LOGIN_SHELL: &str = "/bin/bash";
 const ADMIN_GROUP: &str = "wheel";
 const GREETER_USER: &str = "greeter";
+/// What the snapshot tool gives the directory of snapshots it makes itself.
+const SNAPSHOTS_MODE: &str = "750";
 
 /// Turns a plan into the steps that carry it out, in the plan's order.
 pub fn jobs(plan: &InstallPlan) -> Vec<Box<dyn Job>> {
@@ -250,12 +252,12 @@ impl Job for StepJob {
             Step::Finish { .. } => "write the install record".to_owned(),
             Step::Bootloader { .. } => "install the boot loader".to_owned(),
             Step::Initramfs { .. } => "build the kernel image the machine boots".to_owned(),
-            Step::Hwdrivers
-            | Step::Secureboot
-            | Step::Snapper
-            | Step::Swapfile
-            | Step::Persist
-            | Step::Browser => "nothing to do in this version".to_owned(),
+            Step::Snapper { .. } => {
+                "set up snapshots and take the first one of the new system".to_owned()
+            }
+            Step::Hwdrivers | Step::Secureboot | Step::Swapfile | Step::Persist | Step::Browser => {
+                "nothing to do in this version".to_owned()
+            }
         }
     }
 
@@ -329,17 +331,14 @@ impl Job for StepJob {
                 let installed = context.system.uefi_installed(&paths.at(boot))?;
                 Ok(installed && file_is(context, &paths.loader_config(boot), config)?)
             }
-            Step::Initramfs { .. } => self.marked(context),
+            Step::Initramfs { .. } | Step::Snapper { .. } => self.marked(context),
             Step::Unpack { .. }
             | Step::Locale { .. }
             | Step::Users { .. }
             | Step::Services { .. } => self.marked(context),
-            Step::Hwdrivers
-            | Step::Secureboot
-            | Step::Snapper
-            | Step::Swapfile
-            | Step::Persist
-            | Step::Browser => Ok(true),
+            Step::Hwdrivers | Step::Secureboot | Step::Swapfile | Step::Persist | Step::Browser => {
+                Ok(true)
+            }
         }
     }
 
@@ -555,12 +554,47 @@ impl Job for StepJob {
                     .system
                     .write(&paths.install_record(), record.as_bytes(), 0o644)
             }
-            Step::Hwdrivers
-            | Step::Secureboot
-            | Step::Snapper
-            | Step::Swapfile
-            | Step::Persist
-            | Step::Browser => Ok(()),
+            Step::Snapper {
+                config,
+                settings,
+                snapshots,
+                first_snapshot,
+            } => {
+                context
+                    .system
+                    .write(&paths.snapshot_config(config), settings.as_bytes(), 0o640)?;
+                context.system.write(
+                    &paths.snapshot_config_list(),
+                    TargetPaths::snapshot_config_list_text(config).as_bytes(),
+                    0o644,
+                )?;
+                context.system.run_in(
+                    context.target,
+                    &["chmod", SNAPSHOTS_MODE, snapshots],
+                    None,
+                )?;
+                // A run that died after the snapshot and before the marker must not take a second one.
+                let record = paths.first_snapshot_record(snapshots);
+                if context.system.read(&record)?.is_none() {
+                    context.system.run_in(
+                        context.target,
+                        &[
+                            "snapper",
+                            "--no-dbus",
+                            "-c",
+                            config,
+                            "create",
+                            "--description",
+                            first_snapshot,
+                        ],
+                        None,
+                    )?;
+                }
+                self.mark(context)
+            }
+            Step::Hwdrivers | Step::Secureboot | Step::Swapfile | Step::Persist | Step::Browser => {
+                Ok(())
+            }
         }
     }
 

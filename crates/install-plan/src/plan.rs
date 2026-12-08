@@ -33,11 +33,43 @@ const INITRAMFS_HOOKS: &[&str] = &[
     "fsck",
 ];
 
+const SNAPSHOTS_TARGET: &str = ".snapshots";
+const ROOT_SNAPSHOTS: &str = "root";
+const FIRST_SNAPSHOT: &str = "fresh installation";
+/// The settings snapper 0.13 gives a new configuration, without hourly
+/// snapshots: the root is snapshotted around changes, not by the clock.
+const ROOT_SNAPSHOT_SETTINGS: &str = r#"SUBVOLUME="/"
+FSTYPE="btrfs"
+QGROUP=""
+SPACE_LIMIT="0.5"
+FREE_LIMIT="0.2"
+UNIQUE_NUMBERS="yes"
+ALLOW_USERS=""
+ALLOW_GROUPS=""
+SYNC_ACL="no"
+BACKGROUND_COMPARISON="yes"
+NUMBER_CLEANUP="yes"
+NUMBER_MIN_AGE="3600"
+NUMBER_LIMIT="50"
+NUMBER_LIMIT_IMPORTANT="10"
+TIMELINE_CREATE="no"
+TIMELINE_CLEANUP="yes"
+TIMELINE_MIN_AGE="3600"
+TIMELINE_LIMIT_HOURLY="10"
+TIMELINE_LIMIT_DAILY="10"
+TIMELINE_LIMIT_WEEKLY="0"
+TIMELINE_LIMIT_MONTHLY="10"
+TIMELINE_LIMIT_QUARTERLY="0"
+TIMELINE_LIMIT_YEARLY="10"
+EMPTY_PRE_POST_CLEANUP="yes"
+EMPTY_PRE_POST_MIN_AGE="3600"
+"#;
+
 /// Subvolumes and where they are mounted, relative to the root.
 const SUBVOLUMES: &[(&str, &str)] = &[
     (ROOT_SUBVOLUME, ""),
     ("@home", "home"),
-    ("@snapshots", ".snapshots"),
+    ("@snapshots", SNAPSHOTS_TARGET),
     ("@var_log", "var/log"),
     ("@var_cache", "var/cache"),
     ("@containers", "var/lib/containers"),
@@ -51,6 +83,7 @@ const BASE_PACKAGES: &[&str] = &[
     "mkinitcpio",
     "btrfs-progs",
     "cryptsetup",
+    "snapper",
     "dosfstools",
     "sudo",
     "polkit",
@@ -310,7 +343,12 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
             command_line,
             image: format!("/{BOOT_TARGET}/{IMAGE}"),
         },
-        Step::Snapper,
+        Step::Snapper {
+            config: ROOT_SNAPSHOTS.to_owned(),
+            settings: ROOT_SNAPSHOT_SETTINGS.to_owned(),
+            snapshots: format!("/{SNAPSHOTS_TARGET}"),
+            first_snapshot: FIRST_SNAPSHOT.to_owned(),
+        },
         Step::Swapfile,
         Step::Persist,
         Step::Browser,
@@ -434,6 +472,42 @@ admin = true
             command_line,
             "root=/dev/mapper/rachi-root rootflags=subvol=@ rw"
         );
+    }
+
+    #[test]
+    fn snapshots_of_the_root_go_to_the_flat_snapshots_subvolume() {
+        let planned = plan(&config(), &facts()).unwrap();
+        let Step::Unpack { packages, .. } = &planned.jobs[3] else {
+            panic!("unpack is the fourth step")
+        };
+        assert!(packages.iter().any(|package| package == "snapper"));
+        let Step::Fstab { entries, .. } = &planned.jobs[4] else {
+            panic!("fstab is the fifth step")
+        };
+        let mounted = entries
+            .iter()
+            .find(|entry| entry.target == "/.snapshots")
+            .expect("the snapshots are in the mount table");
+        assert!(mounted.options.starts_with("subvol=@snapshots,"));
+        let snapper = planned
+            .jobs
+            .iter()
+            .find(|step| step.id() == "snapper")
+            .expect("the plan sets up snapshots");
+        let Step::Snapper {
+            config,
+            settings,
+            snapshots,
+            first_snapshot,
+        } = snapper
+        else {
+            panic!("the snapper step has parameters")
+        };
+        assert_eq!(config, "root");
+        assert_eq!(snapshots, "/.snapshots");
+        assert!(settings.contains("SUBVOLUME=\"/\"\n"));
+        assert!(settings.contains("FSTYPE=\"btrfs\"\n"));
+        assert!(!first_snapshot.is_empty());
     }
 
     #[test]

@@ -100,6 +100,26 @@ impl TargetPaths {
         )
     }
 
+    /// The settings of the snapshot configuration `name`.
+    pub fn snapshot_config(&self, name: &str) -> String {
+        self.at(&format!("etc/snapper/configs/{name}"))
+    }
+
+    /// The list of snapshot configurations the snapshot tool knows.
+    pub fn snapshot_config_list(&self) -> String {
+        self.at("etc/conf.d/snapper")
+    }
+
+    pub fn snapshot_config_list_text(name: &str) -> String {
+        format!("SNAPPER_CONFIGS=\"{name}\"\n")
+    }
+
+    /// What the snapshot tool writes about the first snapshot it takes into
+    /// the subvolume mounted at `snapshots`, a path inside the installed system.
+    pub fn first_snapshot_record(&self, snapshots: &str) -> String {
+        self.at(&format!("{snapshots}/1/info.xml"))
+    }
+
     /// The keyring the package manager checks signatures with.
     pub fn package_keyring(&self) -> String {
         self.at("etc/pacman.d/gnupg")
@@ -174,6 +194,10 @@ mod tests {
         assert_eq!(
             paths.step_marker("unpack"),
             "/mnt/var/lib/rachi/install/steps/unpack"
+        );
+        assert_eq!(
+            paths.first_snapshot_record("/.snapshots"),
+            "/mnt/.snapshots/1/info.xml"
         );
         assert_eq!(
             TargetPaths::zone_link_target("Europe/Moscow"),

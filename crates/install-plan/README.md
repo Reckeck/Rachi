@@ -15,6 +15,10 @@ parameters.
 The list always has every step of the installer's `exec` list. A step whose work belongs to a
 later milestone is in the list and does nothing.
 
+The root is always the subvolume `@`, named in the kernel command line and in the mount table;
+the file system's default subvolume is not used. Snapshots of the root go to the subvolume
+`@snapshots`, a sibling of `@` mounted at `/.snapshots`.
+
 What is known only after the disk is written, such as file system identifiers, is not in the
 plan: the steps look it up when they run.
 

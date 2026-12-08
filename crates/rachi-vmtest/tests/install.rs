@@ -236,6 +236,13 @@ fn install_erase_uefi() {
         );
     }
     assert_eq!(ask(&mut agent, "findmnt -no FSTYPE /efi"), "vfat");
+    // The fresh system is the first snapshot of the root, kept beside it and not inside it.
+    let snapshots = ask(&mut agent, "snapper --no-dbus -c root list");
+    assert!(
+        snapshots.contains("fresh installation"),
+        "no first snapshot:\n{snapshots}"
+    );
+    ask(&mut agent, "btrfs subvolume show /.snapshots/1/snapshot");
     ask(&mut agent, "test -s /etc/rachi/install.toml");
     // The installer's log came along, with the first step in it.
     ask(

@@ -134,7 +134,17 @@ pub enum Step {
         /// The unified kernel image, as a path inside the installed system.
         image: String,
     },
-    Snapper,
+    Snapper {
+        /// The name of the snapshot configuration.
+        config: String,
+        /// The whole configuration file.
+        settings: String,
+        /// Where the subvolume that holds the snapshots is mounted, absolute
+        /// in the installed system. The mount step put it there.
+        snapshots: String,
+        /// The description of the snapshot taken of the fresh system.
+        first_snapshot: String,
+    },
     Swapfile,
     Persist,
     Browser,
@@ -165,7 +175,7 @@ impl Step {
             Self::Bootloader { .. } => "bootloader",
             Self::Secureboot => "secureboot",
             Self::Initramfs { .. } => "initramfs",
-            Self::Snapper => "snapper",
+            Self::Snapper { .. } => "snapper",
             Self::Swapfile => "swapfile",
             Self::Persist => "persist",
             Self::Browser => "browser",

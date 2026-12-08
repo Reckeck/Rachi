@@ -7,7 +7,7 @@ use install_engine::{EngineError, Summary, run};
 use install_jobs::{Context, Secrets, jobs};
 use install_model::InstallConfig;
 use install_plan::{Facts, InstallPlan, plan};
-use install_sys::{Fake, FakeDisk, FirmwareKind, Secret};
+use install_sys::{Fake, FakeDisk, Files, FirmwareKind, Secret};
 
 const DISK: &str = "/dev/disk/by-id/virtio-target";
 const TARGET: &str = "/mnt";
@@ -88,8 +88,8 @@ fn a_clean_installation_does_this_to_the_machine() {
     assert_eq!(
         walk(&mut fake),
         Ok(Summary {
-            ran: 14,
-            skipped: 6
+            ran: 15,
+            skipped: 5
         })
     );
     let transcript = fake.transcript().join("\n");
@@ -116,6 +116,77 @@ fn walking_a_finished_installation_again_only_mounts_it() {
     assert_eq!(count(&fake, "packages "), 0);
     assert_eq!(count(&fake, "write "), 0);
     assert_eq!(count(&fake, "chroot "), 0);
+}
+
+/// What the snapshot tool does when asked for a snapshot: the first one is number 1.
+fn snapper_takes_a_snapshot(
+    fake: &mut Fake,
+    root: &str,
+    argv: &[&str],
+) -> install_sys::Result<String> {
+    if argv.first() == Some(&"snapper") && argv.contains(&"create") {
+        fake.write(
+            &format!("{root}/.snapshots/1/info.xml"),
+            b"<snapshot/>",
+            0o600,
+        )?;
+    }
+    Ok(String::new())
+}
+
+#[test]
+fn snapshots_are_set_up_on_the_mounted_snapshots_subvolume() {
+    let mut fake = machine();
+    walk(&mut fake).unwrap();
+    let transcript = fake.transcript();
+    let position = |prefix: &str| {
+        transcript
+            .iter()
+            .position(|line| line.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no `{prefix}` in the transcript"))
+    };
+    let configured = position("write /mnt/etc/snapper/configs/root ");
+    let listed = position("write /mnt/etc/conf.d/snapper ");
+    let taken = position("chroot /mnt: snapper --no-dbus -c root create ");
+    let unmounted = position("umount /mnt/.snapshots");
+    assert!(configured < taken && listed < taken && taken < unmounted);
+    // The subvolume mounted there is the one that holds the snapshots: nothing makes another.
+    assert_eq!(
+        count(
+            &fake,
+            "chroot /mnt: snapper --no-dbus -c root create-config"
+        ),
+        0
+    );
+    assert_eq!(
+        count(
+            &fake,
+            "mount /dev/mapper/rachi-root /mnt/.snapshots subvol=@snapshots,"
+        ),
+        1
+    );
+}
+
+#[test]
+fn a_first_snapshot_that_was_taken_is_not_taken_again() {
+    let mut fake = machine();
+    fake.on_chroot(snapper_takes_a_snapshot);
+    fake.fail_on("write /mnt/var/lib/rachi/install/steps/snapper ");
+    assert!(walk(&mut fake).is_err());
+    assert_eq!(
+        count(&fake, "chroot /mnt: snapper --no-dbus -c root create "),
+        1
+    );
+    fake.clear_transcript();
+    walk(&mut fake).unwrap();
+    assert_eq!(
+        count(&fake, "chroot /mnt: snapper --no-dbus -c root create "),
+        0
+    );
+    assert_eq!(
+        count(&fake, "write /mnt/var/lib/rachi/install/steps/snapper "),
+        1
+    );
 }
 
 #[test]
