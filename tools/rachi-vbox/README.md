@@ -8,9 +8,10 @@ display adapter and a SATA disk, so it shows what QEMU does not.
 It needs VirtualBox on the host (`VBoxManage` in `PATH`). Every command takes `--dry-run`, which
 prints the `VBoxManage` commands and runs none of them, and `--json`.
 
-> **Status:** written and tested against recorded commands only. It has not yet been run
-> against a real VirtualBox: option names follow VirtualBox 7 and are to be confirmed on the
-> first run.
+> **Status:** `create`, `status` and the error path of `start` are confirmed on VirtualBox 7.2.22.
+> Starting a machine, `check`, screenshots, typing and snapshots have not been run yet.
+
+Starting a machine needs the VirtualBox kernel module: `sudo modprobe vboxdrv`.
 
 ## Use
 
