@@ -84,10 +84,10 @@ pub const STEP_FAILED: ErrorSpec = ErrorSpec {
 pub const CANCELLED: ErrorSpec = ErrorSpec {
     id: "install.cancelled",
     code: ExitCode::Failure,
-    summary: "The installation was stopped on request between two steps",
+    summary: "The installation was stopped on request (Ctrl-C, SIGTERM)",
     details: &[DetailField::required(
         "before",
-        "Id of the step that did not start",
+        "Id of the step that did not start or did not finish",
     )],
 };
 

@@ -1,7 +1,7 @@
 //! An installation from an answer file, against whatever system it is given.
 
 use std::io::Write;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use install_engine::{EngineError, Event, run as walk};
 use install_jobs::{Context, Job, Secrets, jobs};
@@ -270,6 +270,13 @@ fn carry_out(
     });
     match outcome {
         Ok(_) => Ok(reports),
+        // A step that fails after a request to stop failed because of it:
+        // Ctrl-C reaches the tool the step was running as well.
+        Err(EngineError::Step { id, .. }) if cancel.load(Ordering::SeqCst) => Err(AgentError::new(
+            errors::CANCELLED,
+            format!("stopped during step `{id}`; run again with --resume to go on"),
+        )
+        .detail("before", id)),
         Err(EngineError::Step { id, error }) => Err(AgentError::new(
             errors::STEP_FAILED,
             format!("step `{id}` failed: {error}. Fix the cause and run again with --resume"),
@@ -581,6 +588,64 @@ admin = true
         assert_eq!(count(&fake, "luks-format "), 0);
         assert_eq!(count(&fake, "packages "), 1);
         assert_eq!(count(&fake, "write /run/rachi-install/state.json"), 0);
+    }
+
+    #[test]
+    fn a_stop_request_during_a_step_is_reported_as_a_stop_and_can_be_resumed() {
+        static STOP: AtomicBool = AtomicBool::new(false);
+        let mut fake = machine();
+        // Ctrl-C reaches the tool a step is running too: the tool dies, the
+        // step fails, and the request to stop is already noted.
+        fake.on_chroot(|_, _, _| {
+            STOP.store(true, Ordering::SeqCst);
+            Err(install_sys::SysError {
+                operation: "arch-chroot".into(),
+                message: "interrupted".into(),
+            })
+        });
+        let mut log = Vec::new();
+        let asked = Request {
+            yes: true,
+            ..request()
+        };
+        let error = run(&asked, &mut fake, &STOP, &mut log).unwrap_err();
+        assert_eq!(error.id(), "install.cancelled");
+        assert!(error.message().contains("stopped during step"));
+        // Nothing stays mounted or open behind a stopped installation.
+        let log = String::from_utf8(log).unwrap();
+        assert!(log.contains("\"event\":\"released\""));
+
+        fake.on_chroot(|_, _, _| Ok(String::new()));
+        let resume = Request {
+            resume: true,
+            yes: true,
+            answers: None,
+            ..request()
+        };
+        go(&resume, &mut fake).0.unwrap();
+    }
+
+    #[test]
+    fn the_log_goes_with_the_installed_system() {
+        let mut fake = machine();
+        fake.write(LivePaths::log_file(), b"{\"event\":\"started\"}\n", 0o644)
+            .unwrap();
+        let asked = Request {
+            yes: true,
+            ..request()
+        };
+        go(&asked, &mut fake).0.unwrap();
+        // The target is unmounted by the end, so the write is what shows it,
+        // and it comes before the record that marks the last step as done.
+        let written = |path: &str| {
+            let prefix = format!("write {path} ");
+            fake.transcript()
+                .iter()
+                .position(|line| line.starts_with(&prefix))
+        };
+        let log = written("/mnt/var/log/rachi-install.jsonl").expect("the log is copied");
+        let record = written("/mnt/etc/rachi/install.toml").expect("the record is written");
+        assert!(log < record);
     }
 
     #[test]

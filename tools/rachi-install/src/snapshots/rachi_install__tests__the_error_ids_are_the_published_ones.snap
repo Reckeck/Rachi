@@ -67,13 +67,13 @@ expression: "schema(SchemaName::Errors)"
       "code": 1,
       "details": [
         {
-          "description": "Id of the step that did not start",
+          "description": "Id of the step that did not start or did not finish",
           "name": "before",
           "required": true
         }
       ],
       "id": "install.cancelled",
-      "summary": "The installation was stopped on request between two steps"
+      "summary": "The installation was stopped on request (Ctrl-C, SIGTERM)"
     },
     {
       "code": 2,

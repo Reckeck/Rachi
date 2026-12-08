@@ -202,6 +202,11 @@ fn install_erase_uefi() {
     }
     assert_eq!(ask(&mut agent, "findmnt -no FSTYPE /efi"), "vfat");
     ask(&mut agent, "test -s /etc/rachi/install.toml");
+    // The installer's log came along, with the first step in it.
+    ask(
+        &mut agent,
+        "grep -q '\"step\":\"partition\"' /var/log/rachi-install.jsonl",
+    );
     ask(&mut agent, &format!("id -nG {USER} | grep -qw wheel"));
     // The keyring was filled by the installer: without it the installed
     // system could not check a single package it downloads.

@@ -1,6 +1,6 @@
 use install_model::DiskLayout;
 use install_plan::{FstabEntry, FstabSource, InstallPlan, Luks, MountSpec, PlannedUser, Step};
-use install_sys::{LuksParams, Result, Secret, SysError, TargetPaths};
+use install_sys::{LivePaths, LuksParams, Result, Secret, SysError, TargetPaths};
 
 use crate::job::{Context, Job};
 
@@ -542,6 +542,11 @@ impl Job for StepJob {
                 self.mark(context)
             }
             Step::Finish { record } => {
+                // The log goes with the system it describes; the record is
+                // written last, being what marks this step as done.
+                if let Some(log) = context.system.read(LivePaths::log_file())? {
+                    context.system.write(&paths.install_log(), &log, 0o644)?;
+                }
                 context
                     .system
                     .write(&paths.install_record(), record.as_bytes(), 0o644)

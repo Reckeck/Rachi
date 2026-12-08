@@ -119,6 +119,11 @@ impl TargetPaths {
             .collect()
     }
 
+    /// The installer's log, kept with the system it installed.
+    pub fn install_log(&self) -> String {
+        self.at("var/log/rachi-install.jsonl")
+    }
+
     pub fn install_record(&self) -> String {
         self.at("etc/rachi/install.toml")
     }

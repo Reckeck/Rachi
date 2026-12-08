@@ -35,7 +35,9 @@ directory; they are gone after a reboot. What is already done is not recorded an
 step looks at the machine. `--resume` with an answer file that differs from the saved one is
 refused.
 
-Every event of a run is appended to the installer's log as one JSON line.
+Every event of a run is appended to the installer's log as one JSON line. The last step copies
+the log into the installed system, to the same path. Ctrl-C (or SIGTERM) stops the installation
+at the next step, releases what is mounted and reports `install.cancelled`; `--resume` goes on.
 
 ## Check
 

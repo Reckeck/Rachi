@@ -6,6 +6,7 @@ mod install;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -101,7 +102,13 @@ fn install(cli: &Cli) -> Result<Report<install::InstallOutput>, AgentError> {
     } else {
         Box::new(std::io::sink())
     };
-    install::run(&request, &mut Real, &AtomicBool::new(false), &mut log)
+    // Ctrl-C or a polite kill stop the installation at the next step instead
+    // of tearing it down mid-write; what is mounted is released on the way out.
+    let cancel = Arc::new(AtomicBool::new(false));
+    for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
+        signal_hook::flag::register(signal, Arc::clone(&cancel)).map_err(AgentError::internal)?;
+    }
+    install::run(&request, &mut Real, &cancel, &mut log)
 }
 
 fn main() -> ExitCode {
