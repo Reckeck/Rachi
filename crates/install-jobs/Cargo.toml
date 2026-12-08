@@ -1,0 +1,14 @@
+[package]
+name = "install-jobs"
+description = "The steps of an installation: each can tell whether it is done, do its work and release what it holds"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+install-sys = { workspace = true }
+
+[lints]
+workspace = true

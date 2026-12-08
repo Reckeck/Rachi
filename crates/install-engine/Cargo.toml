@@ -1,0 +1,15 @@
+[package]
+name = "install-engine"
+description = "Runs the steps of an installation: progress, cancelling, cleanup after a failure, resuming"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+install-jobs = { workspace = true }
+install-sys = { workspace = true }
+
+[lints]
+workspace = true

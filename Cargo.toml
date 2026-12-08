@@ -14,6 +14,9 @@ publish = false
 [workspace.dependencies]
 rachi-agent = { path = "crates/rachi-agent", version = "0.0.0" }
 rachi-vmtest = { path = "crates/rachi-vmtest", version = "0.0.0" }
+install-model = { path = "crates/install-model", version = "0.0.0" }
+install-sys = { path = "crates/install-sys", version = "0.0.0" }
+install-jobs = { path = "crates/install-jobs", version = "0.0.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
