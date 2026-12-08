@@ -8,8 +8,9 @@ display adapter and a SATA disk, so it shows what QEMU does not.
 It needs VirtualBox on the host (`VBoxManage` in `PATH`). Every command takes `--dry-run`, which
 prints the `VBoxManage` commands and runs none of them, and `--json`.
 
-> **Status:** `create`, `status` and the error path of `start` are confirmed on VirtualBox 7.2.22.
-> Starting a machine, `check`, screenshots, typing and snapshots have not been run yet.
+> **Status:** every command has been run on VirtualBox 7.2.22 with the live image, except
+> `snapshot restore`, `image`, `type --file` and `delete`. The niri session comes up on the
+> VMSVGA adapter with 3D acceleration.
 
 Starting a machine needs the VirtualBox kernel module: `sudo modprobe vboxdrv`.
 
@@ -37,7 +38,7 @@ rachi-vbox delete
 | `create` | a machine with an empty disk; `--image`, `--memory-mb`, `--cpus`, `--disk-gb`, `--no-3d` |
 | `image [<iso>]` | puts an image into the drive, or empties it |
 | `start [--headless]`, `stop [--force]`, `status` | power |
-| `check` | starts, waits until the console shows `--expect` (default: the graphical target), takes `--screenshot`, powers off; exit code 4 when the text never comes |
+| `check` | starts, waits until the console shows `--expect` (default: the graphical target), waits `--settle` seconds for the session to draw, takes `--screenshot`, powers off; exit code 4 when the text never comes |
 | `screenshot <png>` | what is on the screen |
 | `type [<text>] [--file <f>] [--enter]` | keyboard input; a passphrase goes in from a file, so it is never on a command line |
 | `console [--lines N]` | the tail of the serial console, kept in `<dir>/<name>/console.log` |

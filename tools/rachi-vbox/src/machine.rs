@@ -505,6 +505,9 @@ pub struct Check<'a> {
     /// Text the guest must print on its serial console.
     pub expect: &'a str,
     pub seconds: u64,
+    /// Seconds between the text appearing and the screenshot: the session
+    /// needs time to draw after the console says it is up.
+    pub settle: u64,
     pub headless: bool,
     pub screenshot: Option<&'a Path>,
     /// Leave the machine running after the check.
@@ -538,6 +541,9 @@ pub fn check(
         waited += 1;
         content = read(request.console);
         seen = content.contains(request.expect);
+    }
+    if seen && runner.is_real() && request.screenshot.is_some() {
+        wait(Duration::from_secs(request.settle));
     }
     if let Some(file) = request.screenshot {
         call(runner, &["controlvm", name, "screenshotpng", &text(file)])?;
@@ -658,6 +664,7 @@ mod tests {
             console: Path::new("/vms/rachios-test/console.log"),
             expect: "Graphical Interface",
             seconds,
+            settle: 30,
             headless: true,
             screenshot: Some(Path::new("/shots/desktop.png")),
             keep_running: false,

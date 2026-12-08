@@ -101,6 +101,9 @@ enum Command {
         expect: String,
         #[arg(long, default_value_t = 300)]
         seconds: u64,
+        /// Seconds to let the session draw before the screenshot
+        #[arg(long, default_value_t = 30)]
+        settle: u64,
         /// Show the machine's window while it is checked
         #[arg(long)]
         window: bool,
@@ -204,6 +207,7 @@ fn act(cli: &Cli, runner: &mut dyn Runner) -> Result<Report<VboxOutput>, AgentEr
         Command::Check {
             expect,
             seconds,
+            settle,
             window,
             screenshot,
             keep_running,
@@ -214,6 +218,7 @@ fn act(cli: &Cli, runner: &mut dyn Runner) -> Result<Report<VboxOutput>, AgentEr
                 console: &console,
                 expect,
                 seconds: *seconds,
+                settle: *settle,
                 headless: !window,
                 screenshot: screenshot.as_deref(),
                 keep_running: *keep_running,
