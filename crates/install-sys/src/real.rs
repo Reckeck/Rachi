@@ -300,12 +300,7 @@ impl Fs for Real {
         tool("mkfs.btrfs", &["--force", "--label", label, device], None).map(drop)
     }
 
-    fn create_subvolumes(
-        &mut self,
-        device: &str,
-        names: &[String],
-        default: Option<&str>,
-    ) -> Result<()> {
+    fn create_subvolumes(&mut self, device: &str, names: &[String]) -> Result<()> {
         let top = format!("{SCRATCH_DIR}/top-level");
         tool(
             "mount",
@@ -317,13 +312,6 @@ impl Fs for Real {
                 tool(
                     "btrfs",
                     &["subvolume", "create", &format!("{top}/{name}")],
-                    None,
-                )?;
-            }
-            if let Some(name) = default {
-                tool(
-                    "btrfs",
-                    &["subvolume", "set-default", &format!("{top}/{name}")],
                     None,
                 )?;
             }

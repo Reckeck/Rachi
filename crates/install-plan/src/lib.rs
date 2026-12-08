@@ -9,5 +9,5 @@
 mod plan;
 mod step;
 
-pub use plan::{Facts, PlanError, RootSelection, plan, target_packages};
+pub use plan::{Facts, PlanError, plan, target_packages};
 pub use step::{FstabEntry, FstabSource, InstallPlan, Luks, MountSpec, PlannedUser, Step};

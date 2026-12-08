@@ -78,15 +78,6 @@ const SESSION_PACKAGES: &[&str] = &[
     "otf-font-awesome",
 ];
 
-/// How the installed system finds its root subvolume.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RootSelection {
-    /// By name, in the kernel command line and the mount table.
-    Named,
-    /// By the file system's default subvolume: nothing names it.
-    Default,
-}
-
 /// What the plan needs to know about the machine. Probed before planning,
 /// so planning itself reads nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,7 +87,6 @@ pub struct Facts {
     pub uefi: bool,
     /// Where the live medium keeps its package repository.
     pub repository: String,
-    pub root_selection: RootSelection,
     /// Extra kernel arguments, such as a serial console on a test machine.
     pub kernel_args: Vec<String>,
 }
@@ -186,16 +176,12 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
     };
 
     let options = btrfs_options(facts.rotational);
-    let named = facts.root_selection == RootSelection::Named;
     let mounts: Vec<MountSpec> = SUBVOLUMES
         .iter()
-        .map(|(subvolume, target)| {
-            let by_default = *subvolume == ROOT_SUBVOLUME && !named;
-            MountSpec {
-                subvolume: (!by_default).then(|| (*subvolume).to_owned()),
-                target: (*target).to_owned(),
-                options: options.clone(),
-            }
+        .map(|(subvolume, target)| MountSpec {
+            subvolume: Some((*subvolume).to_owned()),
+            target: (*target).to_owned(),
+            options: options.clone(),
         })
         .collect();
     let boot = MountSpec {
@@ -238,11 +224,8 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
         config.session.wm.first().map_or("niri", String::as_str)
     );
 
-    let mut command_line = format!("root=/dev/mapper/{MAPPER_NAME}");
-    if named {
-        command_line.push_str(&format!(" rootflags=subvol={ROOT_SUBVOLUME}"));
-    }
-    command_line.push_str(" rw");
+    let mut command_line =
+        format!("root=/dev/mapper/{MAPPER_NAME} rootflags=subvol={ROOT_SUBVOLUME} rw");
     for argument in &facts.kernel_args {
         command_line.push(' ');
         command_line.push_str(argument);
@@ -265,7 +248,6 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
                 .iter()
                 .map(|(subvolume, _)| (*subvolume).to_owned())
                 .collect(),
-            default_subvolume: (!named).then(|| ROOT_SUBVOLUME.to_owned()),
         },
         Step::Mount {
             disk: disk.clone(),
@@ -376,7 +358,6 @@ admin = true
             rotational: false,
             uefi: true,
             repository: "/live/repo".to_owned(),
-            root_selection: RootSelection::Named,
             kernel_args: Vec::new(),
         }
     }
@@ -434,24 +415,25 @@ admin = true
     }
 
     #[test]
-    fn a_root_found_by_default_subvolume_is_named_nowhere() {
-        let by_default = Facts {
-            root_selection: RootSelection::Default,
-            ..facts()
-        };
-        let planned = plan(&config(), &by_default).unwrap();
-        let Step::Format {
-            default_subvolume, ..
-        } = &planned.jobs[1]
-        else {
-            panic!("format is the second step")
-        };
-        assert_eq!(default_subvolume.as_deref(), Some("@"));
+    fn the_root_subvolume_is_named_at_boot_and_in_the_mount_table() {
+        let planned = plan(&config(), &facts()).unwrap();
         let Step::Fstab { entries, .. } = &planned.jobs[4] else {
             panic!("fstab is the fifth step")
         };
-        assert_eq!(entries[0].options, "noatime,compress=zstd:1,discard=async");
-        assert!(entries[1].options.starts_with("subvol=@home,"));
+        assert_eq!(entries[0].target, "/");
+        assert!(entries[0].options.starts_with("subvol=@,"));
+        let command_line = planned
+            .jobs
+            .iter()
+            .find_map(|step| match step {
+                Step::Initramfs { command_line, .. } => Some(command_line.as_str()),
+                _ => None,
+            })
+            .expect("the plan builds a kernel image");
+        assert_eq!(
+            command_line,
+            "root=/dev/mapper/rachi-root rootflags=subvol=@ rw"
+        );
     }
 
     #[test]

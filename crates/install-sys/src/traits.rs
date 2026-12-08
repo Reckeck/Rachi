@@ -94,14 +94,9 @@ pub trait Crypt {
 pub trait Fs {
     fn mkfs_fat32(&mut self, device: &str, label: &str) -> Result<()>;
     fn mkfs_btrfs(&mut self, device: &str, label: &str) -> Result<()>;
-    /// Creates subvolumes at the top level of the btrfs on `device`; with
-    /// `default`, makes that one the default subvolume.
-    fn create_subvolumes(
-        &mut self,
-        device: &str,
-        names: &[String],
-        default: Option<&str>,
-    ) -> Result<()>;
+    /// Creates subvolumes at the top level of the btrfs on `device`. None
+    /// becomes the default one: every mount names its subvolume.
+    fn create_subvolumes(&mut self, device: &str, names: &[String]) -> Result<()>;
     fn mount(&mut self, device: &str, target: &str, options: &str) -> Result<()>;
     /// Everything mounted at or under `root`, outermost first.
     fn mounts_under(&mut self, root: &str) -> Result<Vec<Mount>>;

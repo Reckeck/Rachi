@@ -35,7 +35,6 @@ struct Block {
     info: BlockInfo,
     epoch: u64,
     subvolumes: BTreeSet<String>,
-    default_subvolume: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -202,10 +201,7 @@ impl Fake {
             return "live".to_owned();
         };
         let block = self.blocks.get(&mount.device);
-        let subvolume = option_value(&mount.options, "subvol")
-            .map(str::to_owned)
-            .or_else(|| block.and_then(|block| block.default_subvolume.clone()))
-            .unwrap_or_default();
+        let subvolume = option_value(&mount.options, "subvol").unwrap_or_default();
         format!(
             "{}#{}:{subvolume}",
             mount.device,
@@ -407,27 +403,14 @@ impl Fs for Fake {
         self.reformat(device, "btrfs", Some(label))
     }
 
-    fn create_subvolumes(
-        &mut self,
-        device: &str,
-        names: &[String],
-        default: Option<&str>,
-    ) -> Result<()> {
+    fn create_subvolumes(&mut self, device: &str, names: &[String]) -> Result<()> {
         if self.block(device)?.info.kind.as_deref() != Some("btrfs") {
             return Err(SysError::new(format!("subvolumes {device}"), "not btrfs"));
         }
-        let default_note = default
-            .map(|name| format!(" default={name}"))
-            .unwrap_or_default();
-        self.record(format!(
-            "subvolumes {device} {}{default_note}",
-            names.join(" ")
-        ))?;
-        let block = self.block_mut(device)?;
-        block.subvolumes.extend(names.iter().cloned());
-        if let Some(name) = default {
-            block.default_subvolume = Some(name.to_owned());
-        }
+        self.record(format!("subvolumes {device} {}", names.join(" ")))?;
+        self.block_mut(device)?
+            .subvolumes
+            .extend(names.iter().cloned());
         Ok(())
     }
 
@@ -597,7 +580,7 @@ mod tests {
             .luks_open(&root, "root", &Secret::new("pass"), &params())
             .unwrap();
         fake.mkfs_btrfs(&mapped, "RACHI").unwrap();
-        fake.create_subvolumes(&mapped, &["@".into(), "@home".into()], None)
+        fake.create_subvolumes(&mapped, &["@".into(), "@home".into()])
             .unwrap();
         mapped
     }
@@ -676,8 +659,7 @@ mod tests {
 
         fake.unmount_under("/mnt").unwrap();
         fake.mkfs_btrfs(&mapped, "RACHI").unwrap();
-        fake.create_subvolumes(&mapped, &["@".into()], None)
-            .unwrap();
+        fake.create_subvolumes(&mapped, &["@".into()]).unwrap();
         fake.mount(&mapped, "/mnt", "subvol=@").unwrap();
         assert_eq!(fake.read("/mnt/marker").unwrap(), None);
     }

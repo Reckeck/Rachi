@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use install_engine::{EngineError, Event, run as walk};
 use install_jobs::{Context, Job, Secrets, jobs};
 use install_model::{InstallConfig, IssueKind, Modules, validate};
-use install_plan::{Facts, InstallPlan, PlanError, RootSelection, plan};
+use install_plan::{Facts, InstallPlan, PlanError, plan};
 use install_sys::{Fake, FakeDisk, FirmwareKind, LivePaths, Secret, SysError, System};
 use rachi_agent::{AgentError, Report, ids};
 use schemars::JsonSchema;
@@ -156,7 +156,6 @@ fn probe(
         rotational: system.is_rotational(disk).map_err(probe_failed)?,
         uefi: firmware == FirmwareKind::Uefi,
         repository: repository.to_owned(),
-        root_selection: RootSelection::Named,
         kernel_args: kernel_args.to_vec(),
     };
     Ok(Machine {

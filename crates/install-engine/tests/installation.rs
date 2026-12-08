@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use install_engine::{EngineError, Summary, run};
 use install_jobs::{Context, Secrets, jobs};
 use install_model::InstallConfig;
-use install_plan::{Facts, InstallPlan, RootSelection, plan};
+use install_plan::{Facts, InstallPlan, plan};
 use install_sys::{Fake, FakeDisk, FirmwareKind, Secret};
 
 const DISK: &str = "/dev/disk/by-id/virtio-target";
@@ -40,7 +40,6 @@ fn the_plan() -> InstallPlan {
         rotational: false,
         uefi: true,
         repository: "/live/repo".to_owned(),
-        root_selection: RootSelection::Named,
         kernel_args: Vec::new(),
     };
     plan(&config, &facts).unwrap()

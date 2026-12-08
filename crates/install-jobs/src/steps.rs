@@ -355,7 +355,6 @@ impl Job for StepJob {
                 luks,
                 fs_label,
                 subvolumes,
-                default_subvolume,
             } => {
                 let secret = passphrase(context, &self.step)?;
                 let boot = context.system.partition(disk, *boot_partition)?;
@@ -373,11 +372,7 @@ impl Job for StepJob {
                         .system
                         .luks_open(&root, &luks.name, secret, &luks_params(luks))?;
                 context.system.mkfs_btrfs(&mapped, fs_label)?;
-                context.system.create_subvolumes(
-                    &mapped,
-                    subvolumes,
-                    default_subvolume.as_deref(),
-                )?;
+                context.system.create_subvolumes(&mapped, subvolumes)?;
                 context.system.luks_close(&luks.name)?;
                 context.system.luks_set_label(&root, &luks.label)
             }

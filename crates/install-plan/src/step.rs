@@ -71,9 +71,6 @@ pub enum Step {
         luks: Luks,
         fs_label: String,
         subvolumes: Vec<String>,
-        /// The subvolume made the default one, when the root is found that way.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        default_subvolume: Option<String>,
     },
     Mount {
         disk: String,
