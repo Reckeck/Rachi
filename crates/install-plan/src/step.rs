@@ -1,0 +1,161 @@
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// The ordered steps of one installation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct InstallPlan {
+    pub jobs: Vec<Step>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Luks {
+    /// The label of the container; set last, it marks a finished format.
+    pub label: String,
+    /// The name it is opened under, during installation and at boot.
+    pub name: String,
+    pub pbkdf: String,
+    pub allow_discards: bool,
+}
+
+/// One mount of the target. `target` is relative to the target's root; empty
+/// is the root itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MountSpec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subvolume: Option<String>,
+    pub target: String,
+    pub options: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum FstabSource {
+    /// The btrfs inside the encrypted container.
+    Root,
+    /// The boot partition.
+    Boot,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FstabEntry {
+    pub source: FstabSource,
+    /// Absolute in the installed system.
+    pub target: String,
+    pub kind: String,
+    pub options: String,
+    pub pass: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PlannedUser {
+    pub name: String,
+    pub admin: bool,
+}
+
+/// One step with everything it needs to know. The step names are the ones of
+/// the installer's `exec` list. A step whose work belongs to a later
+/// milestone is in the list and does nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "id", content = "params", rename_all = "kebab-case")]
+pub enum Step {
+    Partition {
+        disk: String,
+        /// The partition table as an `sfdisk` script.
+        script: String,
+    },
+    Format {
+        disk: String,
+        boot_partition: u32,
+        boot_label: String,
+        root_partition: u32,
+        luks: Luks,
+        fs_label: String,
+        subvolumes: Vec<String>,
+        /// The subvolume made the default one, when the root is found that way.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        default_subvolume: Option<String>,
+    },
+    Mount {
+        disk: String,
+        boot_partition: u32,
+        root_partition: u32,
+        luks: Luks,
+        /// Outermost first; the first one is the root.
+        mounts: Vec<MountSpec>,
+        boot: MountSpec,
+    },
+    Unpack {
+        /// The package repository on the live medium.
+        repository: String,
+        packages: Vec<String>,
+    },
+    Fstab {
+        entries: Vec<FstabEntry>,
+    },
+    Crypttab {
+        disk: String,
+        root_partition: u32,
+        luks: Luks,
+    },
+    Locale {
+        locale: String,
+        timezone: String,
+        hostname: String,
+    },
+    Keyboard {
+        layouts: Vec<String>,
+    },
+    Users {
+        users: Vec<PlannedUser>,
+    },
+    Hwdrivers,
+    Session {
+        /// The compositor session the greeter starts.
+        session_command: String,
+        /// Logged in without asking: the disk passphrase was the login.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        autologin: Option<String>,
+    },
+    Bootloader,
+    Secureboot,
+    Initramfs,
+    Snapper,
+    Swapfile,
+    Persist,
+    Browser,
+    Services {
+        enable: Vec<String>,
+    },
+    Finish {
+        /// The install record written to the installed system: the answer file as TOML.
+        record: String,
+    },
+}
+
+impl Step {
+    /// The step's name in the plan, the log and the progress events.
+    pub fn id(&self) -> &'static str {
+        match self {
+            Self::Partition { .. } => "partition",
+            Self::Format { .. } => "format",
+            Self::Mount { .. } => "mount",
+            Self::Unpack { .. } => "unpack",
+            Self::Fstab { .. } => "fstab",
+            Self::Crypttab { .. } => "crypttab",
+            Self::Locale { .. } => "locale",
+            Self::Keyboard { .. } => "keyboard",
+            Self::Users { .. } => "users",
+            Self::Hwdrivers => "hwdrivers",
+            Self::Session { .. } => "session",
+            Self::Bootloader => "bootloader",
+            Self::Secureboot => "secureboot",
+            Self::Initramfs => "initramfs",
+            Self::Snapper => "snapper",
+            Self::Swapfile => "swapfile",
+            Self::Persist => "persist",
+            Self::Browser => "browser",
+            Self::Services { .. } => "services",
+            Self::Finish { .. } => "finish",
+        }
+    }
+}

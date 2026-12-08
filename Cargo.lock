@@ -394,6 +394,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "install-plan"
+version = "0.0.0"
+dependencies = [
+ "insta",
+ "install-model",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "install-sys"
 version = "0.0.0"
 

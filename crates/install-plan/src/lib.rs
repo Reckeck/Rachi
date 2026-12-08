@@ -1,0 +1,13 @@
+//! From "what the user asked for" to "what will be done".
+//!
+//! `plan` is a pure function: the same configuration on the same machine
+//! gives the same list of steps, and the list can be shown, compared and
+//! stored before anything touches the disk. What is only known once the
+//! disk is written (file system identifiers) is left for the steps to look
+//! up when they run.
+
+mod plan;
+mod step;
+
+pub use plan::{Facts, PlanError, RootSelection, plan};
+pub use step::{FstabEntry, FstabSource, InstallPlan, Luks, MountSpec, PlannedUser, Step};
