@@ -29,7 +29,7 @@ jj git fetch
 jj new trunk()
 # edits
 jj describe -m "feat(installer): ..."
-mise run push        # checks + push + PR
+mise run push        # checks, then moves `development` to the change and pushes it (maintainers)
 ```
 Plain git works too — CI runs the same checks either way.
 
