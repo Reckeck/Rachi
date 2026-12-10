@@ -1,0 +1,49 @@
+---
+source: crates/rachi-config/tests/config.rs
+expression: "rachi_config::file_schemas()"
+---
+{
+  "snapshots": {
+    "$defs": {
+      "HomeMode": {
+        "oneOf": [
+          {
+            "const": "rw",
+            "description": "Mounted as usual: what is written there stays.",
+            "type": "string"
+          },
+          {
+            "const": "overlay",
+            "description": "Under an overlay: what is written there is gone after the reboot.",
+            "type": "string"
+          }
+        ]
+      },
+      "Snapboot": {
+        "additionalProperties": false,
+        "description": "A boot from a snapshot.",
+        "properties": {
+          "home": {
+            "$ref": "#/$defs/HomeMode",
+            "default": "rw",
+            "description": "What the home directories are while the system runs from a snapshot."
+          }
+        },
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`snapshots.toml`: how snapshots behave for this user.",
+    "properties": {
+      "snapboot": {
+        "$ref": "#/$defs/Snapboot",
+        "default": {
+          "home": "rw"
+        }
+      }
+    },
+    "title": "Snapshots",
+    "type": "object"
+  }
+}
