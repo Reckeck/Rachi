@@ -1,4 +1,4 @@
-//! The binary before its commands exist: every one of them is known and deferred.
+//! The commands that are declared and not written yet: each is known and deferred.
 
 use std::process::{Command, Output};
 
@@ -24,9 +24,8 @@ fn tx_list_answers_with_the_deferred_envelope() {
 }
 
 #[test]
-fn every_command_is_known_and_deferred() {
+fn every_unwritten_command_is_known_and_deferred() {
     let cases: &[(&[&str], &str)] = &[
-        (&["state"], "rachi.state"),
         (&["doctor"], "rachi.doctor"),
         (&["doctor", "--fix", "--dry-run"], "rachi.doctor"),
         (&["tx", "begin", "--who", "agent", "--dry-run"], "rachi.tx"),
@@ -50,8 +49,6 @@ fn every_command_is_known_and_deferred() {
         (&["config", "validate"], "rachi.config"),
         (&["config", "diff"], "rachi.config"),
         (&["config", "reset", "--dry-run"], "rachi.config"),
-        (&["schema", "errors"], "rachi.schema"),
-        (&["schema", "state"], "rachi.state"),
         (&["schema", "doctor"], "rachi.doctor"),
         (&["schema", "tx"], "rachi.tx"),
         (&["schema", "config"], "rachi.config"),
