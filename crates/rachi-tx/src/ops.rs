@@ -10,7 +10,8 @@ use rachi_host::{FileLock, Host};
 use rachi_paths::SystemPaths;
 use rachi_snap::caps::fs as caps;
 use rachi_snap::{
-    ConfigId, Meta, RollbackOutcome, Settled, SnapKind, Snapshot, SnapshotFs, SnapshotId, Timestamp,
+    ConfigId, Descent, Meta, RollbackOutcome, Settled, SnapKind, Snapshot, SnapshotFs, SnapshotId,
+    Timestamp,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -157,10 +158,19 @@ pub struct Recovered {
 #[serde(rename_all = "snake_case")]
 pub enum TxRecordState {
     Open,
+    /// Committed, and its changes are in the root: the root the system
+    /// runs, or, while a rollback waits for its reboot, the root the next
+    /// start runs.
     Committed,
-    /// Rolled back, or given up before it was fully opened: the snapshots
-    /// alone do not tell the two apart.
+    /// Its changes are not in the root: rolled back while it was open or
+    /// given up before it was fully opened (the snapshots alone do not
+    /// tell the two apart), or committed and then taken out by a later
+    /// rollback of the root to its own or to an older snapshot.
     RolledBack,
+    /// Committed once; whether a later rollback took its changes out of
+    /// the root cannot be told, because the record of the rollbacks cannot
+    /// be read or does not reach back far enough.
+    Unknown,
 }
 
 /// One transaction as the snapshots and the state file tell of it.
@@ -657,12 +667,19 @@ impl<'a, H: Host> Transactions<'a, H> {
 
     /// Every transaction the snapshots still tell of, oldest first, and the
     /// open one. Reads only: no root, no lock.
+    ///
+    /// A transaction with a post snapshot was committed; whether it still
+    /// is depends on the rollbacks of the root since, and the snapshot
+    /// store answers that (`SnapshotFs::descent` of its post snapshot of
+    /// the root). Only the root counts: other configurations are restored
+    /// file by file and only while the transaction is open.
     pub fn list(&self) -> Result<Vec<TxRecord>> {
         struct Seen {
             who: Option<Who>,
             opened_at: Timestamp,
             configs: Vec<ConfigId>,
             has_post: bool,
+            root_post: Option<SnapshotId>,
         }
         let mut seen: BTreeMap<TxId, Seen> = BTreeMap::new();
         for config in self.fs.configs()? {
@@ -675,12 +692,18 @@ impl<'a, H: Host> Transactions<'a, H> {
                     opened_at: snapshot.created,
                     configs: Vec::new(),
                     has_post: false,
+                    root_post: None,
                 });
                 entry.opened_at = entry.opened_at.min(snapshot.created);
                 entry.who = entry
                     .who
                     .or_else(|| snapshot.meta.get(META_WHO)?.parse().ok());
-                entry.has_post |= matches!(snapshot.kind, SnapKind::Post { .. });
+                if matches!(snapshot.kind, SnapKind::Post { .. }) {
+                    entry.has_post = true;
+                    if config == ConfigId::root() {
+                        entry.root_post = Some(snapshot.id.clone());
+                    }
+                }
                 if !entry.configs.contains(&config) {
                     entry.configs.push(config.clone());
                 }
@@ -693,6 +716,7 @@ impl<'a, H: Host> Transactions<'a, H> {
                 opened_at: state.opened_at,
                 configs: Vec::new(),
                 has_post: false,
+                root_post: None,
             });
             entry.who = Some(state.who);
             entry.opened_at = state.opened_at;
@@ -703,10 +727,21 @@ impl<'a, H: Host> Transactions<'a, H> {
             }
         }
         let open_id = open.map(|state| state.id);
+        let descent = if seen.values().any(|entry| entry.root_post.is_some()) {
+            self.fs.descent(&ConfigId::root())?
+        } else {
+            Descent::default()
+        };
         let mut records: Vec<TxRecord> = seen
             .into_iter()
             .map(|(id, entry)| {
-                let state = if entry.has_post {
+                let state = if let Some(post) = &entry.root_post {
+                    match descent.of(post) {
+                        Some(true) => TxRecordState::Committed,
+                        Some(false) => TxRecordState::RolledBack,
+                        None => TxRecordState::Unknown,
+                    }
+                } else if entry.has_post {
                     TxRecordState::Committed
                 } else if open_id.as_ref() == Some(&id) {
                     TxRecordState::Open

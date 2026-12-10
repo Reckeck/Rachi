@@ -634,6 +634,10 @@ impl SnapshotFs for Bare {
         Ok(self.usage)
     }
 
+    fn descent(&self, _: &ConfigId) -> rachi_snap::Result<rachi_snap::Descent> {
+        Ok(rachi_snap::Descent::default())
+    }
+
     fn settle(&self) -> rachi_snap::Result<Settled> {
         Ok(Settled::Nothing)
     }

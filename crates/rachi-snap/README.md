@@ -8,11 +8,12 @@ platform crate: system paths and tool names may appear here.
 
 | Part | For |
 |---|---|
-| `SnapshotFs` | the trait: `module` (`fs.<id>`), `caps`, `configs`, `create`, `list`, `diff`, `delete`, `mount_ro`, `rollback`, `restore_files`, `usage`, `settle`, `unsettled` (whether an interrupted rollback waits for `settle`; reads only, `false` unless an implementation says otherwise) |
+| `SnapshotFs` | the trait: `module` (`fs.<id>`), `caps`, `configs`, `create`, `list`, `diff`, `delete`, `mount_ro`, `rollback`, `restore_files`, `usage`, `descent`, `settle`, `unsettled` (whether an interrupted rollback waits for `settle`; reads only, `false` unless an implementation says otherwise) |
 | the lock | `rollback` and `settle` are called by `rachi-tx` while it holds the lock of the system (`SystemPaths::lock_file`); an implementation takes no lock of its own, a second one on the same file would be refused |
 | `ConfigId`, `SnapshotId` | what is snapshotted together (`root`, `home`) and one snapshot of it; an id is `<config>/<key>` in text and its key means something to the implementation only |
 | `SnapKind`, `Snapshot`, `Meta` | single, pre or post; a listed snapshot with the other half of its pair; the text pairs kept with it (keys and values without `,` and `=`, so any implementation can store them) |
 | `Change`, `Usage`, `MountPoint` | one difference between two snapshots, space in bytes, where a snapshot can be read |
+| `Descent` | what `descent(config)` answers: for a listed snapshot, whether the content of the configuration still descends from it after every rollback (`Some(true)`, `Some(false)`) or that this cannot be told (`None`); see "What a rollback took out" |
 | `RollbackOutcome`, `Settled` | `Applied` or `NeedsReboot`; what `settle` did with an interrupted rollback |
 | `Timestamp` | a moment in UTC to the second, `2026-12-10T04:32:29Z` in text; built on `std` alone |
 | `caps` | the `rachi-caps` crate, re-exported for callers that ask about one capability |
@@ -20,7 +21,7 @@ platform crate: system paths and tool names may appear here.
 | `MemSnapshotFs` | snapshots of file trees kept in memory, for the tests of every caller |
 | `contract` | the cases every implementation must pass: `CASES` by name, `run_all`, and the `Fixture` an implementation is put behind |
 | `btrfs::Btrfs` | the implementation on btrfs: snapshots through the snapper command behind a `Host`, the rollback of the root by an exchange of two subvolume names |
-| `btrfs::RollbackRecord`, `btrfs::errors` | the record a rollback leaves in the new root (`rollback.json`); the ids `rollback.refused` and `rollback.interrupted` (both exit code 1) for the catalogue of a binary |
+| `btrfs::RollbackRecord`, `btrfs::EarlierRollback`, `btrfs::errors` | the record a rollback leaves in the new root (`rollback.json`); the ids `rollback.refused` and `rollback.interrupted` (both exit code 1) for the catalogue of a binary |
 | `btrfs::model::Machine` | a model of an installed machine on a `FakeHost` (snapper, subvolumes, mounts, kernel image, signing, restart) for the tests of `Btrfs` |
 
 ## The implementation in memory
@@ -43,7 +44,10 @@ caller was interrupted just before that call.
 
 `contract::CASES` are the cases of the trait: listing, pairs of pre and post, `meta` kept or
 refused whole, `diff`, `delete`, unknown ids and configurations (`snapshot.unknown`), `mount_ro`,
-`restore_files` in both branches of `caps`, `usage`, `settle` twice, and the rollback last. A
+`restore_files` in both branches of `caps`, `usage`, `settle` twice, the descent from a snapshot
+just taken, and the rollback last (the content comes back; it descends from the snapshot it
+went back to, not from one taken after it, before and after the restart; a snapshot taken
+afterwards is in it again). A
 `Fixture` gives a case the implementation, the configuration to snapshot, a directory of live
 files of its own, the rollback outcome this implementation is expected to give and a `reboot`
 for the outcome that needs one. A case does not assume an empty list, looks only at its own
@@ -129,7 +133,46 @@ subvolume list`). Without root the subvolumes cannot be listed, so only a runnin
 still has the name `@.next` is seen.
 
 `rollback.json` (`RollbackRecord`): `schema`, `id`, `snapshot`, `previous`, `backup`, `image`,
-`created`, `modules_copy`. `Btrfs::last_rollback()` reads the one of the running root.
+`created`, `modules_copy`, `after`, `earlier`. `Btrfs::last_rollback()` reads the one of the
+running root. The reboot flag (`/run/rachi/reboot-pending`) holds a copy of the record of the
+rollback that waits for the restart: the record itself lies in the new root, which nothing can
+read while the replaced root runs. A flag written by `settle` for a root it cannot name is empty.
+
+### What a rollback took out
+
+`descent(config)` says for every listed snapshot whether the content still descends from the
+state it holds. A rollback to snapshot N takes out everything that came after N; a later
+rollback to a snapshot taken in between brings part of it back. `rachi-tx` asks this about the
+post snapshot of a committed transaction. The answer is computed in one place
+(`src/lineage.rs`) from numbers both implementations have: the order their snapshots were taken
+in, and for every rollback the snapshot it went back to and the newest snapshot there was then.
+
+- `MemSnapshotFs` keeps every rollback in its state (and in `dump()`); it always knows.
+- `Btrfs` reads the record of the root — the copy in the reboot flag while a rollback waits for
+  its restart, else `rollback.json` of the running root. `after` is the number of the newest
+  snapshot of the root when the rollback was planned; `earlier` is the list of all rollbacks
+  before it (`snapshot`, `after`), copied from the record of the root it replaced. No root needs
+  to be mounted and no backup has to survive: the one record tells the whole chain.
+  Configurations other than the root are never rolled back whole: all their snapshots are in.
+
+Where it ends, and the answer is `None` (unknown), never a guess:
+
+- the record cannot be read (damaged, a newer `schema`), or the flag is there without a record:
+  nothing is known;
+- the record was written before `after` and `earlier` existed: its own rollback is placed by its
+  time (a snapshot of the same second counts as before it: nothing takes a transaction's
+  snapshot between the planning of a rollback and the restart), and when it names a `previous`
+  rollback the chain before it is unknown — then only its own snapshot and what came after it
+  are certain;
+- the replaced root's record could not be read when a rollback was made: `earlier` is `null`
+  and stays so in every later record;
+- a list that cannot have happened (a rollback to a snapshot newer than `after`, `after` going
+  backwards) decides nothing.
+
+Not covered: snapshots taken between a rollback and its restart are snapshots of the replaced
+root but count as taken in the new one (`rachi-tx` takes none then; a timeline snapshot could
+be); a root exchanged by hand leaves no record; snapper gives the number of a deleted newest
+snapshot to the next one, and the records know snapshots by number.
 
 ### Secure Boot
 

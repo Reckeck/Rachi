@@ -298,3 +298,23 @@ fn without_json_the_answer_is_text_and_an_error_goes_to_stderr_with_the_same_cod
     let rolled_back = sandbox.rachi_plain(&["tx", "rollback"]);
     assert!(String::from_utf8_lossy(&rolled_back.stdout).starts_with("rolled back transaction "));
 }
+
+#[test]
+fn a_committed_transaction_that_a_later_rollback_took_out_is_listed_as_rolled_back() {
+    let sandbox = Sandbox::new();
+    let first = begin(&sandbox);
+    assert_json_ok(&sandbox.rachi(&["tx", "commit"]), ExitCode::Ok);
+    let second = begin(&sandbox);
+    assert_json_ok(&sandbox.rachi(&["tx", "commit"]), ExitCode::Ok);
+
+    assert_json_ok(&sandbox.rachi(&["tx", "rollback", &first]), ExitCode::Ok);
+    assert_eq!(
+        states(&sandbox),
+        [
+            (first, "rolled_back".to_owned()),
+            (second, "rolled_back".to_owned())
+        ]
+    );
+    let text = sandbox.rachi_plain(&["tx", "list"]);
+    assert!(!String::from_utf8_lossy(&text.stdout).contains("committed"));
+}

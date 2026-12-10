@@ -50,8 +50,16 @@ the lock back when it returns, so it does not cover what its caller changes afte
 
 `rollback` with the id of a closed transaction rolls `root` back to that transaction's pre
 snapshot and is allowed only while none is open. `list` reads the history from the snapshots
-(`rachi-tx=<id>` and `who=<…>` kept with each): a pre with a post is committed, a pre alone is
-open when the state file names it and rolled back otherwise. Home files of a closed transaction
+(`rachi-tx=<id>` and `who=<…>` kept with each): a pre alone is open when the state file names
+it and `rolled_back` otherwise. A pre with a post was committed; what it is now depends on the
+rollbacks of the root since, which the snapshot store tells (`SnapshotFs::descent` of the post
+snapshot of `root`): `committed` while the root descends from it, `rolled_back` when a later
+rollback — to this transaction's pre snapshot or to an older one — took it out (a rollback after
+that can bring it back: the pre snapshot of a later transaction holds the changes of the earlier
+ones), `unknown` when the store cannot tell (see "What a rollback took out" in
+[`rachi-snap`](../rachi-snap/README.md)). While a rollback waits for its reboot the answer is
+already that of the root the next start runs. `tests/undone_by_a_rollback.rs` tells one story of
+commits and rollbacks on `MemSnapshotFs` and on the btrfs model and requires the same answers. Home files of a closed transaction
 are not known any more: their list lived in the state file.
 
 ## Check

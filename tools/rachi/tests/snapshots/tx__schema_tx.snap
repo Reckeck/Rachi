@@ -249,14 +249,23 @@ expression: schema
           "oneOf": [
             {
               "enum": [
-                "open",
-                "committed"
+                "open"
               ],
               "type": "string"
             },
             {
+              "const": "committed",
+              "description": "Committed, and its changes are in the root: the root the system\nruns, or, while a rollback waits for its reboot, the root the next\nstart runs.",
+              "type": "string"
+            },
+            {
               "const": "rolled_back",
-              "description": "Rolled back, or given up before it was fully opened: the snapshots\nalone do not tell the two apart.",
+              "description": "Its changes are not in the root: rolled back while it was open or\ngiven up before it was fully opened (the snapshots alone do not\ntell the two apart), or committed and then taken out by a later\nrollback of the root to its own or to an older snapshot.",
+              "type": "string"
+            },
+            {
+              "const": "unknown",
+              "description": "Committed once; whether a later rollback took its changes out of\nthe root cannot be told, because the record of the rollbacks cannot\nbe read or does not reach back far enough.",
               "type": "string"
             }
           ]

@@ -429,6 +429,31 @@ pub enum Settled {
     Finished,
 }
 
+/// Which snapshots of one configuration its content descends from: the
+/// content of the running system, or, while a rollback waits for its
+/// reboot, the content the next start runs.
+///
+/// A rollback takes out of the content every state that came after the
+/// snapshot it went back to, and a later rollback to a snapshot taken in
+/// between brings some of them back; this is the answer after all of them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Descent(BTreeMap<SnapshotId, Option<bool>>);
+
+impl Descent {
+    pub(crate) fn new(answers: BTreeMap<SnapshotId, Option<bool>>) -> Self {
+        Self(answers)
+    }
+
+    /// `Some(true)`: the content was made on top of the state the snapshot
+    /// holds, so what was changed before the snapshot is still in it.
+    /// `Some(false)`: a rollback took that state out. `None`: not known,
+    /// because the rollbacks cannot all be told any more, or the snapshot
+    /// is not listed.
+    pub fn of(&self, id: &SnapshotId) -> Option<bool> {
+        self.0.get(id).copied().flatten()
+    }
+}
+
 /// Space, in bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Usage {
@@ -493,6 +518,12 @@ pub trait SnapshotFs {
     fn restore_files(&self, id: &SnapshotId, paths: &[PathBuf]) -> Result<()>;
 
     fn usage(&self, config: &ConfigId) -> Result<Usage>;
+
+    /// Which of the listed snapshots of the configuration its content
+    /// descends from, after every rollback there was. Reads only. Where the
+    /// implementation cannot tell, the answer for a snapshot is "not
+    /// known", never a guess.
+    fn descent(&self, config: &ConfigId) -> Result<Descent>;
 
     /// Completes or discards a rollback that was interrupted. Calling it
     /// again changes nothing more.

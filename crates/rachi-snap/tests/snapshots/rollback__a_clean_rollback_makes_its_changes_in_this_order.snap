@@ -4,7 +4,7 @@ expression: "calls.join(\"\\n\")"
 ---
 run: mount --make-private -o subvolid=5 /dev/mapper/rachi-root /sysroot/run/rachi/top-level
 run: btrfs subvolume snapshot /sysroot/.snapshots/2/snapshot /sysroot/run/rachi/top-level/@.next
-write: /sysroot/run/rachi/top-level/@.next/var/lib/rachi/rollback.json mode 600, 199 bytes
+write: /sysroot/run/rachi/top-level/@.next/var/lib/rachi/rollback.json mode 600, 222 bytes
 remove: /sysroot/run/rachi/top-level/@.next/var/lib/rachi/tx/current.json
 mkdir: /sysroot/run/rachi/next-root
 run: mount --make-private --bind /sysroot/run/rachi/top-level/@.next /sysroot/run/rachi/next-root
@@ -29,4 +29,4 @@ sync: /sysroot/efi/EFI/Linux/rachios.efi
 rename: /sysroot/run/rachi/top-level/@.next -> /sysroot/run/rachi/top-level/@backup-20261210T052931Z-6b1a38bb
 sync: /sysroot/run/rachi/top-level/@backup-20261210T052931Z-6b1a38bb
 run: umount /sysroot/run/rachi/top-level
-write: /sysroot/run/rachi/reboot-pending mode 644, 0 bytes
+write: /sysroot/run/rachi/reboot-pending mode 644, 222 bytes

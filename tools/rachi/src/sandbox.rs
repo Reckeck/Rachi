@@ -10,7 +10,7 @@ use rachi_agent::AgentError;
 use rachi_host::{FileLock, Host, HostError, Output, RealHost};
 use rachi_snap::caps::CapSet;
 use rachi_snap::{
-    Change, ConfigId, MemSnapshotFs, Meta, MountPoint, RollbackOutcome, Settled, SnapKind,
+    Change, ConfigId, Descent, MemSnapshotFs, Meta, MountPoint, RollbackOutcome, Settled, SnapKind,
     Snapshot, SnapshotFs, SnapshotId, Usage,
 };
 
@@ -208,6 +208,10 @@ impl SnapshotFs for SandboxFs {
 
     fn usage(&self, config: &ConfigId) -> rachi_snap::Result<Usage> {
         self.load()?.usage(config)
+    }
+
+    fn descent(&self, config: &ConfigId) -> rachi_snap::Result<Descent> {
+        self.load()?.descent(config)
     }
 
     fn settle(&self) -> rachi_snap::Result<Settled> {

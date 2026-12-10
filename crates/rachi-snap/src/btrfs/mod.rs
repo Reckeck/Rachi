@@ -13,11 +13,12 @@ use rachi_caps::{CapSet, fs as caps};
 use rachi_host::{Host, HostError};
 use rachi_paths::SystemPaths;
 
-pub use self::rollback::{RollbackRecord, errors};
+pub use self::rollback::{EarlierRollback, RollbackRecord, errors};
 use self::snapper::{GLOBAL, Refusal, accepted, number_of};
 use crate::types::{
-    Change, ConfigId, Meta, MountPoint, Result, RollbackOutcome, Settled, SnapKind, Snapshot,
-    SnapshotFs, SnapshotId, Timestamp, Usage, check_meta, unknown_config, unknown_snapshot,
+    Change, ConfigId, Descent, Meta, MountPoint, Result, RollbackOutcome, Settled, SnapKind,
+    Snapshot, SnapshotFs, SnapshotId, Timestamp, Usage, check_meta, unknown_config,
+    unknown_snapshot,
 };
 
 const MODULE: &str = "fs.btrfs";
@@ -308,6 +309,12 @@ impl<H: Host> SnapshotFs for Btrfs<H> {
             free,
             limit: share.map(|share| (size as f64 * share) as u64),
         })
+    }
+
+    /// Only the root is ever rolled back whole; see "What a rollback took
+    /// out" in the crate's README for where the answer comes from.
+    fn descent(&self, config: &ConfigId) -> Result<Descent> {
+        self.descent_of(config)
     }
 
     fn settle(&self) -> Result<Settled> {

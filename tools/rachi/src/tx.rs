@@ -138,6 +138,7 @@ fn listing_text(records: &[TxRecord]) -> String {
                 TxRecordState::Open => "open",
                 TxRecordState::Committed => "committed",
                 TxRecordState::RolledBack => "rolled back",
+                TxRecordState::Unknown => "committed, perhaps rolled back since",
             };
             let who = record.who.map_or_else(|| "unknown".to_owned(), word);
             format!(

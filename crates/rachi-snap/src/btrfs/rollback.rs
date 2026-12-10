@@ -10,8 +10,13 @@ use rachi_host::{Host, Output};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::snapper::number_of;
 use super::{Btrfs, NEXT_SUBVOLUME, ROOT_SUBVOLUME, internal, signature};
-use crate::types::{ConfigId, Result, RollbackOutcome, Settled, SnapshotFs, SnapshotId, Timestamp};
+use crate::lineage::{self, History, Step};
+use crate::types::{
+    ConfigId, Descent, Result, RollbackOutcome, Settled, Snapshot, SnapshotFs, SnapshotId,
+    Timestamp,
+};
 
 /// The error ids of the rollback, for the catalogue of the binary.
 pub mod errors {
@@ -69,9 +74,41 @@ pub struct RollbackRecord {
     /// from the replaced root so that its kernel image can still start this
     /// root; removed once another kernel runs.
     pub modules_copy: Option<String>,
+    /// The number of the newest snapshot of the root there was when this
+    /// rollback was made: what came after the snapshot it went back to and
+    /// up to this one, the rollback took out of the root. Absent in a
+    /// record written before the field existed.
+    #[serde(default)]
+    pub after: Option<u64>,
+    /// Every rollback before this one, oldest first, carried over from the
+    /// record of the root that was replaced. `null` or absent when they
+    /// are not all known: that record could not be read or did not have
+    /// them.
+    #[serde(default)]
+    pub earlier: Option<Vec<EarlierRollback>>,
+}
+
+/// One rollback of the past, as a later record keeps it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct EarlierRollback {
+    pub snapshot: SnapshotId,
+    /// As `after` of a record.
+    pub after: u64,
 }
 
 impl RollbackRecord {
+    /// The rollbacks up to and including this one, oldest first, as the
+    /// record of the next rollback keeps them; `None` when this record
+    /// does not know them all.
+    fn chain(&self) -> Option<Vec<EarlierRollback>> {
+        let mut chain = self.earlier.clone()?;
+        chain.push(EarlierRollback {
+            snapshot: self.snapshot.clone(),
+            after: self.after?,
+        });
+        Some(chain)
+    }
+
     fn parse(content: &[u8]) -> Option<Self> {
         serde_json::from_slice::<Self>(content)
             .ok()
@@ -89,7 +126,7 @@ impl RollbackRecord {
 #[derive(Debug, PartialEq, Eq)]
 enum Mark {
     Absent,
-    Known(RollbackRecord),
+    Known(Box<RollbackRecord>),
     Unreadable,
 }
 
@@ -97,13 +134,14 @@ impl Mark {
     fn of(content: Option<&[u8]>) -> Self {
         match content {
             None => Self::Absent,
-            Some(content) => RollbackRecord::parse(content).map_or(Self::Unreadable, Self::Known),
+            Some(content) => RollbackRecord::parse(content)
+                .map_or(Self::Unreadable, |record| Self::Known(Box::new(record))),
         }
     }
 
     fn known(self) -> Option<RollbackRecord> {
         match self {
-            Self::Known(record) => Some(record),
+            Self::Known(record) => Some(*record),
             Self::Absent | Self::Unreadable => None,
         }
     }
@@ -205,6 +243,8 @@ struct Plan {
     running_kernel: String,
     certificate: Option<Vec<u8>>,
     previous: Option<String>,
+    newest_snapshot: u64,
+    earlier: Option<Vec<EarlierRollback>>,
     now: Timestamp,
 }
 
@@ -316,10 +356,93 @@ impl<H: Host> Btrfs<H> {
         }
     }
 
-    fn flag_reboot(&self) -> Result<()> {
+    /// Asks for the restart. The flag carries the record of the rollback
+    /// that waits for it, when one is known: that record lies in the new
+    /// root, which nothing can read while the replaced root still runs.
+    fn flag_reboot(&self, waiting: Option<&RollbackRecord>) -> Result<()> {
+        let content = match waiting {
+            Some(record) => serde_json::to_vec(record).map_err(AgentError::internal)?,
+            None => Vec::new(),
+        };
         let flag = self.paths.reboot_flag();
         let mut host = self.host.borrow_mut();
-        host.write_atomic(&flag, b"", 0o644).map_err(internal)
+        host.write_atomic(&flag, &content, 0o644).map_err(internal)
+    }
+
+    /// The step a record stands for. A record written before `after`
+    /// existed is placed by its time: nothing takes a snapshot for a
+    /// transaction between the moment a rollback is planned and the
+    /// restart, so a snapshot of the same second came before it.
+    fn step_of(record: &RollbackRecord, listed: &[Snapshot]) -> Option<Step> {
+        let to = number_of(&record.snapshot)?;
+        let by_time = || {
+            let before = listed
+                .iter()
+                .filter(|snapshot| snapshot.created <= record.created);
+            let newest = before.filter_map(|snapshot| number_of(&snapshot.id)).max();
+            newest.map_or(to, |newest| newest.max(to))
+        };
+        Some(Step {
+            to,
+            after: record.after.unwrap_or_else(by_time),
+        })
+    }
+
+    fn history(&self, listed: &[Snapshot]) -> Result<History> {
+        let mark = match self.read(&self.paths.reboot_flag())? {
+            Some(waiting) => Mark::of(Some(&waiting)),
+            None => self.mark_of(self.paths.root())?,
+        };
+        let record = match mark {
+            Mark::Absent => return Ok(History::Whole(Vec::new())),
+            Mark::Unreadable => return Ok(History::Unknown),
+            Mark::Known(record) => record,
+        };
+        let Some(last) = Self::step_of(&record, listed) else {
+            return Ok(History::Unknown);
+        };
+        let earlier = match (&record.after, &record.previous) {
+            (None, None) => Some(Vec::new()),
+            (None, Some(_)) => None,
+            (Some(_), _) => record.earlier.clone(),
+        };
+        let earlier_steps = earlier.and_then(|rollbacks| {
+            let steps = rollbacks.iter().map(|rollback| {
+                Some(Step {
+                    to: number_of(&rollback.snapshot)?,
+                    after: rollback.after,
+                })
+            });
+            steps.collect::<Option<Vec<Step>>>()
+        });
+        Ok(match earlier_steps {
+            Some(mut steps) => {
+                steps.push(last);
+                History::Whole(steps)
+            }
+            None => History::Since(vec![last]),
+        })
+    }
+
+    pub(super) fn descent_of(&self, config: &ConfigId) -> Result<Descent> {
+        let listed = self.list(config)?;
+        let history = if config == &ConfigId::root() {
+            self.history(&listed)?
+        } else {
+            History::Whole(Vec::new())
+        };
+        let numbers: Vec<u64> = listed
+            .iter()
+            .filter_map(|snapshot| number_of(&snapshot.id))
+            .collect();
+        let answers = lineage::descent(&numbers, &history);
+        let answer_of = |id: &SnapshotId| answers.get(&number_of(id)?).copied().flatten();
+        Ok(Descent::new(
+            listed
+                .iter()
+                .map(|snapshot| (snapshot.id.clone(), answer_of(&snapshot.id)))
+                .collect(),
+        ))
     }
 
     fn mount_top(&self, device: &str) -> Result<()> {
@@ -413,7 +536,19 @@ impl<H: Host> Btrfs<H> {
             ));
         }
         let running_kernel = self.ask_host(&["uname", "-r"])?.trim().to_owned();
-        let previous = self.last_rollback()?.map(|record| record.id);
+        let replaced = self.mark_of(self.paths.root())?;
+        let earlier = match &replaced {
+            Mark::Absent => Some(Vec::new()),
+            Mark::Known(record) => record.chain(),
+            Mark::Unreadable => None,
+        };
+        let previous = replaced.known().map(|record| record.id);
+        let listed = self.list(&ConfigId::root())?;
+        let newest_snapshot = listed
+            .iter()
+            .filter_map(|snapshot| number_of(&snapshot.id))
+            .max()
+            .unwrap_or(0);
         Ok(Plan {
             snapshot: id.clone(),
             source,
@@ -426,6 +561,8 @@ impl<H: Host> Btrfs<H> {
             running_kernel,
             certificate,
             previous,
+            newest_snapshot,
+            earlier,
             now: (self.clock)(),
         })
     }
@@ -480,6 +617,8 @@ impl<H: Host> Btrfs<H> {
                     image: plan.image_inside.clone(),
                     created: plan.now,
                     modules_copy,
+                    after: Some(plan.newest_snapshot),
+                    earlier: plan.earlier.clone(),
                 });
             }
             seconds += 1;
@@ -609,7 +748,7 @@ impl<H: Host> Btrfs<H> {
         self.complete(&record)?;
         let top_text = top.to_string_lossy().into_owned();
         self.run(&["umount", &top_text])?;
-        self.flag_reboot()
+        self.flag_reboot(Some(&record))
     }
 
     /// The steps after the exchange: the new image gets the name the boot
@@ -741,7 +880,7 @@ impl<H: Host> Btrfs<H> {
         {
             self.complete(record)?;
             if self.last_rollback()?.map(|found| found.id).as_ref() != Some(&record.id) {
-                self.flag_reboot()?;
+                self.flag_reboot(Some(record.as_ref()))?;
             }
             return Ok(Settled::Finished);
         }
@@ -779,7 +918,7 @@ impl<H: Host> Btrfs<H> {
     fn tidy(&self, running: &RunningRoot) -> Result<()> {
         let flagged = self.exists(&self.paths.reboot_flag())?;
         if running.subvolume.starts_with(BACKUP_PREFIX) && !flagged {
-            return self.flag_reboot();
+            return self.flag_reboot(None);
         }
         if flagged || running.subvolume != ROOT_SUBVOLUME {
             return Ok(());
@@ -894,6 +1033,8 @@ mod tests {
             image: "/efi/EFI/Linux/rachios.efi".to_owned(),
             created: Timestamp::from_unix(1_796_880_571),
             modules_copy: None,
+            after: None,
+            earlier: None,
         };
         let text = serde_json::to_string(&record).unwrap();
         assert_eq!(RollbackRecord::parse(text.as_bytes()), Some(record.clone()));

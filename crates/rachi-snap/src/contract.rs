@@ -72,6 +72,10 @@ pub const CASES: &[(&str, Case)] = &[
     ("usage_is_told", usage_is_told),
     ("settle_finds_nothing_twice", settle_finds_nothing_twice),
     (
+        "the_content_descends_from_a_snapshot_just_taken",
+        the_content_descends_from_a_snapshot_just_taken,
+    ),
+    (
         "a_rollback_brings_the_content_back",
         a_rollback_brings_the_content_back,
     ),
@@ -458,6 +462,26 @@ fn settle_finds_nothing_twice(fixture: &dyn Fixture) {
     assert_eq!(listed(fixture, case), before, "{case}");
 }
 
+fn descends(fixture: &dyn Fixture, id: &SnapshotId, case: &str) -> Option<bool> {
+    let descent = fixture
+        .fs()
+        .descent(&fixture.config())
+        .unwrap_or_else(|error| panic!("{case}: the descent is told: {error:?}"));
+    descent.of(id)
+}
+
+fn the_content_descends_from_a_snapshot_just_taken(fixture: &dyn Fixture) {
+    let case = "the_content_descends_from_a_snapshot_just_taken";
+    let id = take(fixture, SnapKind::Single, case);
+    assert_eq!(descends(fixture, &id, case), Some(true), "{case}");
+    drop_all(fixture, &[&id], case);
+    assert_eq!(
+        descends(fixture, &id, case),
+        None,
+        "{case}: nothing is told of a snapshot that is not listed"
+    );
+}
+
 fn a_rollback_brings_the_content_back(fixture: &dyn Fixture) {
     let case = "a_rollback_brings_the_content_back";
     let (created, modified, deleted) = (
@@ -471,12 +495,28 @@ fn a_rollback_brings_the_content_back(fixture: &dyn Fixture) {
     fixture.write(&created, b"new");
     fixture.write(&modified, b"state B");
     fixture.remove(&deleted);
+    let changed = take(fixture, SnapKind::Single, case);
 
     let outcome = fixture.fs().rollback(&id).expect("the rollback works");
     assert_eq!(outcome, fixture.rollback_outcome(), "{case}");
-    if outcome == RollbackOutcome::NeedsReboot {
-        fixture.reboot();
+    let reboots = usize::from(outcome == RollbackOutcome::NeedsReboot);
+    for reboot in 0..=reboots {
+        if reboot == 1 {
+            fixture.reboot();
+        }
+        assert_eq!(
+            descends(fixture, &id, case),
+            Some(true),
+            "{case}: the content is the snapshot's (after {reboot} restarts)"
+        );
+        assert_eq!(
+            descends(fixture, &changed, case),
+            Some(false),
+            "{case}: what was snapshotted after it is out of the content (after {reboot} restarts)"
+        );
     }
+    let afterwards = take(fixture, SnapKind::Single, case);
+    assert_eq!(descends(fixture, &afterwards, case), Some(true), "{case}");
     assert_eq!(fixture.read(&created), None, "{case}");
     assert_eq!(
         fixture.read(&modified).as_deref(),
@@ -490,7 +530,7 @@ fn a_rollback_brings_the_content_back(fixture: &dyn Fixture) {
     );
     find(&listed(fixture, case), &id, case);
 
-    drop_all(fixture, &[&id], case);
+    drop_all(fixture, &[&id, &changed, &afterwards], case);
     for path in [modified, deleted] {
         fixture.remove(&path);
     }

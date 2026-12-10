@@ -8,9 +8,11 @@ use rachi_agent::AgentError;
 use rachi_caps::{CapSet, fs as caps};
 use serde::{Deserialize, Serialize};
 
+use crate::lineage::{self, History, Step};
 use crate::types::{
-    Change, ConfigId, Meta, MountPoint, Result, RollbackOutcome, Settled, SnapKind, Snapshot,
-    SnapshotFs, SnapshotId, Timestamp, Usage, check_meta, unknown_config, unknown_snapshot,
+    Change, ConfigId, Descent, Meta, MountPoint, Result, RollbackOutcome, Settled, SnapKind,
+    Snapshot, SnapshotFs, SnapshotId, Timestamp, Usage, check_meta, unknown_config,
+    unknown_snapshot,
 };
 
 const MODULE: &str = "fs.mem";
@@ -32,6 +34,10 @@ struct Dump {
     snapshots: Vec<(Snapshot, Files)>,
     created: u64,
     rollback_interrupted: bool,
+    /// Every rollback: the configuration, the number of the snapshot it
+    /// went back to, the number of the newest snapshot there was then.
+    #[serde(default)]
+    rollbacks: Vec<(ConfigId, u64, u64)>,
 }
 
 #[derive(Default)]
@@ -42,6 +48,7 @@ struct State {
     transcript: Vec<String>,
     fail_on: Option<String>,
     rollback_interrupted: bool,
+    rollbacks: Vec<(ConfigId, u64, u64)>,
 }
 
 /// Snapshots of file trees in memory: one tree per configuration, written
@@ -127,6 +134,7 @@ impl MemSnapshotFs {
                 .collect(),
             created: state.created,
             rollback_interrupted: state.rollback_interrupted,
+            rollbacks: state.rollbacks.clone(),
         };
         serde_json::to_value(dump).unwrap_or(serde_json::Value::Null)
     }
@@ -154,6 +162,7 @@ impl MemSnapshotFs {
                 .collect();
             state.created = dump.created;
             state.rollback_interrupted = dump.rollback_interrupted;
+            state.rollbacks = dump.rollbacks;
         }
         Ok(restored)
     }
@@ -211,6 +220,12 @@ impl State {
                 .map(|other| other.snapshot.id.clone()),
         }
     }
+}
+
+/// The place of a snapshot among all that were ever taken here: its key is
+/// the count of snapshots when it was taken.
+fn number_of(id: &SnapshotId) -> u64 {
+    id.key().parse().unwrap_or(0)
 }
 
 fn bytes_of(tree: &Tree) -> u64 {
@@ -326,6 +341,10 @@ impl SnapshotFs for MemSnapshotFs {
         let line = format!("rollback {id}");
         state.interrupt(&line)?;
         state.trees.insert(id.config().clone(), tree);
+        let newest = state.created;
+        state
+            .rollbacks
+            .push((id.config().clone(), number_of(id), newest));
         state.transcript.push(line);
         Ok(RollbackOutcome::Applied)
     }
@@ -361,6 +380,35 @@ impl SnapshotFs for MemSnapshotFs {
             free: CAPACITY.saturating_sub(used),
             limit: None,
         })
+    }
+
+    fn descent(&self, config: &ConfigId) -> Result<Descent> {
+        let state = self.state.borrow();
+        state.tree(config)?;
+        let of_config = |stored: &&Stored| stored.snapshot.id.config() == config;
+        let listed: Vec<&SnapshotId> = state
+            .snapshots
+            .iter()
+            .filter(of_config)
+            .map(|stored| &stored.snapshot.id)
+            .collect();
+        let numbers: Vec<u64> = listed.iter().map(|id| number_of(id)).collect();
+        let steps = state
+            .rollbacks
+            .iter()
+            .filter(|(rolled_back, _, _)| rolled_back == config)
+            .map(|(_, to, after)| Step {
+                to: *to,
+                after: *after,
+            })
+            .collect();
+        let answers = lineage::descent(&numbers, &History::Whole(steps));
+        Ok(Descent::new(
+            listed
+                .into_iter()
+                .map(|id| (id.clone(), answers.get(&number_of(id)).copied().flatten()))
+                .collect(),
+        ))
     }
 
     fn settle(&self) -> Result<Settled> {

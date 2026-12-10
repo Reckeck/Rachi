@@ -12,7 +12,7 @@ only; the logic lives in the `rachi-*` crates so that other front ends share it.
 | `rachi tx begin [--who user\|agent\|app] [--description <text>] [--home] [--dry-run]` | opens a transaction (`rachi-tx`) | 0, 1, 2, 3, 5, 6 | yes | a pre snapshot of the root (and of the home directories), then the state file |
 | `rachi tx commit [--dry-run]` | checks the configuration as `rachi config validate` does, then keeps the open transaction | 0, 1, 2, 3, 4, 5 | yes | the post snapshots; removes the state file |
 | `rachi tx rollback [<id>] [--dry-run]` | takes back the open transaction, or a closed one by its id; prints `outcome`: `applied` or `needs_reboot` | 0, 1, 2, 3, 5 | yes | the root (and the home directories) return to the pre snapshot; removes the state file |
-| `rachi tx list` | lists the transactions the snapshots remember and the open one | 0, 1, 2 | no | nothing |
+| `rachi tx list` | lists the transactions the snapshots remember and the open one; `state` is `open`, `committed` (its changes are in the root), `rolled_back` (they are not: rolled back while open, or committed and taken out by a later rollback) or `unknown` (committed once, and the record of the rollbacks cannot tell the rest) | 0, 1, 2 | no | nothing |
 | `rachi config get <key>` | prints a key, a table or a whole file as the layers give it (`rachi-config`) | 0, 1, 2, 4 | no | nothing |
 | `rachi config set <key> <value> [--dry-run]` | sets a key after checking the result | 0, 1, 2 | no | the user's layer |
 | `rachi config validate` | checks the user's layer and the `schema` field of the machine's files | 0, 1, 2, 4 | no | nothing |

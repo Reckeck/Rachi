@@ -444,12 +444,17 @@ fn a_closed_transaction_is_rolled_back_by_its_id_only_while_none_is_open() {
     assert_eq!(error.code().as_u8(), 2);
     assert_eq!(error.details()["id"], unknown.as_str());
 
+    assert_eq!(
+        world.states(),
+        [TxRecordState::Committed, TxRecordState::RolledBack]
+    );
     let rolled_back = tx.rollback(Some(&first.id)).unwrap();
     assert_eq!(rolled_back.outcome, RollbackOutcome::Applied);
     assert_eq!(world.fs.read(&root(), "/conf/file").unwrap(), b"first");
     assert_eq!(
         world.states(),
-        [TxRecordState::Committed, TxRecordState::RolledBack]
+        [TxRecordState::RolledBack, TxRecordState::RolledBack],
+        "the commit of the first transaction is no longer in the root"
     );
 }
 
