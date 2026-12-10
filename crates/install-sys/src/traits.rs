@@ -154,6 +154,13 @@ pub trait Files {
     fn read(&mut self, path: &str) -> Result<Option<Vec<u8>>>;
     /// Creates the parent directories as needed.
     fn write(&mut self, path: &str, content: &[u8], mode: u32) -> Result<()>;
+    /// Puts `content` in the place of the file at `path` so that a machine
+    /// that loses power finds either the old file or the new one, whole:
+    /// the content is written and flushed under another name beside it,
+    /// then renamed over it, and the directory is flushed. For files a
+    /// system cannot start without; `write` leaves an empty file behind
+    /// when it is cut short. Creates the parent directories as needed.
+    fn replace(&mut self, path: &str, content: &[u8], mode: u32) -> Result<()>;
     fn symlink(&mut self, target: &str, link: &str) -> Result<()>;
     fn read_link(&mut self, link: &str) -> Result<Option<String>>;
 }
@@ -162,6 +169,14 @@ pub trait Bootloader {
     /// Puts the boot loader's own files on the boot partition mounted at `boot`.
     fn install_uefi(&mut self, boot: &str) -> Result<()>;
     fn uefi_installed(&mut self, boot: &str) -> Result<bool>;
+    /// Makes `disk` start the boot loader on firmware that reads no file
+    /// system: the loader's last stage as a file on the boot partition
+    /// mounted at `boot`, the first two into the first sector of the disk
+    /// and its BIOS boot partition. Doing it again changes nothing.
+    fn install_bios(&mut self, boot: &str, disk: &str) -> Result<()>;
+    /// Whether the loader's last stage lies at `boot`. What is in the first
+    /// sector is not asked: there is nothing to compare it with.
+    fn bios_installed(&mut self, boot: &str) -> Result<bool>;
     /// Writes the checksum of the configuration that lies at `boot` into
     /// the boot loader there. The loader then refuses any other
     /// configuration, and a signature it carried is no longer valid.

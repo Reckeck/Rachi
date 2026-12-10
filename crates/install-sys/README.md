@@ -10,7 +10,7 @@ platform crate: system paths and tool names live here, not in the steps.
 |---|---|
 | `Probe`, `Disks`, `Crypt`, `Fs`, `Packages`, `Chroot`, `Files`, `Bootloader`, `SecureBoot` | the traits, one per kind of request |
 | `System` | all of them at once: what a step is given |
-| `Real` | the system's own tools: `sfdisk`, `cryptsetup`, `mkfs`, `btrfs`, `mount`, `pacstrap`, `arch-chroot`, `limine`, `b2sum`, and in the target `sbctl` and `openssl`; what they print and what the kernel's files hold is read by `hwprobe` |
+| `Real` | the system's own tools: `sfdisk`, `cryptsetup`, `mkfs`, `btrfs`, `mount`, `pacstrap`, `arch-chroot`, `limine` (`enroll-config`, `bios-install`), `b2sum`, and in the target `sbctl` and `openssl`; what they print and what the kernel's files hold is read by `hwprobe` |
 | `Fake` | a model of a machine that records each changing call as a transcript line |
 | `Swapfile` | a finished swap file as it lies on the disk: its size and where it starts, which is what the kernel resumes from; a file made again starts elsewhere, on `Fake` too |
 | `FirmwareKeys` | what the firmware says about Secure Boot: Setup Mode, and whether it checked signatures at this start |
@@ -24,6 +24,25 @@ them, a closed encrypted container hides what is inside. `fail_on` makes one cho
 which is how an interrupted installation is tested. A failed package installation leaves the
 package manager's lock in the target, as a killed one does. `with_hardware` gives the machine a
 processor and display adapters; without it there are none to install packages for.
+
+## Replacing a file the machine starts from
+
+`Files::write` writes in place: cut short, it leaves a file of the right length and no
+content, and a boot loader that finds such a configuration stops (seen in a VM: one power cut,
+one machine that did not start, and the spare configuration was not read because the first one
+existed). `Files::replace` is for those files: the content goes to `<name>.tmp` beside the
+file, is flushed, renamed over the file, and the directory is flushed. A power cut leaves the
+old file or the new one. A `.tmp` left by an interrupted replacement is overwritten by the
+next one. `Fake` records it as `replace <path> mode=<mode> bytes=<n>`.
+
+## BIOS
+
+`Bootloader::install_bios(boot, disk)` copies the loader's last stage (`limine-bios.sys`) to
+the boot partition with `replace` and runs `limine bios-install <disk>`, which finds the BIOS
+boot partition by its type and writes the first sector of the disk and that partition. Running
+it again is safe. `bios_installed` says only that the file is there: nothing tells whether the
+first sector is the loader's, so a step that needs to know keeps its own marker. `Fake` records
+`bootloader-bios <boot> <disk>`.
 
 ## Secure Boot
 

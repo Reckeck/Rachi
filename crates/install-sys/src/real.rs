@@ -29,6 +29,10 @@ const MOUNT_TABLE: &str = "/proc/self/mountinfo";
 const MAPPER_DIR: &str = "/dev/mapper";
 const LOADER_SOURCE: &str = "/usr/share/limine/BOOTX64.EFI";
 const LOADER_FILE: &str = TargetPaths::LOADER_FILE;
+const BIOS_LOADER_SOURCE: &str = "/usr/share/limine/limine-bios.sys";
+const BIOS_LOADER_FILE: &str = TargetPaths::BIOS_LOADER_FILE;
+/// What a file is called while it is written beside the one it replaces.
+const STAGED_SUFFIX: &str = ".tmp";
 const LOADER_CONFIG: &str = "limine.conf";
 /// The firmware's own variables, each a file: four bytes of attributes, then the value.
 const FIRMWARE_VARIABLES: &str = "/sys/firmware/efi/efivars";
@@ -659,6 +663,40 @@ impl Chroot for Real {
     }
 }
 
+/// Writes `content` under another name beside `path` and flushes it to the
+/// disk. The file at `path` is not touched.
+fn stage(path: &str, content: &[u8], mode: u32) -> Result<PathBuf> {
+    if let Some(parent) = Path::new(path).parent() {
+        fs::create_dir_all(parent).map_err(io_failure("create the directory of", path))?;
+    }
+    let staged = PathBuf::from(format!("{path}{STAGED_SUFFIX}"));
+    let mut file = fs::File::create(&staged).map_err(io_failure("write beside", path))?;
+    file.write_all(content)
+        .map_err(io_failure("write beside", path))?;
+    file.set_permissions(fs::Permissions::from_mode(mode))
+        .map_err(io_failure("set the mode of", path))?;
+    file.sync_all().map_err(io_failure("flush", path))?;
+    Ok(staged)
+}
+
+/// The directory that holds `path`; for a bare name, the one the process
+/// stands in.
+fn directory_of(path: &str) -> &Path {
+    match Path::new(path).parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    }
+}
+
+/// Gives the staged file the name `path` in one step, and flushes the
+/// directory so that the step is on the disk.
+fn put_in_place(staged: &Path, path: &str) -> Result<()> {
+    fs::rename(staged, path).map_err(io_failure("replace", path))?;
+    fs::File::open(directory_of(path))
+        .and_then(|directory| directory.sync_all())
+        .map_err(io_failure("flush the directory of", path))
+}
+
 impl Files for Real {
     fn read(&mut self, path: &str) -> Result<Option<Vec<u8>>> {
         match fs::read(path) {
@@ -682,6 +720,11 @@ impl Files for Real {
         fs::write(path, content).map_err(io_failure("write", path))?;
         fs::set_permissions(path, fs::Permissions::from_mode(mode))
             .map_err(io_failure("set the mode of", path))
+    }
+
+    fn replace(&mut self, path: &str, content: &[u8], mode: u32) -> Result<()> {
+        let staged = stage(path, content, mode)?;
+        put_in_place(&staged, path)
     }
 
     fn symlink(&mut self, target: &str, link: &str) -> Result<()> {
@@ -709,6 +752,16 @@ impl Bootloader for Real {
 
     fn uefi_installed(&mut self, boot: &str) -> Result<bool> {
         Ok(Path::new(&format!("{boot}/{LOADER_FILE}")).exists())
+    }
+
+    fn install_bios(&mut self, boot: &str, disk: &str) -> Result<()> {
+        let stage = fs::read(BIOS_LOADER_SOURCE).map_err(io_failure("read", BIOS_LOADER_SOURCE))?;
+        self.replace(&format!("{boot}/{BIOS_LOADER_FILE}"), &stage, 0o644)?;
+        tool("limine", &["bios-install", disk], None).map(drop)
+    }
+
+    fn bios_installed(&mut self, boot: &str) -> Result<bool> {
+        Ok(Path::new(&format!("{boot}/{BIOS_LOADER_FILE}")).exists())
     }
 
     fn pin_loader_config(&mut self, boot: &str) -> Result<()> {
@@ -1009,6 +1062,70 @@ mod tests {
         area[end - SWAP_SIGNATURE.len()..end].copy_from_slice(SWAP_SIGNATURE);
         fs::write(&path, &area).unwrap();
         assert_eq!(signed_swap_bytes(&path).unwrap(), Some(2 * PAGE_BYTES));
+    }
+
+    #[test]
+    fn a_replaced_file_is_whole_under_another_name_before_it_takes_the_place_of_the_old_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("limine/limine.conf");
+        let path_text = path.to_string_lossy().into_owned();
+        let mut real = Real;
+        real.replace(&path_text, b"old", 0o644).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+
+        let staged = stage(&path_text, b"the new configuration", 0o600).unwrap();
+        assert_ne!(staged, path);
+        assert_eq!(staged.parent(), path.parent());
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        assert_eq!(fs::read(&staged).unwrap(), b"the new configuration");
+
+        put_in_place(&staged, &path_text).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"the new configuration");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(!staged.exists());
+        let left: Vec<_> = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["limine.conf"]);
+    }
+
+    #[test]
+    fn the_directory_flushed_after_a_rename_is_the_one_that_holds_the_file() {
+        assert_eq!(
+            directory_of("/mnt/boot/limine/limine.conf"),
+            Path::new("/mnt/boot/limine")
+        );
+        assert_eq!(directory_of("limine.conf"), Path::new("."));
+        assert_eq!(directory_of("/limine.conf"), Path::new("/"));
+    }
+
+    #[test]
+    fn what_an_interrupted_replacement_left_does_not_stop_the_next_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("limine.conf");
+        let path_text = path.to_string_lossy().into_owned();
+        fs::write(&path, b"old").unwrap();
+        let abandoned = stage(&path_text, b"cut sho", 0o644).unwrap();
+        assert!(abandoned.exists());
+        Real.replace(&path_text, b"new", 0o644).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert!(!abandoned.exists());
+    }
+
+    #[test]
+    fn a_replacement_that_cannot_be_written_says_why_and_leaves_the_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let blocker = directory.path().join("not-a-directory");
+        fs::write(&blocker, b"a file").unwrap();
+        let below = blocker.join("limine.conf").to_string_lossy().into_owned();
+        let error = Real.replace(&below, b"new", 0o644).unwrap_err();
+        assert!(error.operation.contains(&below), "{error}");
+        assert!(!error.message.is_empty(), "{error}");
+        assert_eq!(fs::read(&blocker).unwrap(), b"a file");
     }
 
     #[test]

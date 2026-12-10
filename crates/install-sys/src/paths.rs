@@ -104,6 +104,10 @@ impl TargetPaths {
     /// that is mounted: the one place the firmware looks without being told.
     pub const LOADER_FILE: &str = "EFI/BOOT/BOOTX64.EFI";
 
+    /// The stage of the boot loader that BIOS firmware cannot start itself:
+    /// a file the earlier stages look for on the boot file system.
+    pub const BIOS_LOADER_FILE: &str = "limine-bios.sys";
+
     /// The boot loader's program as a path inside the installed system.
     pub fn loader_file(boot: &str) -> String {
         format!("/{}/{}", boot.trim_matches('/'), Self::LOADER_FILE)

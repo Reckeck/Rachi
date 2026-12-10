@@ -10,6 +10,7 @@ use crate::traits::{
 };
 
 const LOADER_FILE: &str = TargetPaths::LOADER_FILE;
+const BIOS_LOADER_FILE: &str = TargetPaths::BIOS_LOADER_FILE;
 const FRESH_LOADER: &str = "loader";
 const SIGNING_CERTIFICATE: &str = "var/lib/sbctl/keys/db/db.pem";
 const SIGNED_BY: &str = "\nsigned by ";
@@ -645,6 +646,15 @@ impl Files for Fake {
         Ok(())
     }
 
+    fn replace(&mut self, path: &str, content: &[u8], mode: u32) -> Result<()> {
+        self.record(format!(
+            "replace {path} mode={mode:o} bytes={}",
+            content.len()
+        ))?;
+        self.put(path, content, false);
+        Ok(())
+    }
+
     fn symlink(&mut self, target: &str, link: &str) -> Result<()> {
         self.record(format!("symlink {link} -> {target}"))?;
         self.put(link, target.as_bytes(), true);
@@ -672,6 +682,21 @@ impl Bootloader for Fake {
 
     fn uefi_installed(&mut self, boot: &str) -> Result<bool> {
         Ok(self.entry(&format!("{boot}/{LOADER_FILE}")).is_some())
+    }
+
+    fn install_bios(&mut self, boot: &str, disk: &str) -> Result<()> {
+        self.disk(disk)?;
+        self.record(format!("bootloader-bios {boot} {disk}"))?;
+        self.put(
+            &format!("{boot}/{BIOS_LOADER_FILE}"),
+            FRESH_LOADER.as_bytes(),
+            false,
+        );
+        Ok(())
+    }
+
+    fn bios_installed(&mut self, boot: &str) -> Result<bool> {
+        Ok(self.entry(&format!("{boot}/{BIOS_LOADER_FILE}")).is_some())
     }
 
     fn pin_loader_config(&mut self, boot: &str) -> Result<()> {
@@ -946,6 +971,73 @@ mod tests {
         assert_eq!(fake.table(DISK).unwrap(), None);
         fake.write_table(DISK, TABLE).unwrap();
         assert_eq!(fake.transcript().len(), 1);
+    }
+
+    #[test]
+    fn the_bios_loader_goes_to_the_boot_partition_and_the_disk_it_starts_from() {
+        let mut fake =
+            Fake::new(FirmwareKind::Bios, 8 << 30).with_disk(DISK, FakeDisk::new(64 << 30));
+        fake.write_table(DISK, TABLE).unwrap();
+        let boot = fake.partition(DISK, 1).unwrap();
+        fake.mkfs_fat32(&boot, "RACHI_BOOT").unwrap();
+        fake.mount(&boot, "/mnt/boot", "umask=0077").unwrap();
+        assert!(!fake.bios_installed("/mnt/boot").unwrap());
+        fake.clear_transcript();
+
+        assert_eq!(
+            fake.install_bios("/mnt/boot", "/dev/disk/by-id/absent"),
+            Err(SysError::new("disk /dev/disk/by-id/absent", "no such disk"))
+        );
+        fake.fail_on("bootloader-bios");
+        let refused = fake.install_bios("/mnt/boot", DISK).unwrap_err();
+        assert_eq!(
+            refused.operation,
+            format!("bootloader-bios /mnt/boot {DISK}")
+        );
+        assert!(!fake.bios_installed("/mnt/boot").unwrap());
+
+        fake.install_bios("/mnt/boot", DISK).unwrap();
+        fake.install_bios("/mnt/boot", DISK).unwrap();
+        assert!(fake.bios_installed("/mnt/boot").unwrap());
+        assert!(!fake.uefi_installed("/mnt/boot").unwrap());
+        assert_eq!(
+            fake.transcript(),
+            [
+                format!("bootloader-bios /mnt/boot {DISK}"),
+                format!("bootloader-bios /mnt/boot {DISK}"),
+            ]
+        );
+
+        fake.unmount_under("/mnt").unwrap();
+        fake.mkfs_fat32(&boot, "RACHI_BOOT").unwrap();
+        fake.mount(&boot, "/mnt/boot", "umask=0077").unwrap();
+        assert!(!fake.bios_installed("/mnt/boot").unwrap());
+    }
+
+    #[test]
+    fn a_replaced_file_is_the_old_one_until_it_is_the_new_one() {
+        let mut fake = machine();
+        fake.write("/mnt/boot/limine.conf", b"old", 0o644).unwrap();
+        fake.clear_transcript();
+        fake.fail_on("replace /mnt/boot/limine.conf");
+        assert!(
+            fake.replace("/mnt/boot/limine.conf", b"newer", 0o644)
+                .is_err()
+        );
+        assert_eq!(
+            fake.read("/mnt/boot/limine.conf").unwrap().as_deref(),
+            Some(&b"old"[..])
+        );
+        fake.replace("/mnt/boot/limine.conf", b"newer", 0o644)
+            .unwrap();
+        assert_eq!(
+            fake.read("/mnt/boot/limine.conf").unwrap().as_deref(),
+            Some(&b"newer"[..])
+        );
+        assert_eq!(
+            fake.transcript(),
+            ["replace /mnt/boot/limine.conf mode=644 bytes=5"]
+        );
     }
 
     #[test]
