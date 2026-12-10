@@ -5,21 +5,22 @@
 //! workflow builds the image and runs them. They install for real, each on
 //! its own machine: run them one at a time.
 
+mod common;
+
 use std::env;
-use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use rachi_vmtest::Agent;
 use rachi_vmtest::disk_prompt::{self, Answer, PROMPT};
-use rachi_vmtest::{Agent, ExecRequest, Hypervisor, Machine, MachineSpec, machine};
 
-/// The disk passphrase of the test answers; public on purpose.
-const PASSPHRASE: &str = "rachi-test";
-/// The installed system asks three times and then gives the start up.
-const QUESTIONS: usize = 3;
+use common::{
+    INSTALL_LIMIT, QUESTIONS, USER, agent_of, ask, console_tail, firmware_flag, install_command,
+    live_machine, live_machine_of, plant_agent, power_off, reboot_to_prompt, required_path, shell,
+    start_to_prompt, unlock,
+};
+
 const REFUSAL: &str = "Failed to activate with specified passphrase";
-const USER: &str = "rachi";
-const INSTALL_LIMIT: Duration = Duration::from_secs(1500);
 
 /// Starts the installation and kills it once `@recorded@` packages are
 /// recorded in the target and the next one is being unpacked. Succeeds only
@@ -56,132 +57,6 @@ else
 fi
 "#;
 
-fn required_path(variable: &str) -> PathBuf {
-    let value = env::var_os(variable).unwrap_or_else(|| panic!("{variable} is not set"));
-    PathBuf::from(value)
-}
-
-struct Scenario {
-    vm: Box<dyn Machine>,
-    // Dropped after the machine: it holds the disk.
-    _work_dir: tempfile::TempDir,
-}
-
-/// A machine with an empty disk, booted from the live image.
-fn live_machine(name: &str) -> (Scenario, Agent) {
-    live_machine_of(name, |_| {})
-}
-
-/// The same, on a machine that differs from the usual one.
-fn live_machine_of(name: &str, differ: impl FnOnce(&mut MachineSpec)) -> (Scenario, Agent) {
-    let work_dir = match env::var_os("VMTEST_WORK_DIR") {
-        Some(parent) => tempfile::tempdir_in(parent),
-        None => tempfile::tempdir(),
-    }
-    .unwrap();
-    let mut spec = MachineSpec::new(name, work_dir.path());
-    spec.image = Some(required_path("VMTEST_ISO"));
-    spec.disk_gb = 32;
-    spec.qemu.firmware_code = required_path("VMTEST_OVMF_CODE");
-    spec.qemu.firmware_vars = required_path("VMTEST_OVMF_VARS");
-    spec.qemu.no_kvm = env::var_os("VMTEST_NO_KVM").is_some();
-    differ(&mut spec);
-    let mut vm = machine(Hypervisor::Qemu, spec);
-    vm.start().expect("QEMU starts and answers on QMP");
-    let mut agent = agent_of(vm.as_mut(), "the live system");
-    // An installer built from the working copy replaces the image's own, so
-    // that a fix can be tried without building an image around it.
-    if let Some(installer) = env::var_os("VMTEST_INSTALLER") {
-        let binary = std::fs::read(&installer).expect("the installer binary is readable");
-        agent
-            .write_file("/usr/local/bin/rachi-install", &binary, 0o755)
-            .expect("the installer is replaced in the live system");
-    }
-    let scenario = Scenario {
-        vm,
-        _work_dir: work_dir,
-    };
-    (scenario, agent)
-}
-
-fn agent_of(vm: &mut dyn Machine, what: &str) -> Agent {
-    match vm.agent(Duration::from_secs(300)) {
-        Ok(agent) => agent,
-        Err(error) => panic!(
-            "the agent of {what} did not answer: {error}\nconsole tail:\n{}",
-            console_tail(vm)
-        ),
-    }
-}
-
-fn console_tail(vm: &dyn Machine) -> String {
-    let console = vm.console();
-    let lines: Vec<&str> = console.lines().collect();
-    lines[lines.len().saturating_sub(30)..].join("\n")
-}
-
-/// Runs a shell snippet in the guest: its exit code and what it printed.
-fn shell(agent: &mut Agent, script: &str, limit: Duration) -> (Option<i32>, String) {
-    let mut request = ExecRequest::new(&["sh", "-c", script]);
-    request.timeout = limit;
-    let output = agent
-        .exec_with(request)
-        .expect("the agent runs the command");
-    let printed = format!("{}{}", output.stdout_text(), output.stderr_text());
-    (output.exit_code, printed.trim().to_owned())
-}
-
-/// What a snippet printed; it must succeed.
-fn ask(agent: &mut Agent, script: &str) -> String {
-    let (code, printed) = shell(agent, script, Duration::from_secs(60));
-    assert_eq!(code, Some(0), "`{script}` failed:\n{printed}");
-    printed
-}
-
-fn install_command(vm: &dyn Machine) -> String {
-    format!("rachi-test-install {} --yes", vm.guest_disk())
-}
-
-/// The installed system gets the guest agent, so that it can be asked what
-/// happened after it boots. A fixture of the scenarios: the installer knows
-/// nothing of it, and it is done after the installer has finished.
-fn plant_agent(agent: &mut Agent) {
-    ask(
-        agent,
-        &format!(
-            "set -e; \
-             printf '{PASSPHRASE}' | cryptsetup open --key-file - /dev/disk/by-label/RACHI_ROOT fixture; \
-             mkdir -p /mnt/fixture; mount -o subvol=@ /dev/mapper/fixture /mnt/fixture; \
-             install -D -m 0755 /usr/local/bin/rachi-testagent /mnt/fixture/usr/local/bin/rachi-testagent; \
-             cp /etc/systemd/system/rachi-testagent.service /mnt/fixture/etc/systemd/system/; \
-             ln -sf ../rachi-testagent.service \
-                 /mnt/fixture/etc/systemd/system/multi-user.target.wants/rachi-testagent.service; \
-             umount /mnt/fixture; cryptsetup close fixture"
-        ),
-    );
-}
-
-fn wait_for_console(vm: &dyn Machine, what: &str, limit: Duration, seen: impl Fn(&str) -> bool) {
-    let started = Instant::now();
-    while !seen(&vm.console()) {
-        assert!(
-            started.elapsed() < limit,
-            "the console did not show {what} within {limit:?}; its tail:\n{}",
-            console_tail(vm)
-        );
-        sleep(Duration::from_secs(1));
-    }
-}
-
-/// Opens the disk at the prompt; returns how many times the passphrase
-/// was refused on the way.
-fn unlock(vm: &mut dyn Machine, tries: usize) -> usize {
-    match disk_prompt::unlock(vm, PASSPHRASE, tries) {
-        Ok(refused) => refused,
-        Err(error) => panic!("{error}; console tail:\n{}", console_tail(vm)),
-    }
-}
-
 /// How many passphrases the system that is running now has refused.
 fn refusals(agent: &mut Agent) -> usize {
     ask(
@@ -190,41 +65,6 @@ fn refusals(agent: &mut Agent) -> usize {
     )
     .parse()
     .expect("a number of refusals")
-}
-
-/// Powers the live system off, takes the medium out and starts the disk, up
-/// to the passphrase prompt.
-fn reboot_to_prompt(scenario: &mut Scenario, mut live: Agent) {
-    live.poweroff()
-        .expect("the live system acknowledges the power-off");
-    let vm = scenario.vm.as_mut();
-    vm.wait_off(Duration::from_secs(90))
-        .expect("the live system powers off");
-    vm.eject_image().expect("the medium is taken out");
-    start_to_prompt(scenario);
-}
-
-/// Starts the machine from its disk, up to the passphrase prompt. The
-/// console starts empty with the machine.
-fn start_to_prompt(scenario: &mut Scenario) {
-    let vm = scenario.vm.as_mut();
-    vm.start().expect("the machine starts from its disk");
-    wait_for_console(
-        vm,
-        "the passphrase prompt",
-        Duration::from_secs(120),
-        |console| console.contains(PROMPT),
-    );
-}
-
-fn power_off(scenario: &mut Scenario, mut agent: Agent) {
-    agent
-        .poweroff()
-        .expect("the installed system acknowledges the power-off");
-    scenario
-        .vm
-        .wait_off(Duration::from_secs(90))
-        .expect("the installed system powers off");
 }
 
 #[test]
@@ -427,16 +267,6 @@ fn install_hibernate_resume() {
     let failed = ask(&mut agent, "systemctl --failed --no-legend");
     assert!(failed.is_empty(), "failed units:\n{failed}");
     power_off(&mut scenario, agent);
-}
-
-/// A firmware variable that is one byte, as the system reads it.
-fn firmware_flag(agent: &mut Agent, name: &str) -> String {
-    ask(
-        agent,
-        &format!(
-            "od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/{name}-8be4df61-93ca-11d2-aa0d-00e098032b8c | xargs"
-        ),
-    )
 }
 
 /// No TPM here either: binding the disk key to it is for the first start

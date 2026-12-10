@@ -1,0 +1,197 @@
+//! What the scenarios on an installed system share: a machine booted from
+//! the live image, the installation, the guest agent planted in what was
+//! installed, and the way from a power-off to the opened disk.
+//!
+//! Each test binary uses its own part of this.
+#![allow(dead_code)]
+
+use std::env;
+use std::path::PathBuf;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use rachi_vmtest::disk_prompt::{self, PROMPT};
+use rachi_vmtest::{Agent, ExecRequest, Hypervisor, Machine, MachineSpec, machine};
+
+/// The disk passphrase of the test answers; public on purpose.
+pub const PASSPHRASE: &str = "rachi-test";
+/// The installed system asks three times and then gives the start up.
+pub const QUESTIONS: usize = 3;
+pub const USER: &str = "rachi";
+pub const INSTALL_LIMIT: Duration = Duration::from_secs(1500);
+
+pub fn required_path(variable: &str) -> PathBuf {
+    let value = env::var_os(variable).unwrap_or_else(|| panic!("{variable} is not set"));
+    PathBuf::from(value)
+}
+
+pub struct Scenario {
+    pub vm: Box<dyn Machine>,
+    // Dropped after the machine: it holds the disk.
+    _work_dir: tempfile::TempDir,
+}
+
+/// A machine with an empty disk, booted from the live image.
+pub fn live_machine(name: &str) -> (Scenario, Agent) {
+    live_machine_of(name, |_| {})
+}
+
+/// The same, on a machine that differs from the usual one.
+pub fn live_machine_of(name: &str, differ: impl FnOnce(&mut MachineSpec)) -> (Scenario, Agent) {
+    let work_dir = match env::var_os("VMTEST_WORK_DIR") {
+        Some(parent) => tempfile::tempdir_in(parent),
+        None => tempfile::tempdir(),
+    }
+    .unwrap();
+    let mut spec = MachineSpec::new(name, work_dir.path());
+    spec.image = Some(required_path("VMTEST_ISO"));
+    spec.disk_gb = 32;
+    spec.qemu.firmware_code = required_path("VMTEST_OVMF_CODE");
+    spec.qemu.firmware_vars = required_path("VMTEST_OVMF_VARS");
+    spec.qemu.no_kvm = env::var_os("VMTEST_NO_KVM").is_some();
+    differ(&mut spec);
+    let mut vm = machine(Hypervisor::Qemu, spec);
+    vm.start().expect("QEMU starts and answers on QMP");
+    let mut agent = agent_of(vm.as_mut(), "the live system");
+    // An installer built from the working copy replaces the image's own, so
+    // that a fix can be tried without building an image around it.
+    if let Some(installer) = env::var_os("VMTEST_INSTALLER") {
+        let binary = std::fs::read(&installer).expect("the installer binary is readable");
+        agent
+            .write_file("/usr/local/bin/rachi-install", &binary, 0o755)
+            .expect("the installer is replaced in the live system");
+    }
+    let scenario = Scenario {
+        vm,
+        _work_dir: work_dir,
+    };
+    (scenario, agent)
+}
+
+pub fn agent_of(vm: &mut dyn Machine, what: &str) -> Agent {
+    match vm.agent(Duration::from_secs(300)) {
+        Ok(agent) => agent,
+        Err(error) => panic!(
+            "the agent of {what} did not answer: {error}\nconsole tail:\n{}",
+            console_tail(vm)
+        ),
+    }
+}
+
+pub fn console_tail(vm: &dyn Machine) -> String {
+    let console = vm.console();
+    let lines: Vec<&str> = console.lines().collect();
+    lines[lines.len().saturating_sub(30)..].join("\n")
+}
+
+/// Runs a shell snippet in the guest: its exit code and what it printed.
+pub fn shell(agent: &mut Agent, script: &str, limit: Duration) -> (Option<i32>, String) {
+    let mut request = ExecRequest::new(&["sh", "-c", script]);
+    request.timeout = limit;
+    let output = agent
+        .exec_with(request)
+        .expect("the agent runs the command");
+    let printed = format!("{}{}", output.stdout_text(), output.stderr_text());
+    (output.exit_code, printed.trim().to_owned())
+}
+
+/// What a snippet printed; it must succeed.
+pub fn ask(agent: &mut Agent, script: &str) -> String {
+    let (code, printed) = shell(agent, script, Duration::from_secs(60));
+    assert_eq!(code, Some(0), "`{script}` failed:\n{printed}");
+    printed
+}
+
+pub fn install_command(vm: &dyn Machine) -> String {
+    format!("rachi-test-install {} --yes", vm.guest_disk())
+}
+
+/// The installed system gets the guest agent, so that it can be asked what
+/// happened after it boots. A fixture of the scenarios: the installer knows
+/// nothing of it, and it is done after the installer has finished.
+pub fn plant_agent(agent: &mut Agent) {
+    ask(
+        agent,
+        &format!(
+            "set -e; \
+             printf '{PASSPHRASE}' | cryptsetup open --key-file - /dev/disk/by-label/RACHI_ROOT fixture; \
+             mkdir -p /mnt/fixture; mount -o subvol=@ /dev/mapper/fixture /mnt/fixture; \
+             install -D -m 0755 /usr/local/bin/rachi-testagent /mnt/fixture/usr/local/bin/rachi-testagent; \
+             cp /etc/systemd/system/rachi-testagent.service /mnt/fixture/etc/systemd/system/; \
+             ln -sf ../rachi-testagent.service \
+                 /mnt/fixture/etc/systemd/system/multi-user.target.wants/rachi-testagent.service; \
+             umount /mnt/fixture; cryptsetup close fixture"
+        ),
+    );
+}
+
+pub fn wait_for_console(
+    vm: &dyn Machine,
+    what: &str,
+    limit: Duration,
+    seen: impl Fn(&str) -> bool,
+) {
+    let started = Instant::now();
+    while !seen(&vm.console()) {
+        assert!(
+            started.elapsed() < limit,
+            "the console did not show {what} within {limit:?}; its tail:\n{}",
+            console_tail(vm)
+        );
+        sleep(Duration::from_secs(1));
+    }
+}
+
+/// Opens the disk at the prompt; returns how many times the passphrase
+/// was refused on the way.
+pub fn unlock(vm: &mut dyn Machine, tries: usize) -> usize {
+    match disk_prompt::unlock(vm, PASSPHRASE, tries) {
+        Ok(refused) => refused,
+        Err(error) => panic!("{error}; console tail:\n{}", console_tail(vm)),
+    }
+}
+
+/// Powers the live system off, takes the medium out and starts the disk, up
+/// to the passphrase prompt.
+pub fn reboot_to_prompt(scenario: &mut Scenario, mut live: Agent) {
+    live.poweroff()
+        .expect("the live system acknowledges the power-off");
+    let vm = scenario.vm.as_mut();
+    vm.wait_off(Duration::from_secs(90))
+        .expect("the live system powers off");
+    vm.eject_image().expect("the medium is taken out");
+    start_to_prompt(scenario);
+}
+
+/// Starts the machine from its disk, up to the passphrase prompt. The
+/// console starts empty with the machine.
+pub fn start_to_prompt(scenario: &mut Scenario) {
+    let vm = scenario.vm.as_mut();
+    vm.start().expect("the machine starts from its disk");
+    wait_for_console(
+        vm,
+        "the passphrase prompt",
+        Duration::from_secs(120),
+        |console| console.contains(PROMPT),
+    );
+}
+
+pub fn power_off(scenario: &mut Scenario, mut agent: Agent) {
+    agent
+        .poweroff()
+        .expect("the installed system acknowledges the power-off");
+    scenario
+        .vm
+        .wait_off(Duration::from_secs(90))
+        .expect("the installed system powers off");
+}
+
+/// A firmware variable that is one byte, as the system reads it.
+pub fn firmware_flag(agent: &mut Agent, name: &str) -> String {
+    ask(
+        agent,
+        &format!(
+            "od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/{name}-8be4df61-93ca-11d2-aa0d-00e098032b8c | xargs"
+        ),
+    )
+}
