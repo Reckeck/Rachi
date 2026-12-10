@@ -175,7 +175,7 @@ fn main() -> ExitCode {
     let environment = cli.environment();
     let code = match &cli.command {
         Command::State => emit(state::run(&environment), json),
-        Command::Doctor(arguments) => emit(doctor::run(arguments), json),
+        Command::Doctor(arguments) => emit(doctor::run(arguments, &environment), json),
         Command::Tx { command } => emit(tx::run(command, &environment), json),
         Command::Config { command } => emit(config::run(command, &environment), json),
         Command::Schema { name } => match schema(*name) {

@@ -10,7 +10,8 @@ only; the logic lives in the `rachi-*` crates so that other front ends share it.
 | `rachi state` | describes the system: versions, hardware, how it was installed, the root, failed units (`rachi-state`) | works; only reads, needs no privileges |
 | `rachi schema errors` | prints the exit codes and every error id with the fields of its `details` | works |
 | `rachi schema state` | prints the JSON Schema of `rachi state --json` | works |
-| `rachi doctor [--fix]` | checks the system's health and applies the safe fixes | answers `module.deferred` (exit code 6) |
+| `rachi doctor` | runs the checks of `rachi-doctor` and prints the findings, the worst first; exit code 4 when one is a warning or worse, 0 when there are none or only `info` | works; only reads |
+| `rachi doctor --fix` | also applies the repairs marked automatic (an interrupted rollback is settled, a decided commit is completed) and lists under `fixed` what is gone afterwards | works; needs root (`auth.required`, 3); `--fix --dry-run` repairs nothing and prints what `rachi doctor` prints: a finding's `fix.auto` says what would be repaired |
 | `rachi tx begin [--who user\|agent\|app] [--description <text>] [--home]` | opens a transaction: a pre snapshot of the root (and of the home directories), then the state file (`rachi-tx`) | works; needs root |
 | `rachi tx commit` | checks the configuration (`rachi config validate`: findings refuse with `config.invalid`, 4, and the transaction stays open), takes the post snapshots, closes the transaction | works; needs root |
 | `rachi tx rollback [<id>]` | takes back the open transaction, or a closed one by its id; prints `outcome`: `applied` or `needs_reboot` | works in the model; on btrfs the rollback of the root answers `module.deferred` (6) until it is written in `rachi-snap` |
@@ -22,7 +23,7 @@ only; the logic lives in the `rachi-*` crates so that other front ends share it.
 | `rachi config diff` | lists where the user's layer differs from the defaults; exit code 4 when it does | works |
 | `rachi schema config` | prints the schema of every configuration file and of each `config` command's output | works |
 | `rachi schema tx` | prints the schema of the state file and of each `tx` command's output | works |
-| `rachi schema doctor` | prints a JSON Schema | answers `module.deferred` |
+| `rachi schema doctor` | prints the JSON Schema of the doctor's report | works |
 
 All take `--json`; the changing ones take `--dry-run`.
 
@@ -59,9 +60,9 @@ flag. The user's layer follows `XDG_CONFIG_HOME`, which the tests point into the
 Commands the state asks of the system (`findmnt`, `systemctl`, `lspci`) are still the host's
 own, so the tests assert on what comes from files and only compare the rest.
 
-`--root` moves files only. `rachi tx` would still ask the machine's own snapshot tool, so with
-`--root` it also wants the second hidden flag of a debug build, `--fs mem` (`src/sandbox.rs`),
-and refuses with `input.invalid` without it:
+`--root` moves files only. `rachi tx` and `rachi doctor` would still ask the machine's own
+snapshot tool and services, so with `--root` they also want the second hidden flag of a debug
+build, `--fs mem` (`src/sandbox.rs`), and refuse with `input.invalid` without it:
 
 - snapshots are `MemSnapshotFs`, kept between two runs in `<root>/sandbox/snapshots.json`;
 - no command of the machine is run: a reading command is answered with the content of
@@ -70,7 +71,8 @@ and refuses with `input.invalid` without it:
 - `--euid <uid>` (needs `--fs`) is the uid the permission checks see.
 
 `tests/common` builds such a system; `tests/tx.rs` runs the full circle on it, the refusals,
-`--dry-run`, and eight `tx begin` at once of which exactly one may win.
+`--dry-run`, and eight `tx begin` at once of which exactly one may win; `tests/doctor.rs` the
+clean system, a transaction left open by another boot, and the two repairs of `--fix`.
 
 ## Check
 
@@ -78,5 +80,6 @@ and refuses with `input.invalid` without it:
 cargo test -p rachi
 ```
 
-The snapshots of `schema errors`, `schema state`, `schema config` and `schema tx` are in `tests/snapshots`:
+The snapshots of `schema errors`, `schema state`, `schema config`, `schema tx` and `schema
+doctor` are in `tests/snapshots`:
 a renamed or lost id or field shows up in review.

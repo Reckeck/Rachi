@@ -1,12 +1,12 @@
 //! `rachi doctor`: checks of the system's health and, on request, their fixes.
 
 use clap::Args;
-use rachi_agent::{AgentError, DryRunFlag, Report};
+use rachi_agent::{AgentError, DryRunFlag, Report, ids};
+use rachi_doctor::{Context, DoctorReport, Finding};
+use serde::Serialize;
 use serde_json::Value;
 
-use crate::errors::deferred;
-
-const MODULE: &str = "rachi.doctor";
+use crate::Environment;
 
 #[derive(Args)]
 pub struct Arguments {
@@ -17,10 +17,62 @@ pub struct Arguments {
     pub dry_run: DryRunFlag,
 }
 
-pub fn run(_arguments: &Arguments) -> Result<Report<Value>, AgentError> {
-    Err(deferred(MODULE))
+fn word(value: impl Serialize) -> String {
+    match serde_json::to_value(value) {
+        Ok(Value::String(text)) => text,
+        Ok(other) => other.to_string(),
+        Err(_) => String::new(),
+    }
+}
+
+fn finding_lines(label: &str, finding: &Finding, lines: &mut Vec<String>) {
+    lines.push(format!("{label}  {}  {}", finding.id, finding.evidence));
+    if let Some(fix) = &finding.fix {
+        lines.push(format!("    {}", fix.hint));
+        if let Some(command) = &fix.command {
+            lines.push(format!("    $ {command}"));
+        }
+    }
+}
+
+fn render(report: &DoctorReport) -> String {
+    let mut lines = Vec::new();
+    for finding in &report.fixed {
+        lines.push(format!("fixed  {}  {}", finding.id, finding.evidence));
+    }
+    for finding in &report.findings {
+        finding_lines(&word(finding.severity), finding, &mut lines);
+    }
+    lines.push(format!(
+        "{} critical, {} warnings, {} info",
+        report.summary.critical, report.summary.warning, report.summary.info
+    ));
+    lines.join("\n")
+}
+
+pub fn run(
+    arguments: &Arguments,
+    environment: &Environment,
+) -> Result<Report<DoctorReport>, AgentError> {
+    let snapshots = environment.snapshots()?;
+    let mut host = environment.host()?;
+    let repair = arguments.fix && !arguments.dry_run.dry_run;
+    if repair && host.effective_uid() != 0 {
+        return Err(
+            AgentError::new(ids::AUTH_REQUIRED, "repairing the system needs root")
+                .detail("action", "repair the system"),
+        );
+    }
+    let mut context = Context::new(&mut *host, &environment.system, &*snapshots);
+    let report = rachi_doctor::run(&rachi_doctor::checks::all(), &mut context, repair);
+    let text = render(&report);
+    if report.has_problems() {
+        Ok(Report::problems(report, text))
+    } else {
+        Ok(Report::ok(report, text))
+    }
 }
 
 pub fn schema() -> Result<Value, AgentError> {
-    Err(deferred(MODULE))
+    Ok(rachi_doctor::schema())
 }
