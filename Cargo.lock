@@ -621,7 +621,6 @@ version = "0.0.0"
 dependencies = [
  "insta",
  "rachi-agent",
- "rachi-config",
  "rachi-host",
  "rachi-paths",
  "rachi-snap",
@@ -629,7 +628,6 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
