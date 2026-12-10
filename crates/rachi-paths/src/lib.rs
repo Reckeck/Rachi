@@ -78,6 +78,49 @@ impl SystemPaths {
     pub fn runtime_dir(&self) -> PathBuf {
         self.root.join("run/rachi")
     }
+
+    /// The open transaction; no file means no transaction.
+    pub fn tx_state_file(&self) -> PathBuf {
+        self.state_dir().join("tx").join("current.json")
+    }
+
+    /// What the last rollback of the root did. It lies in the root that was
+    /// rolled back to, so it also tells an interrupted rollback from a
+    /// finished one.
+    pub fn rollback_record(&self) -> PathBuf {
+        self.state_dir().join("rollback.json")
+    }
+
+    /// Present while the system is booted from a snapshot: changes are refused.
+    pub fn snapboot_flag(&self) -> PathBuf {
+        self.runtime_dir().join("snapboot")
+    }
+
+    /// Present from a rollback of the root until the reboot that completes it.
+    pub fn reboot_flag(&self) -> PathBuf {
+        self.runtime_dir().join("reboot-pending")
+    }
+
+    /// Where the top level of the root file system is mounted while its
+    /// subvolumes are rearranged.
+    pub fn top_level_mount(&self) -> PathBuf {
+        self.runtime_dir().join("top-level")
+    }
+
+    /// The boot partition, where the kernel images are.
+    pub fn boot_dir(&self) -> PathBuf {
+        self.root.join("boot")
+    }
+
+    /// Where the snapshots of the root are reachable.
+    pub fn snapshots_dir(&self) -> PathBuf {
+        self.root.join(".snapshots")
+    }
+
+    /// Name and version of the distribution.
+    pub fn os_release(&self) -> PathBuf {
+        self.root.join("etc/os-release")
+    }
 }
 
 /// Per-user locations, resolved from the XDG variables with the standard
@@ -121,6 +164,12 @@ impl UserPaths {
     /// The user's configuration layer.
     pub fn config_dir(&self) -> PathBuf {
         self.config_home.join("rachi")
+    }
+
+    /// One of rachi's own configuration files in the user's layer, by its
+    /// name without the extension: `snapshots` is `snapshots.toml`.
+    pub fn config_file(&self, name: &str) -> PathBuf {
+        self.config_dir().join(format!("{name}.toml"))
     }
 
     /// The link to the shipped defaults inside the user's configuration.
@@ -177,6 +226,46 @@ mod tests {
         assert_eq!(
             SystemPaths::default().defaults_dir(),
             Path::new("/usr/share/rachi/defaults")
+        );
+    }
+
+    #[test]
+    fn transaction_and_rollback_files_follow_the_root() {
+        let root = env::temp_dir().join("rachi-paths-test-root");
+        let system = SystemPaths::new(&root);
+        assert_eq!(
+            system.tx_state_file(),
+            root.join("var/lib/rachi/tx/current.json")
+        );
+        assert_eq!(
+            system.rollback_record(),
+            root.join("var/lib/rachi/rollback.json")
+        );
+        assert_eq!(system.snapboot_flag(), root.join("run/rachi/snapboot"));
+        assert_eq!(system.reboot_flag(), root.join("run/rachi/reboot-pending"));
+        assert_eq!(system.top_level_mount(), root.join("run/rachi/top-level"));
+        assert_eq!(system.boot_dir(), root.join("boot"));
+        assert_eq!(system.snapshots_dir(), root.join(".snapshots"));
+        assert_eq!(system.os_release(), root.join("etc/os-release"));
+    }
+
+    #[test]
+    fn the_running_system_has_the_documented_paths() {
+        let system = SystemPaths::default();
+        assert_eq!(
+            system.tx_state_file(),
+            Path::new("/var/lib/rachi/tx/current.json")
+        );
+        assert_eq!(system.snapboot_flag(), Path::new("/run/rachi/snapboot"));
+        assert_eq!(system.snapshots_dir(), Path::new("/.snapshots"));
+    }
+
+    #[test]
+    fn a_user_configuration_file_is_named_after_its_subject() {
+        let user = UserPaths::from_lookup(lookup(&[("HOME", "/home/test")])).unwrap();
+        assert_eq!(
+            user.config_file("snapshots"),
+            Path::new("/home/test/.config/rachi/snapshots.toml")
         );
     }
 
