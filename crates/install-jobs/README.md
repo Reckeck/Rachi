@@ -22,12 +22,25 @@ steps whose `check` says "not done".
 
 The steps do not ask which firmware the machine has. The steps that depend on how it starts
 carry a `BootScheme` and work with the `BootLayout` of `rachi-boot`; paths on the boot partition
-come from `TargetPaths` with that layout. What they write today is what a machine with a
-unified kernel image starts from. A plan for a machine without one (`boot.uki` missing from the
-layout's capabilities, which is BIOS) is refused by its first such step, `bootloader`, before
-anything of it is written; `install-plan` does not hand out such a plan either. `secureboot`
-with `absent` firmware access does nothing and leaves no note: there is nothing the user could
-change.
+come from `TargetPaths` with that layout. What differs is decided by what the plan put into the
+step:
+
+| Step | The plan says | The step |
+|---|---|---|
+| `bootloader` | no `disk` | copies the loader the firmware finds as a file and writes its configuration |
+| `bootloader` | a `disk` | `install_bios`: the loader's last stage on the boot partition, the first stages in the first sector of that disk; then its marker. No configuration: the menu names the initramfs and carries the command line, and `initramfs` makes both |
+| `initramfs` | no `loader_config` | makes the measurement policy keys, writes the command line where the image builder reads it, builds the unified image |
+| `initramfs` | a `loader_config` (the menu) | writes the preset that builds the initramfs alone, builds it, then puts the command line into the menu and the menu in place, twice: the file the loader reads and its spare |
+| `secureboot` | `absent` | nothing, and no note: there is nothing the user could change |
+
+The command line is put together by one function for both: the encrypted container, the root,
+and `resume=` with the offset of the swap file that is on the disk.
+
+The menu and its spare are written with `Files::replace`, so each is the old file or the new one
+whenever the power goes, and only after the kernel and the initramfs they name are on the boot
+partition with something in them. If one of the two is missing the step fails and says which,
+and writes no menu. The kernel is not this step's to make: the package `linux` puts it on the
+boot partition, which is mounted when the packages are installed.
 
 ## How a step knows it is done
 
@@ -37,10 +50,10 @@ change.
 | `format` | the boot partition is FAT32 with its label, and the container has its label, which is set last |
 | `mount` | every planned mount is in the mount table |
 | `fstab`, `crypttab`, `keyboard`, `session`, `finish` | the file has exactly the content the step would write |
-| `bootloader` | the loader is on the boot file system and its configuration has exactly the planned content |
+| `bootloader` | the loader is on the boot file system and its configuration has exactly the planned content. With a `disk`: its marker, the loader's last stage on the boot partition with something in it, and a first sector of the disk that starts something |
 | `hwdrivers` | nothing to install, or its marker |
 | `swapfile` | a finished swap file of the planned size is at its path |
-| `initramfs` | its marker, the command line file and the image settings have exactly the content the step would write now, and the public key of the measurement policy is whole |
+| `initramfs` | its marker, the command line file and the image settings have exactly the content the step would write now, and the public key of the measurement policy is whole. With a menu: its marker, the kernel and the initramfs are there and not empty, and the menu and its spare have exactly the content the step would write now |
 | `secureboot` | the signing keys are there, the loader carries the checksum of its configuration and a signature, the image carries a signature, and the firmware's platform key is this machine's; on firmware that was not in Setup Mode there is nothing to do |
 | `unpack`, `locale`, `users`, `services`, `snapper` | a marker in the target holding the step's parameters, written after the programs ran |
 
@@ -66,7 +79,12 @@ another size. `initramfs` asks the disk where that file starts and writes
 image. Nothing remembers the offset between the two: a file made again starts elsewhere, the
 command line on the disk no longer matches, and `initramfs` is not done until the image is
 built again. So an installation interrupted anywhere ends with the offset of the file that is
-on the disk.
+on the disk. Where the command line is in the menu, the same holds for the menu: it no longer
+has the content the step would write, so the step runs again.
+
+A step with a menu that is run again builds the initramfs again in place, also when a menu
+from the earlier run already names it. That is an installation in progress, not a system in
+use: nothing starts from the disk until the walk is over.
 
 `initramfs` makes the key pair of the measurement policy (PCR 11) before it builds the image
 and names it in `/etc/kernel/uki.conf`, so every image built on the machine, now and after a

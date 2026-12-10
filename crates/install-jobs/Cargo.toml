@@ -12,7 +12,6 @@ install-model = { workspace = true }
 install-plan = { workspace = true }
 install-sys = { workspace = true }
 rachi-boot = { workspace = true }
-rachi-caps = { workspace = true }
 serde_json = "1.0.154"
 
 [lints]

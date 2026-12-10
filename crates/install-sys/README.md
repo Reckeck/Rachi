@@ -22,7 +22,10 @@ platform crate: system paths and tool names live here, not in the steps.
 Files belong to the file system they were written to: unmounting hides them, formatting loses
 them, a closed encrypted container hides what is inside. `fail_on` makes one chosen call fail,
 which is how an interrupted installation is tested. A failed package installation leaves the
-package manager's lock in the target, as a killed one does. `with_hardware` gives the machine a
+package manager's lock in the target, as a killed one does. Installing the package `linux` puts
+a kernel at `boot/vmlinuz-linux` of the target, where the package's own script puts it: on the
+boot partition when that is mounted at `boot`. `lose(path)` takes a file away, for the tests of
+what a step makes of a missing one. `with_hardware` gives the machine a
 processor and display adapters; without it there are none to install packages for.
 
 ## Replacing a file the machine starts from
@@ -40,9 +43,12 @@ next one. `Fake` records it as `replace <path> mode=<mode> bytes=<n>`.
 `Bootloader::install_bios(boot, disk)` copies the loader's last stage (`limine-bios.sys`) to
 the boot partition with `replace` and runs `limine bios-install <disk>`, which finds the BIOS
 boot partition by its type and writes the first sector of the disk and that partition. Running
-it again is safe. `bios_installed` says only that the file is there: nothing tells whether the
-first sector is the loader's, so a step that needs to know keeps its own marker. `Fake` records
-`bootloader-bios <boot> <disk>`.
+it again is safe. `bios_installed(boot, disk)` says that the file is there with something in
+it and that the first 440 bytes of the disk, the part the firmware runs, are not all zero.
+Whose program that is cannot be told (the package ships nothing to compare it with), so a step
+that needs to know keeps its own marker as well. `Fake` records `bootloader-bios <boot> <disk>`;
+a new partition table blanks its first sector, and `blank_first_sector` does the same for a
+test.
 
 ## Secure Boot
 

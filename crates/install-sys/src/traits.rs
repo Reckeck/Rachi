@@ -174,9 +174,11 @@ pub trait Bootloader {
     /// mounted at `boot`, the first two into the first sector of the disk
     /// and its BIOS boot partition. Doing it again changes nothing.
     fn install_bios(&mut self, boot: &str, disk: &str) -> Result<()>;
-    /// Whether the loader's last stage lies at `boot`. What is in the first
-    /// sector is not asked: there is nothing to compare it with.
-    fn bios_installed(&mut self, boot: &str) -> Result<bool>;
+    /// Whether the loader's last stage lies at `boot` with something in it,
+    /// and the first sector of `disk` holds a program the firmware can
+    /// start. Whose program that is cannot be told: there is nothing to
+    /// compare it with, so a step that has to know keeps its own marker.
+    fn bios_installed(&mut self, boot: &str, disk: &str) -> Result<bool>;
     /// Writes the checksum of the configuration that lies at `boot` into
     /// the boot loader there. The loader then refuses any other
     /// configuration, and a signature it carried is no longer valid.

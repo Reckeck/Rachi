@@ -19,6 +19,11 @@ const IMAGE_PRESET: &str = "etc/mkinitcpio.d/linux.preset";
 /// What a preset can build, the unified image first: a preset that names
 /// one builds nothing else that is kept.
 const IMAGE_SETTINGS: [&str; 2] = ["default_uki=", "default_image="];
+/// The package whose install script puts the kernel where the boot loader
+/// or the image builder finds it.
+const KERNEL_PACKAGE: &str = "linux";
+const KERNEL_FILE: &str = "boot/vmlinuz-linux";
+const FRESH_KERNEL: &[u8] = b"kernel";
 /// What stands in for key material: the fake machine has none.
 const PRIVATE_KEY_STAND_IN: &[u8] = b"not a key";
 const PUBLIC_KEY_STAND_IN: &[u8] =
@@ -34,6 +39,8 @@ pub struct FakeDisk {
     pub size: u64,
     pub rotational: bool,
     table: Option<String>,
+    /// The first sector holds a program the firmware can start.
+    boot_code: bool,
 }
 
 impl FakeDisk {
@@ -42,6 +49,7 @@ impl FakeDisk {
             size,
             rotational: false,
             table: None,
+            boot_code: false,
         }
     }
 }
@@ -158,6 +166,19 @@ impl Fake {
     /// `prefix` fail instead of happening. One failure, then back to normal.
     pub fn fail_on(&mut self, prefix: &str) {
         self.fail_on = Some(prefix.to_owned());
+    }
+
+    /// The file at `path` is gone, as after a file system lost it.
+    pub fn lose(&mut self, path: &str) {
+        self.files.remove(path);
+    }
+
+    /// The first sector of `disk` no longer starts anything, as after
+    /// another tool wrote over it.
+    pub fn blank_first_sector(&mut self, disk: &str) {
+        if let Some(disk) = self.disks.get_mut(disk) {
+            disk.boot_code = false;
+        }
     }
 
     /// What programs run in the installed system do to the fake machine and
@@ -389,7 +410,9 @@ impl Disks for Fake {
                 },
             );
         }
-        self.disks.get_mut(disk).expect("checked above").table = Some(script.to_owned());
+        let written = self.disks.get_mut(disk).expect("checked above");
+        written.table = Some(script.to_owned());
+        written.boot_code = false;
         Ok(())
     }
 
@@ -607,6 +630,9 @@ impl Packages for Fake {
             packages.join(" ")
         ))?;
         self.files.remove(&lock);
+        if packages.iter().any(|package| package == KERNEL_PACKAGE) {
+            self.put(&TargetPaths::new(root).at(KERNEL_FILE), FRESH_KERNEL, false);
+        }
         Ok(())
     }
 
@@ -695,11 +721,15 @@ impl Bootloader for Fake {
             FRESH_LOADER.as_bytes(),
             false,
         );
+        self.disks.get_mut(disk).expect("checked above").boot_code = true;
         Ok(())
     }
 
-    fn bios_installed(&mut self, boot: &str) -> Result<bool> {
-        Ok(self.entry(&format!("{boot}/{BIOS_LOADER_FILE}")).is_some())
+    fn bios_installed(&mut self, boot: &str, disk: &str) -> Result<bool> {
+        let stage_there = self
+            .entry(&format!("{boot}/{BIOS_LOADER_FILE}"))
+            .is_some_and(|stage| !stage.content.is_empty());
+        Ok(stage_there && self.disk(disk)?.boot_code)
     }
 
     fn pin_loader_config(&mut self, boot: &str) -> Result<()> {
@@ -984,7 +1014,7 @@ mod tests {
         let boot = fake.partition(DISK, 1).unwrap();
         fake.mkfs_fat32(&boot, "RACHI_BOOT").unwrap();
         fake.mount(&boot, "/mnt/boot", "umask=0077").unwrap();
-        assert!(!fake.bios_installed("/mnt/boot").unwrap());
+        assert!(!fake.bios_installed("/mnt/boot", DISK).unwrap());
         fake.clear_transcript();
 
         assert_eq!(
@@ -997,11 +1027,11 @@ mod tests {
             refused.operation,
             format!("bootloader-bios /mnt/boot {DISK}")
         );
-        assert!(!fake.bios_installed("/mnt/boot").unwrap());
+        assert!(!fake.bios_installed("/mnt/boot", DISK).unwrap());
 
         fake.install_bios("/mnt/boot", DISK).unwrap();
         fake.install_bios("/mnt/boot", DISK).unwrap();
-        assert!(fake.bios_installed("/mnt/boot").unwrap());
+        assert!(fake.bios_installed("/mnt/boot", DISK).unwrap());
         assert!(!fake.uefi_installed("/mnt/boot").unwrap());
         assert_eq!(
             fake.transcript(),
@@ -1014,7 +1044,50 @@ mod tests {
         fake.unmount_under("/mnt").unwrap();
         fake.mkfs_fat32(&boot, "RACHI_BOOT").unwrap();
         fake.mount(&boot, "/mnt/boot", "umask=0077").unwrap();
-        assert!(!fake.bios_installed("/mnt/boot").unwrap());
+        assert!(!fake.bios_installed("/mnt/boot", DISK).unwrap());
+    }
+
+    #[test]
+    fn the_bios_loader_is_there_only_with_its_file_and_the_first_sector() {
+        let mut fake =
+            Fake::new(FirmwareKind::Bios, 8 << 30).with_disk(DISK, FakeDisk::new(64 << 30));
+        fake.write_table(DISK, TABLE).unwrap();
+        let boot = fake.partition(DISK, 1).unwrap();
+        fake.mkfs_fat32(&boot, "RACHI_BOOT").unwrap();
+        fake.mount(&boot, "/mnt/boot", "umask=0077").unwrap();
+        fake.install_bios("/mnt/boot", DISK).unwrap();
+        assert!(fake.bios_installed("/mnt/boot", DISK).unwrap());
+
+        fake.blank_first_sector(DISK);
+        assert!(!fake.bios_installed("/mnt/boot", DISK).unwrap());
+        fake.install_bios("/mnt/boot", DISK).unwrap();
+
+        fake.write("/mnt/boot/limine-bios.sys", b"", 0o644).unwrap();
+        assert!(!fake.bios_installed("/mnt/boot", DISK).unwrap());
+        fake.install_bios("/mnt/boot", DISK).unwrap();
+
+        fake.lose("/mnt/boot/limine-bios.sys");
+        assert!(!fake.bios_installed("/mnt/boot", DISK).unwrap());
+        fake.install_bios("/mnt/boot", DISK).unwrap();
+        assert!(fake.bios_installed("/mnt/boot", DISK).unwrap());
+
+        // A new partition table is written over the first sector.
+        fake.unmount_under("/mnt").unwrap();
+        fake.write_table(DISK, TABLE).unwrap();
+        assert!(!fake.bios_installed("/mnt/boot", DISK).unwrap());
+    }
+
+    #[test]
+    fn the_kernel_package_puts_the_kernel_under_boot_of_the_target() {
+        let mut fake = machine();
+        let mapped = encrypted_btrfs(&mut fake);
+        fake.mount(&mapped, "/mnt", "subvol=@").unwrap();
+        fake.install("/mnt", "/live/repo", &["base".to_owned()])
+            .unwrap();
+        assert_eq!(fake.read("/mnt/boot/vmlinuz-linux").unwrap(), None);
+        fake.install("/mnt", "/live/repo", &["linux".to_owned()])
+            .unwrap();
+        assert!(fake.read("/mnt/boot/vmlinuz-linux").unwrap().is_some());
     }
 
     #[test]

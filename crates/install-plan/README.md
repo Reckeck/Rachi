@@ -30,9 +30,9 @@ they say nothing, a unified image is written as its path, and a saved plan from 
 the UEFI plan it was.
 
 The BIOS plan is made and tested, and `plan` still refuses to hand it out
-(`PlanError::BiosNotAvailable`): the steps that carry it out are not all there, and an
-installation that stops half-way leaves a disk that starts nothing. `INSTALLABLE` in `plan.rs`
-is the list to extend when they are.
+(`PlanError::BiosNotAvailable`): the steps of `install-jobs` carry it out, the installer around
+them does not yet say in its records which firmware an installation was made for.
+`INSTALLABLE` in `plan.rs` is the list to extend when it does.
 
 The boot loader's menu on BIOS has no `serial: yes`: Limine's serial output on a machine
 without the port is untested, and the kernel's own console argument already reaches the log.

@@ -31,6 +31,9 @@ const LOADER_SOURCE: &str = "/usr/share/limine/BOOTX64.EFI";
 const LOADER_FILE: &str = TargetPaths::LOADER_FILE;
 const BIOS_LOADER_SOURCE: &str = "/usr/share/limine/limine-bios.sys";
 const BIOS_LOADER_FILE: &str = TargetPaths::BIOS_LOADER_FILE;
+/// How much of the first sector is the program the firmware starts; the
+/// disk's identifier and the partition table come after it.
+const BOOT_CODE_BYTES: usize = 440;
 /// What a file is called while it is written beside the one it replaces.
 const STAGED_SUFFIX: &str = ".tmp";
 const LOADER_CONFIG: &str = "limine.conf";
@@ -744,6 +747,16 @@ impl Files for Real {
     }
 }
 
+/// Whether the part of the first sector the firmware runs has anything in
+/// it. A disk that was never started from has zeroes there.
+fn first_sector_starts_something(disk: &str) -> Result<bool> {
+    let mut code = [0_u8; BOOT_CODE_BYTES];
+    fs::File::open(disk)
+        .and_then(|mut device| device.read_exact(&mut code))
+        .map_err(io_failure("read the first sector of", disk))?;
+    Ok(code.iter().any(|byte| *byte != 0))
+}
+
 impl Bootloader for Real {
     fn install_uefi(&mut self, boot: &str) -> Result<()> {
         let loader = fs::read(LOADER_SOURCE).map_err(io_failure("read", LOADER_SOURCE))?;
@@ -760,8 +773,10 @@ impl Bootloader for Real {
         tool("limine", &["bios-install", disk], None).map(drop)
     }
 
-    fn bios_installed(&mut self, boot: &str) -> Result<bool> {
-        Ok(Path::new(&format!("{boot}/{BIOS_LOADER_FILE}")).exists())
+    fn bios_installed(&mut self, boot: &str, disk: &str) -> Result<bool> {
+        let stage_there = fs::metadata(format!("{boot}/{BIOS_LOADER_FILE}"))
+            .is_ok_and(|stage| stage.is_file() && stage.len() > 0);
+        Ok(stage_there && first_sector_starts_something(disk)?)
     }
 
     fn pin_loader_config(&mut self, boot: &str) -> Result<()> {
@@ -1145,5 +1160,38 @@ mod tests {
         real.symlink("two", &link).unwrap();
         assert_eq!(real.read_link(&link).unwrap().as_deref(), Some("two"));
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn the_bios_loader_is_there_with_its_file_and_a_first_sector_that_starts_something() {
+        let directory = tempfile::tempdir().unwrap();
+        let boot = directory.path().to_string_lossy().into_owned();
+        let disk = directory.path().join("disk").to_string_lossy().into_owned();
+        let stage = directory.path().join(BIOS_LOADER_FILE);
+        let mut sectors = vec![0_u8; 2 * 512];
+        // A partition table alone does not start anything.
+        sectors[BOOT_CODE_BYTES..512].fill(0xff);
+        fs::write(&disk, &sectors).unwrap();
+        fs::write(&stage, b"stage").unwrap();
+        let mut real = Real;
+        assert!(!real.bios_installed(&boot, &disk).unwrap());
+
+        sectors[0] = 0xeb;
+        fs::write(&disk, &sectors).unwrap();
+        assert!(real.bios_installed(&boot, &disk).unwrap());
+
+        fs::write(&stage, b"").unwrap();
+        assert!(!real.bios_installed(&boot, &disk).unwrap());
+        fs::remove_file(&stage).unwrap();
+        assert!(!real.bios_installed(&boot, &disk).unwrap());
+
+        fs::write(&stage, b"stage").unwrap();
+        let absent = directory
+            .path()
+            .join("absent")
+            .to_string_lossy()
+            .into_owned();
+        let error = real.bios_installed(&boot, &absent).unwrap_err();
+        assert!(error.operation.contains(&absent), "{error}");
     }
 }
