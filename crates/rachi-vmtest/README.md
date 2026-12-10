@@ -33,6 +33,7 @@ A new hypervisor is a new adapter and one more arm in the factory; scenarios do 
 | `tests/install.rs` `install_luks` | nothing but the boot partition is readable on the disk; a wrong passphrase does not open it, the right one does; the system's own journal records as many refusals as questions came again |
 | `tests/install.rs` `install_resume_after_failure` | the package manager is killed in the middle of a package (after `VMTEST_KILL_AFTER` recorded ones, 30 by default); `--resume` finishes without partitioning or formatting again, and the system boots with every package whole |
 | `tests/core.rs` `doctor_clean` | on a fresh installation `rachi doctor --json` is one document without a critical finding; `rachi state --json` names the root `@`, a disk installation, no failed unit |
+| `tests/core.rs` `tx_rollback_root` | a transaction creates, changes and deletes files in the root and writes to `/home` and `/var/log`; `rachi tx rollback` asks for a reboot and refuses changes until then; after the reboot the root is `@` with the old content, the files outside it are kept, the replaced root is a `@backup-*` with the changes, nothing is left half-way; then a committed transaction leaves a pre/post pair |
 
 All are ignored by default: they need QEMU, firmware images and a guest. `scripts/vmtest.sh`
 runs the self-check, `scripts/vmtest-live.sh <image.iso>` the live image and the

@@ -18,7 +18,16 @@ use serde_json::Value;
 use common::{Scenario, ask, boot, installed_machine, power_off, required_path};
 
 const RACHI: &str = "/usr/local/bin/rachi";
+const ROOT_DEVICE: &str = "/dev/mapper/rachi-root";
+const IMAGES: &str = "/efi/EFI/Linux";
+const IMAGE: &str = "rachios.efi";
 
+/// The state a transaction starts from.
+const BEFORE: &str = "set -e; printf A > /etc/m4-modified; printf kept > /etc/m4-deleted; sync";
+/// What a transaction does: in the root a file is made, one changed, one
+/// deleted; two files are written outside the root.
+const CHANGES: &str = "set -e; printf B > /etc/m4-modified; printf new > /etc/m4-created; \
+    rm /etc/m4-deleted; printf home > /home/rachi/m4-home; printf log > /var/log/m4-log; sync";
 /// A rollback builds a kernel image on the way.
 const RACHI_LIMIT: Duration = Duration::from_secs(900);
 
@@ -47,6 +56,12 @@ impl Reply {
     fn data(&self) -> Value {
         assert_eq!(self.code, Some(0), "{self}");
         self.document()
+    }
+
+    /// The error id of a call that must have been refused with `code`.
+    fn refused(&self, code: i32) -> Value {
+        assert_eq!(self.code, Some(code), "{self}");
+        self.document()["error"].clone()
     }
 }
 
@@ -159,4 +174,146 @@ fn doctor_clean() {
     );
     assert_no_failed_units(&mut agent);
     finish("doctor_clean", began, scenario, agent);
+}
+
+fn begin(agent: &mut Agent) -> String {
+    let begun = rachi(agent, &["tx", "begin", "--who", "agent", "--json"]).data();
+    begun["transaction"]["id"]
+        .as_str()
+        .expect("an opened transaction has an id")
+        .to_owned()
+}
+
+/// The state `rachi tx list` gives a transaction.
+fn transaction_state(agent: &mut Agent, id: &str) -> String {
+    let listing = rachi(agent, &["tx", "list", "--json"]).data();
+    let transactions = listing["transactions"].as_array().expect("a list");
+    let record = transactions
+        .iter()
+        .find(|record| record["id"] == id)
+        .unwrap_or_else(|| panic!("no transaction {id} in {listing}"));
+    record["state"].as_str().expect("a state").to_owned()
+}
+
+/// The name the running root has on the disk: `/@` on a settled system.
+fn running_root(agent: &mut Agent) -> String {
+    ask(agent, "findmnt -no FSROOT /")
+}
+
+/// The subvolumes at the top level of the disk.
+fn top_level(agent: &mut Agent) -> Vec<String> {
+    let listed = ask(agent, "btrfs subvolume list /");
+    listed
+        .lines()
+        .filter(|line| line.contains(" top level 5 "))
+        .filter_map(|line| line.rsplit_once(" path "))
+        .map(|(_, path)| path.to_owned())
+        .collect()
+}
+
+fn backups(agent: &mut Agent) -> Vec<String> {
+    let mut found = top_level(agent);
+    found.retain(|name| name.starts_with("@backup-"));
+    found
+}
+
+fn kernel_images(agent: &mut Agent) -> Vec<String> {
+    let listed = ask(agent, &format!("ls {IMAGES}"));
+    listed.lines().map(str::to_owned).collect()
+}
+
+/// Nothing of a rollback is left half-way: no second root, no second
+/// image, nothing mounted for it.
+fn assert_nothing_half_way(agent: &mut Agent) {
+    let top = top_level(agent);
+    assert!(top.iter().any(|name| name == "@"), "no @ among {top:?}");
+    assert!(!top.iter().any(|name| name == "@.next"), "@.next is left");
+    assert_eq!(kernel_images(agent), [IMAGE], "a second image is left");
+    let mounted = ask(agent, "findmnt -rn -o TARGET | grep '^/run/rachi'; true");
+    assert!(mounted.is_empty(), "left mounted:\n{mounted}");
+}
+
+/// The root shows what was there before the transaction; what the
+/// transaction wrote outside the root stays.
+fn assert_old_content(agent: &mut Agent) {
+    assert_eq!(ask(agent, "cat /etc/m4-modified"), "A");
+    assert_eq!(ask(agent, "cat /etc/m4-deleted"), "kept");
+    ask(agent, "test ! -e /etc/m4-created");
+    assert_eq!(ask(agent, "cat /home/rachi/m4-home"), "home");
+    assert_eq!(ask(agent, "cat /var/log/m4-log"), "log");
+}
+
+/// The replaced root kept what the transaction did.
+fn assert_backup_holds_the_changes(agent: &mut Agent, backup: &str) {
+    let kept = ask(
+        agent,
+        &format!(
+            "set -e; mkdir -p /run/m4-top; mount -o subvolid=5,ro {ROOT_DEVICE} /run/m4-top; \
+             cat /run/m4-top/{backup}/etc/m4-modified /run/m4-top/{backup}/etc/m4-created; \
+             test ! -e /run/m4-top/{backup}/etc/m4-deleted; umount /run/m4-top"
+        ),
+    );
+    assert_eq!(kept, "Bnew", "the backup {backup} is not the replaced root");
+}
+
+/// A transaction that is kept leaves a pair of snapshots.
+fn assert_commit_leaves_a_pair(agent: &mut Agent) {
+    let id = begin(agent);
+    ask(agent, "printf C > /etc/m4-modified");
+    let kept = rachi(agent, &["tx", "commit", "--json"]).data();
+    assert_eq!(kept["id"], id.as_str());
+    let pair = &kept["snapshots"][0];
+    assert_eq!(pair["config"], "root", "{kept}");
+    let number = |side: &str| {
+        let name = pair[side].as_str().unwrap_or_default();
+        name.strip_prefix("root/")
+            .unwrap_or_else(|| panic!("no {side} snapshot of the root in {kept}"))
+            .to_owned()
+    };
+    let listed = ask(
+        agent,
+        "snapper --no-dbus --csvout -c root list --columns number,type,pre-number",
+    );
+    let line = format!("{},post,{}", number("post"), number("pre"));
+    assert!(
+        listed.lines().any(|given| given == line),
+        "no pair {line} in\n{listed}"
+    );
+    assert_eq!(transaction_state(agent, &id), "committed");
+}
+
+#[test]
+#[ignore = "needs a test image, QEMU, OVMF and rachi: scripts/vmtest-core.sh runs it"]
+fn tx_rollback_root() {
+    let began = Instant::now();
+    let (mut scenario, mut agent) = started("core");
+    ask(&mut agent, BEFORE);
+    let id = begin(&mut agent);
+    ask(&mut agent, CHANGES);
+
+    let taken = rachi(&mut agent, &["tx", "rollback", "--json"]).data();
+    assert_eq!(taken["id"], id.as_str());
+    assert_eq!(taken["outcome"], "needs_reboot", "{taken}");
+    // Until the reboot the system runs on the root that was replaced.
+    let refused = rachi(&mut agent, &["tx", "begin", "--json"]).refused(1);
+    assert_eq!(refused["id"], "system.reboot_pending", "{refused}");
+
+    power_off(&mut scenario, agent);
+    let mut agent = ready(&mut scenario);
+    assert_eq!(running_root(&mut agent), "/@");
+    assert_old_content(&mut agent);
+    assert_nothing_half_way(&mut agent);
+    let kept = backups(&mut agent);
+    assert_eq!(kept.len(), 1, "one replaced root is kept: {kept:?}");
+    assert_backup_holds_the_changes(&mut agent, &kept[0]);
+    assert_eq!(transaction_state(&mut agent, &id), "rolled_back");
+    assert_no_failed_units(&mut agent);
+    let findings = doctor_findings(&mut agent, &[]);
+    assert!(
+        findings.iter().any(|finding| finding == "rollback.done"),
+        "doctor does not tell of the rollback: {findings:?}"
+    );
+
+    assert_commit_leaves_a_pair(&mut agent);
+    finish("tx_rollback_root", began, scenario, agent);
 }
