@@ -112,7 +112,10 @@ fn install(cli: &Cli) -> Result<Report<install::InstallOutput>, AgentError> {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match rachi_agent::parse::<Cli>() {
+        Ok(cli) => cli,
+        Err(code) => return code.into(),
+    };
     let json = cli.output.json;
     let code = match &cli.command {
         Some(Command::Schema { name }) => {

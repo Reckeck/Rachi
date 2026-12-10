@@ -25,7 +25,10 @@ an `internal.error` that names the file: nothing is guessed about a transaction.
 
 Every operation that changes something first asks, in this order: root (`auth.required`, 3),
 the lock of the system (`system.busy`, 1), not booted from a snapshot (5), no reboot pending
-after a rollback, and lets the snapshot layer `settle` an interrupted rollback.
+after a rollback, and lets the snapshot layer `settle` an interrupted rollback. A rollback
+that `settle` completed is `system.reboot_pending` only when the reboot flag is set, that is
+while the replaced root still runs; after a power cut the machine runs the new root already
+and the operation goes on.
 `guard_mutation` is that same question for the commands outside this crate, plus the refusal
 `tx.open` for a transaction left open by another boot.
 

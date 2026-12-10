@@ -10,6 +10,7 @@ pub fn catalog() -> ErrorCatalog {
     ErrorCatalog::core()
         .with(rachi_config::ERRORS)
         .with(rachi_snap::errors::ALL)
+        .with(rachi_snap::btrfs::errors::ALL)
         .with(rachi_tx::errors::ALL)
 }
 

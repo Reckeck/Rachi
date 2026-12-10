@@ -80,7 +80,10 @@ fn schema(name: SchemaName) -> Value {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match rachi_agent::parse::<Cli>() {
+        Ok(cli) => cli,
+        Err(code) => return code.into(),
+    };
     let json = cli.output.json;
     let code = match cli.command {
         Command::Deps { manifest_path } => emit(deps::run(manifest_path.as_deref()), json),

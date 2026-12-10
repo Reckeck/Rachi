@@ -22,6 +22,11 @@ only; the logic lives in the `rachi-*` crates so that other front ends share it.
 
 All take `--json`. Under `--dry-run` a command changes nothing and gives the same refusals.
 
+On btrfs only root reads the snapshots (snapper's configuration is root's): there `rachi tx
+list` as a normal user is `auth.required` (3), and `rachi doctor` as a normal user reports the
+checks that read snapshots as `doctor.check_failed` instead of findings. The table above gives
+the codes the contract test reaches, on snapshots in memory.
+
 What stands behind a code:
 
 | Code | Command | Id, or what the data says |

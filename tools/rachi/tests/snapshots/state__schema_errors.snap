@@ -122,6 +122,24 @@ expression: schema
       "summary": "The module is disabled, not installed or lacks the capability"
     },
     {
+      "code": 1,
+      "details": [],
+      "id": "rollback.interrupted",
+      "summary": "A rollback of the root stopped half-way; the next changing command completes or discards it"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "snapshot_boot, reboot_pending, image_unknown, boot_space, secure_boot or measurement_keys",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "id": "rollback.refused",
+      "summary": "The root cannot be rolled back to this snapshot now; nothing was changed"
+    },
+    {
       "code": 2,
       "details": [
         {

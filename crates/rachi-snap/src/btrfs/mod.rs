@@ -8,7 +8,7 @@ mod snapper;
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-use rachi_agent::AgentError;
+use rachi_agent::{AgentError, ids};
 use rachi_caps::{CapSet, fs as caps};
 use rachi_host::{Host, HostError};
 use rachi_paths::SystemPaths;
@@ -23,6 +23,8 @@ use crate::types::{
 const MODULE: &str = "fs.btrfs";
 const SNAPSHOTS_DIRECTORY: &str = ".snapshots";
 const META_TX: &str = "rachi-tx";
+const SNAPPER_CONFIGS: &str = "etc/snapper/configs";
+const UNREADABLE_CONFIG: &str = "reading config '";
 /// The name of the root at the top level of the file system: what the kernel
 /// command line asks for.
 const ROOT_SUBVOLUME: &str = "@";
@@ -85,7 +87,41 @@ impl<H: Host> Btrfs<H> {
     ) -> Result<Vec<u8>> {
         let argv = Self::command(Some(config), json, words);
         let output = self.host.borrow_mut().query(&argv).map_err(internal)?;
-        Ok(accepted(output, &argv, config, asked)?.stdout)
+        let accepted = accepted(output, &argv, config, asked);
+        Ok(self.or_needs_root(accepted, config)?.stdout)
+    }
+
+    fn needs_root() -> AgentError {
+        AgentError::new(ids::AUTH_REQUIRED, "reading the snapshots needs root")
+            .detail("action", "read the snapshots")
+    }
+
+    fn is_root(&self) -> bool {
+        self.host.borrow().effective_uid() == 0
+    }
+
+    /// snapper never tells a normal user that rights are missing: the
+    /// configuration only root may read is "not found". When its file is
+    /// there, that answer is about the caller, not about the system.
+    fn or_needs_root<Done>(&self, answer: Result<Done>, config: &ConfigId) -> Result<Done> {
+        let Err(error) = answer else {
+            return answer;
+        };
+        if self.is_root()
+            || error.id() != crate::types::errors::SNAPSHOT_UNKNOWN.id
+            || error.details().contains_key("snapshot")
+        {
+            return Err(error);
+        }
+        let file = self
+            .paths
+            .root()
+            .join(SNAPPER_CONFIGS)
+            .join(config.as_str());
+        match self.host.borrow_mut().exists(&file) {
+            Ok(true) => Err(Self::needs_root()),
+            Ok(false) | Err(_) => Err(error),
+        }
     }
 
     fn change(
@@ -96,13 +132,18 @@ impl<H: Host> Btrfs<H> {
     ) -> Result<Vec<u8>> {
         let argv = Self::command(Some(config), false, words);
         let output = self.host.borrow_mut().run(&argv, None).map_err(internal)?;
-        Ok(accepted(output, &argv, config, asked)?.stdout)
+        let accepted = accepted(output, &argv, config, asked);
+        Ok(self.or_needs_root(accepted, config)?.stdout)
     }
 
     fn listed_configs(&self) -> Result<Vec<snapper::ListedConfig>> {
         let argv = Self::command(None, true, &["list-configs"]);
         let output = self.host.borrow_mut().query(&argv).map_err(internal)?;
         let output = output.checked(&argv).map_err(internal)?;
+        let complaint = String::from_utf8_lossy(&output.stderr);
+        if !self.is_root() && complaint.contains(UNREADABLE_CONFIG) {
+            return Err(Self::needs_root());
+        }
         snapper::parse_configs(&output.stdout)
     }
 
@@ -196,7 +237,8 @@ impl<H: Host> SnapshotFs for Btrfs<H> {
         }
         let named_first = String::from_utf8_lossy(&output.stderr).contains(&format!("'{first}'"));
         let missing = if named_first { from } else { to };
-        let output = accepted(output, &argv, config, Some(missing))?;
+        let accepted = accepted(output, &argv, config, Some(missing));
+        let output = self.or_needs_root(accepted, config)?;
         Ok(snapper::parse_status(&output.stdout))
     }
 
@@ -210,9 +252,12 @@ impl<H: Host> SnapshotFs for Btrfs<H> {
     /// already: nothing is mounted.
     fn mount_ro(&self, id: &SnapshotId) -> Result<MountPoint> {
         let number = Self::number(id)?;
-        let directory = self
-            .snapshots_directory(id.config())
-            .map_err(|_| unknown_snapshot(id))?;
+        let directory =
+            self.snapshots_directory(id.config())
+                .map_err(|error| match error.id() {
+                    "auth.required" => error,
+                    _ => unknown_snapshot(id),
+                })?;
         let path = directory.join(number).join("snapshot");
         if self.host.borrow_mut().exists(&path).map_err(internal)? {
             Ok(MountPoint::new(path))

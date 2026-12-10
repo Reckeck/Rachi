@@ -508,7 +508,10 @@ fn run(cli: &Cli) -> Result<Report<VmOutput>, AgentError> {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match rachi_agent::parse::<Cli>() {
+        Ok(cli) => cli,
+        Err(code) => return code.into(),
+    };
     let code = match &cli.command {
         Command::Schema { name } => {
             let document = match name {

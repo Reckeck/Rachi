@@ -16,6 +16,8 @@ the guest's own (`root`); nothing comes from a real machine.
 | `err-bad-number.stderr` | `snapper --no-dbus -c root delete abc`, exit 1 |
 | `err-unknown-config-list.stderr` | `snapper --no-dbus --jsonout -c nosuch list`, exit 1 |
 | `status-same.stderr` | `snapper --no-dbus -c root status 3..3`, exit 1 |
+| `user-list-configs-json.stdout`, `user-list-configs.stderr` | `snapper --no-dbus --utc --jsonout list-configs` as a normal user, exit **0**: the configuration file is readable by root only, so none is listed |
+| `user-config-root.stderr` | any `snapper --no-dbus --utc -c root …` (`list`, `create`, `status`, `delete`, `get-config`) as a normal user, exit 1: the configuration that exists is called not found, there is no "permission denied" |
 
 `df-handmade.stdout` is **not** captured from the guest: it is the output format of
 `df -B1 --output=size,used,avail` written by hand, until a capture replaces it.

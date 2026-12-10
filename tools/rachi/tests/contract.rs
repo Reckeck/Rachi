@@ -107,6 +107,15 @@ fn open_transaction_and_refused_user_layer(sandbox: &Sandbox) {
     user_layer_refused_by_the_schema(sandbox);
 }
 
+fn rolled_back_and_not_restarted(sandbox: &Sandbox) {
+    sandbox.put("run/rachi/reboot-pending", "");
+}
+
+fn transaction_left_by_another_boot(sandbox: &Sandbox) {
+    open_transaction(sandbox);
+    sandbox.reboot();
+}
+
 fn unreadable_snapshots(sandbox: &Sandbox) {
     sandbox.put("sandbox/snapshots.json", "not a store");
 }
@@ -124,12 +133,15 @@ const TABLE: &[Row] = &[
     gives("doctor", 4).on(booted_from_a_snapshot),
     gives("tx begin", 0),
     refuses("tx begin", 1, "tx.busy").on(open_transaction),
+    refuses("tx begin", 1, "system.reboot_pending").on(rolled_back_and_not_restarted),
+    refuses("tx begin", 1, "tx.open").on(transaction_left_by_another_boot),
     refuses("tx begin", 2, "input.invalid").with(&["--who", "nobody"]),
     refuses("tx begin", 3, "auth.required").as_user(),
     refuses("tx begin", 5, "system.snapshot_boot").on(booted_from_a_snapshot),
     refuses("tx begin", 6, "module.unsupported").with(&["--home"]),
     gives("tx commit", 0).on(open_transaction),
     refuses("tx commit", 1, "tx.none"),
+    refuses("tx commit", 1, "system.reboot_pending").on(rolled_back_and_not_restarted),
     refuses("tx commit", 2, "input.invalid").with(&["now"]),
     refuses("tx commit", 3, "auth.required")
         .on(open_transaction)
@@ -138,6 +150,7 @@ const TABLE: &[Row] = &[
     refuses("tx commit", 5, "system.snapshot_boot").on(booted_from_a_snapshot),
     gives("tx rollback", 0).on(open_transaction),
     refuses("tx rollback", 1, "tx.none"),
+    refuses("tx rollback", 1, "system.reboot_pending").on(rolled_back_and_not_restarted),
     refuses("tx rollback", 2, "tx.unknown").with(&["20260101-000000-0001"]),
     refuses("tx rollback", 2, "input.invalid").with(&["not an id"]),
     refuses("tx rollback", 3, "auth.required")

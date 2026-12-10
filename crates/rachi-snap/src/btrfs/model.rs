@@ -34,6 +34,13 @@ const SIGNING_CERTIFICATE: &str = "var/lib/sbctl/keys/db/db.pem";
 const FIRST_KERNEL: &str = "7.3.7-arch1-1";
 const FIRST_SNAPSHOT_TIME: u64 = 1_796_876_971;
 const GET_CONFIG: &str = include_str!("../../tests/fixtures/snapper/get-config-json.stdout");
+const USER_LIST_CONFIGS: &str =
+    include_str!("../../tests/fixtures/snapper/user-list-configs-json.stdout");
+const USER_LIST_CONFIGS_COMPLAINT: &[u8] =
+    include_bytes!("../../tests/fixtures/snapper/user-list-configs.stderr");
+const USER_CONFIG_NOT_FOUND: &str =
+    include_str!("../../tests/fixtures/snapper/user-config-root.stderr");
+const SNAPPER_CONFIG: &str = "etc/snapper/configs/root";
 const GIBIBYTE: u64 = 1 << 30;
 
 struct Listed {
@@ -80,6 +87,8 @@ struct State {
     signing_works: bool,
     boot_free: u64,
     boots: u64,
+    /// The commands come from a normal user: snapper reads no configuration.
+    normal_user: bool,
 }
 
 fn copy_tree(tree: &mut FakeTree, from: &Path, to: &Path, skip: &dyn Fn(&Path) -> bool) {
@@ -346,6 +355,15 @@ impl State {
         }
         let command = words.next()?;
         let rest: Vec<&str> = words.collect();
+        if self.normal_user {
+            return Some(if command == "list-configs" {
+                let mut listed = Output::ok(USER_LIST_CONFIGS);
+                listed.stderr = USER_LIST_CONFIGS_COMPLAINT.to_vec();
+                listed
+            } else {
+                Output::failed(1, USER_CONFIG_NOT_FOUND)
+            });
+        }
         if command == "list-configs" {
             return Some(Output::ok(
                 "{\n  \"configs\": [\n    {\n      \"config\": \"root\",\n      \"subvolume\": \"/\"\n    }\n  ]\n}\n",
@@ -679,10 +697,12 @@ impl Machine {
             signing_works: true,
             boot_free: 2 * GIBIBYTE,
             boots: 1,
+            normal_user: false,
         }));
         host.tree_mut(|tree| {
             tree.put_file(root.join("etc/mkinitcpio.d/linux.preset"), PRESET, 0o644);
             tree.put_file(root.join("etc/kernel/cmdline"), COMMAND_LINE, 0o644);
+            tree.put_file(root.join(SNAPPER_CONFIG), "SUBVOLUME=\"/\"\n", 0o640);
             tree.put_file(root.join("boot/vmlinuz-linux"), FIRST_KERNEL, 0o644);
             tree.put_file(
                 root.join("usr/lib/modules")
@@ -708,6 +728,15 @@ impl Machine {
             shared.borrow_mut().command(tree, argv)
         }));
         Self { host, paths, state }
+    }
+
+    /// From now on the commands come from a normal user (or from root
+    /// again): snapper then lists no configuration and calls the one that
+    /// exists not found, as the real one does.
+    pub fn set_normal_user(&self, normal_user: bool) {
+        self.state.borrow_mut().normal_user = normal_user;
+        self.host
+            .set_effective_uid(if normal_user { 1000 } else { 0 });
     }
 
     /// A second handle to the machine, for its transcript and its files.

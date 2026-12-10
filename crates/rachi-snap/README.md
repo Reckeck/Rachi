@@ -72,6 +72,10 @@ ones through `Host::run`, so they are in the transcript of a `FakeHost`.
 
 A refusal of snapper is told by its one line on stderr: `Config '…' not found.` and `Snapshot
 '…' not found.` become `snapshot.unknown`, anything else `internal.error` with the command.
+To a normal user snapper never says that rights are missing: `list-configs` exits 0 with no
+configuration and a complaint on stderr, every `-c root …` is `Config 'root' not found.`
+(fixtures `user-*`). Both become `auth.required` (3) when the caller is not root and the
+configuration's file exists; a configuration without a file stays `snapshot.unknown`.
 The key of a `SnapshotId` here is snapper's number.
 
 `tests/fixtures/snapper` holds what snapper 0.13.2 printed in a test machine; its README says
@@ -107,11 +111,15 @@ of step 0 did not hold and nothing was changed.
 `settle` needs root. It unmounts what a killed run left mounted, asks `btrfs subvolume list`
 whether a top-level `@.next` exists, and only then mounts `T`. It tells the two halves of a
 rollback apart by the records: the record of a rollback names the id found in the root it
-replaces (`previous`). `@` whose record names `@.next`'s id and whose backup does not exist yet
-is a rollback past the exchange: it is completed (`Finished`). `@.next` whose record names
-`@`'s id, and which is not the running root, is a prepared copy: it is deleted (`Discarded`).
-Anything else is never deleted: it is renamed to `@backup-unknown-<time>`, or, when it is the
-running root, left alone with `rollback.interrupted`. With nothing half done, `settle` removes
+replaces (`previous`). A record that is there but cannot be read (damaged, or of a newer
+`schema` than this version writes) is not "no record": it decides nothing. `@` whose record
+names `@.next`'s id and whose backup does not exist yet is a rollback past the exchange: it is
+completed (`Finished`). `@.next` is deleted (`Discarded`) only when all of this holds: its
+record can be read and names `@`'s id; `@`'s record can be read or is certainly absent; btrfs
+made `@.next` after `@` (the greater subvolume number in `btrfs subvolume list`: a root a person
+used is older than the copy that replaced it, whatever the records say); it is not the running
+root. Anything else is never deleted: it is renamed to `@backup-unknown-<time>`, or, when it is
+the running root, left alone with `rollback.interrupted`. With nothing half done, `settle` removes
 the modules directory a rollback copied — exactly the directory the record of the running root
 names, and only when it is one directory under `usr/lib/modules` and not that of the running
 kernel — and clears the field.

@@ -273,11 +273,14 @@ impl<'a, H: Host> Transactions<'a, H> {
         self.fs.settle()
     }
 
+    /// A rollback that `settle` completed asks for a reboot only while the
+    /// root it replaced still runs; the file system says so with the flag.
+    /// After a power cut the machine has started the new root already.
     fn refuse_unless_changes_are_allowed(&self) -> Result<()> {
-        match self.settle()? {
-            Settled::Finished => Err(Self::reboot_pending()),
-            Settled::Nothing | Settled::Discarded => Ok(()),
+        if self.settle()? == Settled::Finished && self.flag(self.paths.reboot_flag())? {
+            return Err(Self::reboot_pending());
         }
+        Ok(())
     }
 
     fn posts(&self, state: &TxState) -> Result<Vec<Option<SnapshotId>>> {

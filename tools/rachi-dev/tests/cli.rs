@@ -305,3 +305,15 @@ fn schema_of_each_command_is_a_json_schema() {
 fn unknown_schema_name_exits_with_2() {
     assert_eq!(run(&["schema", "nope"]).status.code(), Some(2));
 }
+
+#[test]
+fn a_line_the_parser_refuses_is_invalid_input_in_the_form_that_was_asked_for() {
+    let asked = run(&["--json", "deps", "--no-such-flag"]);
+    assert_eq!(asked.status.code(), Some(2));
+    assert_json_error(&asked, &ErrorCatalog::core(), "input.invalid");
+
+    let plain = run(&["deps", "--no-such-flag"]);
+    assert_eq!(plain.status.code(), Some(2));
+    assert!(plain.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&plain.stderr).contains("--no-such-flag"));
+}
