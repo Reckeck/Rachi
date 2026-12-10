@@ -1,0 +1,135 @@
+---
+source: crates/rachi-doctor/tests/checks.rs
+expression: "rachi_doctor::schema()"
+---
+{
+  "$defs": {
+    "Finding": {
+      "description": "One thing a check found.",
+      "properties": {
+        "evidence": {
+          "description": "What was seen, with the names and numbers; not localised.",
+          "type": "string"
+        },
+        "fix": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Fix"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "description": "Stable dotted identifier, never localised.",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        }
+      },
+      "required": [
+        "id",
+        "severity",
+        "evidence"
+      ],
+      "type": "object"
+    },
+    "Fix": {
+      "description": "What to do about a finding.",
+      "properties": {
+        "auto": {
+          "description": "Whether `rachi doctor --fix` applies the repair without asking.",
+          "type": "boolean"
+        },
+        "command": {
+          "description": "A command that repairs or shows more, when there is one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hint": {
+          "description": "For a human; may be localised later.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "hint",
+        "auto"
+      ],
+      "type": "object"
+    },
+    "Severity": {
+      "description": "How bad a finding is. `Critical` and `Warning` are problems (exit code 4);\n`Info` is something worth knowing on a healthy system.",
+      "enum": [
+        "critical",
+        "warning",
+        "info"
+      ],
+      "type": "string"
+    },
+    "Summary": {
+      "description": "How many findings of each severity a report holds.",
+      "properties": {
+        "critical": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "info": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "warning": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "critical",
+        "warning",
+        "info"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "What `rachi doctor` prints.",
+  "properties": {
+    "findings": {
+      "description": "What is wrong now, the worst first.",
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "type": "array"
+    },
+    "fixed": {
+      "description": "What was wrong and was repaired by this run.",
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "summary": {
+      "$ref": "#/$defs/Summary",
+      "description": "Counts of `findings`."
+    }
+  },
+  "required": [
+    "schema",
+    "findings",
+    "fixed",
+    "summary"
+  ],
+  "title": "DoctorReport",
+  "type": "object"
+}
