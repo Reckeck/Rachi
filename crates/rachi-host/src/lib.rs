@@ -8,6 +8,7 @@
 mod fake;
 mod real;
 
+use std::any::Any;
 use std::fmt;
 use std::path::Path;
 
@@ -99,6 +100,29 @@ impl Output {
     }
 }
 
+/// An exclusive lock on a file, held until this value is dropped or the
+/// process ends, whichever comes first. A child process started by another
+/// thread at that very moment keeps it from its fork to its exec, so a
+/// program with threads may see the lock outlive the drop by an instant.
+pub struct FileLock {
+    _held: Box<dyn Any>,
+}
+
+impl FileLock {
+    /// Wraps what keeps the lock; dropping it must release the lock.
+    pub fn holding(held: impl Any) -> Self {
+        Self {
+            _held: Box::new(held),
+        }
+    }
+}
+
+impl fmt::Debug for FileLock {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("FileLock")
+    }
+}
+
 /// The running system, as far as rachi needs it.
 ///
 /// A command that finishes is `Ok` whatever its exit status: the caller reads
@@ -116,6 +140,16 @@ pub trait Host {
 
     /// Whether a file or directory is there.
     fn exists(&mut self, path: &Path) -> Result<bool>;
+
+    /// The names in a directory, sorted; `None` when there is no such
+    /// directory.
+    fn list(&mut self, path: &Path) -> Result<Option<Vec<String>>>;
+
+    /// Takes an exclusive lock on the file, making the file and its missing
+    /// parents first, and does not wait: `None` means somebody else holds
+    /// it. The lock is not a change of the system: it leaves no line in a
+    /// transcript.
+    fn lock(&mut self, path: &Path) -> Result<Option<FileLock>>;
 
     /// Replaces a file so that a reader, and a machine that loses power, sees
     /// the old content or the new, never a part: temporary file, flush,
@@ -142,6 +176,70 @@ pub trait Host {
     /// An id that is the same for the whole uptime and differs after a reboot.
     fn boot_id(&mut self) -> Result<String>;
 }
+
+macro_rules! forward_host {
+    ($($pointer:ty),+) => {$(
+        impl<H: Host + ?Sized> Host for $pointer {
+            fn run(&mut self, argv: &[&str], stdin: Option<&[u8]>) -> Result<Output> {
+                (**self).run(argv, stdin)
+            }
+
+            fn query(&mut self, argv: &[&str]) -> Result<Output> {
+                (**self).query(argv)
+            }
+
+            fn read(&mut self, path: &Path) -> Result<Option<Vec<u8>>> {
+                (**self).read(path)
+            }
+
+            fn exists(&mut self, path: &Path) -> Result<bool> {
+                (**self).exists(path)
+            }
+
+            fn list(&mut self, path: &Path) -> Result<Option<Vec<String>>> {
+                (**self).list(path)
+            }
+
+            fn lock(&mut self, path: &Path) -> Result<Option<FileLock>> {
+                (**self).lock(path)
+            }
+
+            fn write_atomic(&mut self, path: &Path, content: &[u8], mode: u32) -> Result<()> {
+                (**self).write_atomic(path, content, mode)
+            }
+
+            fn create_dir(&mut self, path: &Path) -> Result<()> {
+                (**self).create_dir(path)
+            }
+
+            fn remove(&mut self, path: &Path) -> Result<()> {
+                (**self).remove(path)
+            }
+
+            fn rename(&mut self, from: &Path, to: &Path) -> Result<()> {
+                (**self).rename(from, to)
+            }
+
+            fn exchange(&mut self, first: &Path, second: &Path) -> Result<()> {
+                (**self).exchange(first, second)
+            }
+
+            fn sync(&mut self, path: &Path) -> Result<()> {
+                (**self).sync(path)
+            }
+
+            fn effective_uid(&self) -> u32 {
+                (**self).effective_uid()
+            }
+
+            fn boot_id(&mut self) -> Result<String> {
+                (**self).boot_id()
+            }
+        }
+    )+};
+}
+
+forward_host!(&mut H, Box<H>);
 
 fn command_line(argv: &[&str]) -> String {
     argv.join(" ")

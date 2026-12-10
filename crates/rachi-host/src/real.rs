@@ -8,12 +8,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 
-use rustix::fs::{CWD, RenameFlags};
+use rustix::fs::{CWD, FlockOperation, RenameFlags};
 
-use crate::{Host, HostError, Output, Result, command_line};
+use crate::{FileLock, Host, HostError, Output, Result, command_line};
 
 /// Where the kernel publishes the id of the current boot.
 const BOOT_ID_FILE: &str = "/proc/sys/kernel/random/boot_id";
+
+const LOCK_FILE_MODE: u32 = 0o600;
 
 /// The machine the process runs on. Commands get the `C` locale, so what they
 /// print can be parsed whatever language the user has chosen.
@@ -121,6 +123,38 @@ impl Host for RealHost {
         }
     }
 
+    fn list(&mut self, path: &Path) -> Result<Option<Vec<String>>> {
+        let entries = match fs::read_dir(path) {
+            Ok(entries) => entries,
+            Err(cause) if cause.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(cause) => return Err(failed("list", path, cause)),
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|cause| failed("list", path, cause))?;
+            names.push(entry.file_name().to_string_lossy().into_owned());
+        }
+        names.sort();
+        Ok(Some(names))
+    }
+
+    fn lock(&mut self, path: &Path) -> Result<Option<FileLock>> {
+        let opened = fs::create_dir_all(parent_of(path)).and_then(|()| {
+            OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .mode(LOCK_FILE_MODE)
+                .open(path)
+        });
+        let file = opened.map_err(|cause| failed("lock", path, cause))?;
+        match rustix::fs::flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(Some(FileLock::holding(file))),
+            Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+            Err(cause) => Err(failed("lock", path, cause)),
+        }
+    }
+
     fn write_atomic(&mut self, path: &Path, content: &[u8], mode: u32) -> Result<()> {
         let directory = parent_of(path);
         let temporary = temporary_beside(path)?;
@@ -190,6 +224,40 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn list_gives_the_sorted_names_and_none_without_the_directory() {
+        let root = TempDir::new().unwrap();
+        let mut host = RealHost;
+        assert_eq!(host.list(&root.path().join("absent")).unwrap(), None);
+        fs::write(root.path().join("second"), b"").unwrap();
+        fs::create_dir(root.path().join("first")).unwrap();
+        assert_eq!(
+            host.list(root.path()).unwrap(),
+            Some(vec!["first".to_owned(), "second".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_lock_is_exclusive_until_it_is_dropped() {
+        let root = TempDir::new().unwrap();
+        let path = root.path().join("volatile/lock");
+        let mut host = RealHost;
+        let held = host.lock(&path).unwrap();
+        assert!(held.is_some());
+        assert!(host.lock(&path).unwrap().is_none());
+        drop(held);
+        // Another test of this binary may be starting a command right now:
+        // its child holds a copy of the descriptor from fork to exec.
+        let taken_again = (0..200).any(|_| {
+            let taken = host.lock(&path).unwrap().is_some();
+            if !taken {
+                thread::sleep(std::time::Duration::from_millis(5));
+            }
+            taken
+        });
+        assert!(taken_again);
     }
 
     #[test]

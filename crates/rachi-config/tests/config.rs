@@ -402,3 +402,69 @@ proptest! {
         prop_assert_eq!(sandbox.files(), Vec::<PathBuf>::new());
     }
 }
+
+const ANNOTATED: &str = r#"# Notes of the user, kept by hand.
+later_key = 1
+
+[snapboot]
+# The laptop is shared.
+home = "overlay" # until the summer
+
+[another]
+first = true
+"#;
+
+#[test]
+fn set_keeps_the_comments_and_the_order_of_the_file() {
+    let sandbox = Sandbox::new();
+    sandbox.write_user(ANNOTATED);
+    sandbox.config().set(HOME_KEY, "rw", false).unwrap();
+    assert_eq!(
+        fs::read_to_string(sandbox.user_file()).unwrap(),
+        ANNOTATED.replace("\"overlay\"", "\"rw\"")
+    );
+}
+
+#[test]
+fn set_adds_a_missing_key_after_what_is_there() {
+    let sandbox = Sandbox::new();
+    sandbox.write_user("# Only a note so far.\nlater_key = 1\n");
+    sandbox.config().set(HOME_KEY, "overlay", false).unwrap();
+    assert_eq!(
+        fs::read_to_string(sandbox.user_file()).unwrap(),
+        "# Only a note so far.\nlater_key = 1\n\n[snapboot]\nhome = \"overlay\"\n"
+    );
+}
+
+#[test]
+fn reset_of_a_key_keeps_the_rest_of_the_file_as_it_was() {
+    let sandbox = Sandbox::new();
+    sandbox.write_user(ANNOTATED);
+    sandbox.config().reset(Some(HOME_KEY), false).unwrap();
+    assert_eq!(
+        fs::read_to_string(sandbox.user_file()).unwrap(),
+        "# Notes of the user, kept by hand.\nlater_key = 1\n\n[another]\nfirst = true\n"
+    );
+    assert_eq!(
+        sandbox.config().get(HOME_KEY).unwrap().layer,
+        Layer::Default
+    );
+}
+
+#[test]
+fn reset_drops_a_table_it_emptied_unless_a_comment_stands_over_it() {
+    let sandbox = Sandbox::new();
+    sandbox.write_user("later_key = 1\n\n[snapboot]\nhome = \"overlay\"\n");
+    sandbox.config().reset(Some(HOME_KEY), false).unwrap();
+    assert_eq!(
+        fs::read_to_string(sandbox.user_file()).unwrap(),
+        "later_key = 1\n"
+    );
+
+    sandbox.write_user("# Why this table is here.\n[snapboot]\nhome = \"overlay\"\n");
+    sandbox.config().reset(Some(HOME_KEY), false).unwrap();
+    assert_eq!(
+        fs::read_to_string(sandbox.user_file()).unwrap(),
+        "# Why this table is here.\n[snapboot]\n"
+    );
+}

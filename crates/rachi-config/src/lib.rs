@@ -327,7 +327,7 @@ impl Config {
             (_, Err(cause)) => return Err(refuse(layers::one_line(&cause.to_string()))),
         };
 
-        let mut user = self.parsed_user_layer(located.spec)?;
+        let user = self.parsed_user_layer(located.spec)?;
         let known = layers::known_only(&user, &located.defaults);
         let before = at(&layers::merged(&located.defaults, &known), &located.path)
             .unwrap_or_else(|| default.clone());
@@ -342,8 +342,11 @@ impl Config {
         (located.spec.check)(layers::merged(&located.defaults, &candidate)).map_err(refuse)?;
 
         if !dry_run {
-            layers::set_at(&mut user, &located.path, value.clone());
-            layers::write(&self.user_file(located.spec), &user).map_err(AgentError::internal)?;
+            let file = self.user_file(located.spec);
+            let written = layers::read_text(&file).map_err(AgentError::internal)?;
+            let edited = layers::set_in_text(&written, &located.path, &value)
+                .map_err(AgentError::internal)?;
+            layers::write_text(&file, &edited).map_err(AgentError::internal)?;
         }
         Ok(Applied {
             dry_run,
@@ -372,7 +375,7 @@ impl Config {
         let mut changes = Vec::new();
         for located in targets {
             let file = self.user_file(located.spec);
-            let (mut user, unreadable) = match self.parsed_user_layer(located.spec) {
+            let (user, unreadable) = match self.parsed_user_layer(located.spec) {
                 Ok(user) => (user, false),
                 Err(_) if located.path.is_empty() => (Table::new(), true),
                 Err(refusal) => return Err(refusal),
@@ -399,8 +402,14 @@ impl Config {
                 });
             }
             if !dry_run {
-                layers::remove_at(&mut user, &located.path);
-                layers::write(&file, &user).map_err(AgentError::internal)?;
+                if located.path.is_empty() {
+                    layers::remove_file(&file).map_err(AgentError::internal)?;
+                } else {
+                    let written = layers::read_text(&file).map_err(AgentError::internal)?;
+                    let edited = layers::remove_in_text(&written, &located.path)
+                        .map_err(AgentError::internal)?;
+                    layers::write_text(&file, &edited).map_err(AgentError::internal)?;
+                }
             }
         }
         Ok(Applied { dry_run, changes })

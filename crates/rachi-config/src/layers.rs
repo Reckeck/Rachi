@@ -6,6 +6,9 @@ use std::path::Path;
 
 use serde_json::Value as Json;
 use toml::{Table, Value};
+use toml_edit::{
+    DocumentMut, Item, Table as EditedTable, TableLike, TomlError, Value as EditedValue,
+};
 
 pub fn lookup<'table>(table: &'table Table, path: &[&str]) -> Option<&'table Value> {
     let (first, rest) = path.split_first()?;
@@ -49,22 +52,84 @@ pub fn set_at(table: &mut Table, path: &[&str], value: Value) {
     }
 }
 
-/// Removes what is at `path` and every table the removal leaves empty.
-pub fn remove_at(table: &mut Table, path: &[&str]) {
+fn document(text: &str) -> Result<DocumentMut, String> {
+    text.parse()
+        .map_err(|cause: TomlError| one_line(&cause.to_string()))
+}
+
+/// `text` with `value` at `path`: the comments, the order and the spelling
+/// of everything else stay as the user wrote them.
+pub fn set_in_text(text: &str, path: &[&str], value: &Value) -> Result<String, String> {
+    let Some((last, tables)) = path.split_last() else {
+        return Ok(text.to_owned());
+    };
+    let mut document = document(text)?;
+    let mut edited: EditedValue = value
+        .to_string()
+        .parse()
+        .map_err(|cause: TomlError| one_line(&cause.to_string()))?;
+    let mut table: &mut dyn TableLike = document.as_table_mut();
+    for name in tables {
+        let below = table
+            .entry(name)
+            .or_insert_with(|| Item::Table(EditedTable::new()));
+        if !below.is_table_like() {
+            *below = Item::Table(EditedTable::new());
+        }
+        table = below
+            .as_table_like_mut()
+            .ok_or_else(|| format!("`{name}` cannot hold keys"))?;
+    }
+    match table.get_mut(last) {
+        Some(Item::Value(written)) => {
+            *edited.decor_mut() = written.decor().clone();
+            *written = edited;
+        }
+        _ => {
+            table.insert(last, Item::Value(edited));
+        }
+    }
+    Ok(document.to_string())
+}
+
+fn stands_under_a_comment(item: &Item) -> bool {
+    let Item::Table(table) = item else {
+        return false;
+    };
+    let prefix = table.decor().prefix().and_then(|raw| raw.as_str());
+    prefix.is_some_and(|raw| raw.contains('#'))
+}
+
+fn remove_below(table: &mut dyn TableLike, path: &[&str]) {
     let Some((first, rest)) = path.split_first() else {
-        table.clear();
         return;
     };
     if rest.is_empty() {
-        table.remove(*first);
+        table.remove(first);
         return;
     }
-    if let Some(Value::Table(below)) = table.get_mut(*first) {
-        remove_at(below, rest);
-        if below.is_empty() {
-            table.remove(*first);
+    let Some(below) = table.get_mut(first) else {
+        return;
+    };
+    let emptied = match below.as_table_like_mut() {
+        Some(below_table) => {
+            remove_below(below_table, rest);
+            below_table.is_empty()
         }
+        None => false,
+    };
+    if emptied && !stands_under_a_comment(below) {
+        table.remove(first);
     }
+}
+
+/// `text` without what is at `path` and without every table the removal
+/// leaves empty, unless a comment stands over the table. The rest stays as
+/// the user wrote it.
+pub fn remove_in_text(text: &str, path: &[&str]) -> Result<String, String> {
+    let mut document = document(text)?;
+    remove_below(document.as_table_mut(), path);
+    Ok(document.to_string())
 }
 
 /// Every value that is not a table, with its dotted key under `prefix`.
@@ -126,16 +191,27 @@ pub fn read(file: &Path) -> Result<Table, String> {
     }
 }
 
-/// Writes the table so that a reader sees the old file or the new one; an
-/// empty table removes the file.
-pub fn write(file: &Path, table: &Table) -> io::Result<()> {
-    if table.is_empty() {
-        return match fs::remove_file(file) {
-            Err(cause) if cause.kind() != io::ErrorKind::NotFound => Err(cause),
-            _ => Ok(()),
-        };
+/// The text of a file; empty when the file is not there.
+pub fn read_text(file: &Path) -> io::Result<String> {
+    match fs::read_to_string(file) {
+        Err(cause) if cause.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        read => read,
     }
-    let text = toml::to_string(table).map_err(io::Error::other)?;
+}
+
+pub fn remove_file(file: &Path) -> io::Result<()> {
+    match fs::remove_file(file) {
+        Err(cause) if cause.kind() != io::ErrorKind::NotFound => Err(cause),
+        _ => Ok(()),
+    }
+}
+
+/// Writes the text so that a reader sees the old file or the new one; a
+/// text with nothing in it removes the file.
+pub fn write_text(file: &Path, text: &str) -> io::Result<()> {
+    if text.trim().is_empty() {
+        return remove_file(file);
+    }
     if let Some(directory) = file.parent() {
         fs::create_dir_all(directory)?;
     }

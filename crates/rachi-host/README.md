@@ -7,16 +7,22 @@ written against it runs the same on a real machine and on a model of one.
 
 | Part | For |
 |---|---|
-| `Host` | the trait: `run` a command that changes the system, `query` one that only reads; `read`, `exists`, `write_atomic`, `create_dir`, `remove`, `rename`, `exchange`, `sync`; `effective_uid`, `boot_id` |
+| `Host` | the trait: `run` a command that changes the system, `query` one that only reads; `read`, `exists`, `list` (the names in a directory), `lock`, `write_atomic`, `create_dir`, `remove`, `rename`, `exchange`, `sync`; `effective_uid`, `boot_id` |
+| `FileLock` | an exclusive lock on a file (`flock`), taken without waiting: `lock` answers `None` when somebody else holds it; released when the value is dropped or the process ends |
 | `Output` | a finished command: exit status, stdout, stderr; `checked` turns a non-zero status into an error |
 | `HostError` | a request that was not carried out: what was asked and why it failed |
 | `RealHost` | the machine itself; commands get the `C` locale, `exchange` is `renameat2` with `RENAME_EXCHANGE`, `sync` is `syncfs` |
 | `FakeHost`, `FakeTree` | a machine in memory with a transcript |
 
+`&mut H` and `Box<H>` are hosts too, so a caller can lend its host or hold one whose type is
+chosen at run time.
+
 ## The fake
 
 Every changing call adds one line to the transcript (`run: …`, `write: …`, `mkdir: …`,
-`remove: …`, `rename: … -> …`, `exchange: … <-> …`, `sync: …`); reading calls add none.
+`remove: …`, `rename: … -> …`, `exchange: … <-> …`, `sync: …`); reading calls add none, and
+neither does `lock`, which also puts no file into the tree: a lock is held by one handle and
+seen as taken by every other handle of the same machine until it is dropped.
 `fail_on(prefix)` makes the next changing call whose line starts with the prefix fail without
 effect, once: a power cut just before that call. Failing on each line of a clean run's
 transcript in turn walks through every point where an operation can be interrupted.

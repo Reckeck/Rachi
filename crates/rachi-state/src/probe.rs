@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rachi_host::Host;
 use rachi_paths::SystemPaths;
@@ -56,10 +56,6 @@ impl<'system> Probe<'system> {
             part: part.to_owned(),
             reason: reason.into(),
         });
-    }
-
-    fn kernel_file(&self, relative: &str) -> PathBuf {
-        self.paths.root().join(relative)
     }
 
     fn text(&mut self, path: &Path) -> Result<Option<String>, String> {
@@ -124,13 +120,13 @@ impl<'system> Probe<'system> {
     }
 
     pub fn kernel(&mut self) -> Option<String> {
-        let path = self.kernel_file("proc/sys/kernel/osrelease");
+        let path = self.paths.kernel_release();
         self.expected_text("versions.kernel", &path)
             .map(|text| text.trim().to_owned())
     }
 
     pub fn cpu_vendor(&mut self) -> Option<CpuVendor> {
-        let path = self.kernel_file("proc/cpuinfo");
+        let path = self.paths.cpu_table();
         let text = self.expected_text("hardware.cpu_vendor", &path)?;
         hwprobe::cpu_vendor(&text).map(|vendor| match vendor {
             hwprobe::CpuVendor::Intel => CpuVendor::Intel,
@@ -140,7 +136,7 @@ impl<'system> Probe<'system> {
 
     pub fn memory_bytes(&mut self) -> Option<u64> {
         const PART: &str = "hardware.memory_bytes";
-        let path = self.kernel_file("proc/meminfo");
+        let path = self.paths.memory_table();
         let text = self.expected_text(PART, &path)?;
         let bytes = hwprobe::memory_bytes(&text);
         if bytes.is_none() {
@@ -165,7 +161,7 @@ impl<'system> Probe<'system> {
     }
 
     pub fn firmware(&mut self) -> Firmware {
-        let interface = self.kernel_file("sys/firmware/efi");
+        let interface = self.paths.efi_interface();
         if self.flag(&interface) {
             Firmware::Uefi
         } else {

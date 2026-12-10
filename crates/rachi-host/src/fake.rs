@@ -1,11 +1,11 @@
 //! A model of a machine that records what was changed on it.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use crate::{Host, HostError, Output, Result, command_line};
+use crate::{FileLock, Host, HostError, Output, Result, command_line};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Entry {
@@ -41,6 +41,18 @@ impl FakeTree {
 
     pub fn is_dir(&self, path: &Path) -> bool {
         self.exists(path) && self.file(path).is_none()
+    }
+
+    /// The names directly under a directory, sorted.
+    pub fn names_in(&self, directory: &Path) -> Vec<String> {
+        let names: BTreeSet<String> = self
+            .entries
+            .keys()
+            .filter_map(|known| known.strip_prefix(directory).ok())
+            .filter_map(|below| below.components().next())
+            .map(|name| name.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        names.into_iter().collect()
     }
 
     /// Every file and every directory that was made, in path order.
@@ -150,6 +162,20 @@ struct Machine {
     fail_on: Option<String>,
     uid: u32,
     boot_id: String,
+    locked: BTreeSet<PathBuf>,
+}
+
+struct HeldLock {
+    machine: Rc<RefCell<Machine>>,
+    path: PathBuf,
+}
+
+impl Drop for HeldLock {
+    fn drop(&mut self) {
+        if let Ok(mut machine) = self.machine.try_borrow_mut() {
+            machine.locked.remove(&self.path);
+        }
+    }
 }
 
 impl Machine {
@@ -215,6 +241,7 @@ impl FakeHost {
                 fail_on: None,
                 uid: 0,
                 boot_id: "boot-0001".to_owned(),
+                locked: BTreeSet::new(),
             })),
         }
     }
@@ -323,6 +350,30 @@ impl Host for FakeHost {
         Ok(self.machine.borrow().tree.exists(path))
     }
 
+    fn list(&mut self, path: &Path) -> Result<Option<Vec<String>>> {
+        let machine = self.machine.borrow();
+        if machine.tree.file(path).is_some() {
+            return Err(HostError::new(
+                format!("list: {}", path.display()),
+                "not a directory",
+            ));
+        }
+        if !machine.tree.exists(path) {
+            return Ok(None);
+        }
+        Ok(Some(machine.tree.names_in(path)))
+    }
+
+    fn lock(&mut self, path: &Path) -> Result<Option<FileLock>> {
+        if !self.machine.borrow_mut().locked.insert(path.to_path_buf()) {
+            return Ok(None);
+        }
+        Ok(Some(FileLock::holding(HeldLock {
+            machine: Rc::clone(&self.machine),
+            path: path.to_path_buf(),
+        })))
+    }
+
     fn write_atomic(&mut self, path: &Path, content: &[u8], mode: u32) -> Result<()> {
         let line = format!(
             "write: {} mode {mode:o}, {} bytes",
@@ -398,6 +449,39 @@ mod tests {
 
     fn path(text: &str) -> &Path {
         Path::new(text)
+    }
+
+    #[test]
+    fn list_gives_the_names_directly_under_a_directory() {
+        let mut host = FakeHost::new()
+            .with_file("/top/second/deep/file", "")
+            .with_file("/top/first", "")
+            .with_dir("/top/third");
+        assert_eq!(
+            host.list(path("/top")).unwrap(),
+            Some(vec![
+                "first".to_owned(),
+                "second".to_owned(),
+                "third".to_owned()
+            ])
+        );
+        assert_eq!(host.list(path("/top/third")).unwrap(), Some(Vec::new()));
+        assert_eq!(host.list(path("/absent")).unwrap(), None);
+        assert!(host.list(path("/top/first")).is_err());
+    }
+
+    #[test]
+    fn a_lock_is_held_for_every_handle_until_it_is_dropped() {
+        let mut host = FakeHost::new();
+        let mut other = host.clone();
+        let held = host.lock(path("/volatile/lock")).unwrap();
+        assert!(held.is_some());
+        assert!(other.lock(path("/volatile/lock")).unwrap().is_none());
+        assert!(other.lock(path("/volatile/other")).unwrap().is_some());
+        drop(held);
+        assert!(other.lock(path("/volatile/lock")).unwrap().is_some());
+        assert!(host.transcript().is_empty());
+        assert!(!host.tree().exists(path("/volatile")));
     }
 
     #[test]

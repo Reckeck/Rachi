@@ -30,7 +30,11 @@ per file. Configuration of applications is not here. It is what `rachi config` r
 - `get` and `diff` refuse a user file whose values cannot be trusted with `config.invalid`.
   `set` repairs a wrong value; `reset` without a key removes even a file that is not TOML.
 - No output carries a path of the user's directory: a file is named by its layer and file name.
-- Writing replaces the file by rename. Comments in a user file do not survive `set`.
+- Writing replaces the file by rename. `set` and `reset` edit the user's text in place
+  (`toml_edit`): comments, order and spelling of everything else stay. A key that is new goes
+  after what is there. `reset` of a key also drops a table it leaves empty, unless a comment
+  stands over that table; a file left with nothing in it is removed, and `reset` of a whole
+  file removes the file with its comments.
 
 ## Check
 

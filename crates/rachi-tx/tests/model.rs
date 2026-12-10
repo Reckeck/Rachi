@@ -289,6 +289,7 @@ fn home_is_refused_where_it_is_not_snapshotted() {
     assert_eq!(error.id(), "module.unsupported");
     assert_eq!(error.code().as_u8(), 6);
     assert_eq!(error.details()["module"], "fs.mem");
+    assert_eq!(error.details()["config"], "home");
     assert!(world.fs.transcript().is_empty());
     assert_eq!(world.state_file(), None);
 
@@ -647,4 +648,68 @@ fn rollback_interrupted_before_any_step_ends_the_same_when_repeated() {
         assert_eq!(world.state_file(), None, "{step:?}");
         assert_eq!(world.states(), [TxRecordState::RolledBack], "{step:?}");
     }
+}
+
+fn held_elsewhere(world: &World) -> rachi_host::FileLock {
+    use rachi_host::Host;
+    let mut other_process = world.host.clone();
+    other_process
+        .lock(&world.paths.lock_file())
+        .unwrap()
+        .expect("nobody holds the lock yet")
+}
+
+#[test]
+fn while_another_rachi_changes_the_system_every_change_is_refused() {
+    let world = World::root_only();
+    let held = held_elsewhere(&world);
+    let tx = world.tx();
+    let refusals = [
+        tx.begin(Who::User, "", false).unwrap_err(),
+        tx.track(&root(), &[]).unwrap_err(),
+        tx.commit(&NoChecks).unwrap_err(),
+        tx.rollback(None).unwrap_err(),
+        tx.guard_mutation().unwrap_err(),
+    ];
+    for refusal in refusals {
+        assert_eq!(refusal.id(), "system.busy");
+        assert_eq!(refusal.code(), rachi_agent::ExitCode::Failure);
+    }
+    assert!(world.fs.transcript().is_empty());
+    assert!(world.host.transcript().is_empty());
+
+    drop(held);
+    tx.begin(Who::User, "", false).unwrap();
+}
+
+#[test]
+fn reading_needs_no_lock() {
+    let world = World::root_only();
+    world.tx().begin(Who::User, "", false).unwrap();
+    let _held = held_elsewhere(&world);
+    world.host.set_effective_uid(1000);
+    assert!(matches!(
+        world.tx().condition().unwrap(),
+        Condition::Open(_)
+    ));
+    assert_eq!(world.states(), [TxRecordState::Open]);
+}
+
+#[test]
+fn an_operation_gives_the_lock_back_when_it_ends_either_way() {
+    let world = World::root_only();
+    let tx = world.tx();
+    tx.begin(Who::User, "", false).unwrap();
+    tx.begin(Who::User, "", false).unwrap_err();
+    tx.commit(&NoChecks).unwrap();
+    drop(held_elsewhere(&world));
+}
+
+#[test]
+fn without_root_the_refusal_is_code_3_even_while_the_lock_is_held() {
+    let world = World::root_only();
+    let _held = held_elsewhere(&world);
+    world.host.set_effective_uid(1000);
+    let refusal = world.tx().begin(Who::User, "", false).unwrap_err();
+    assert_eq!(refusal.id(), "auth.required");
 }

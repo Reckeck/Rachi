@@ -480,6 +480,11 @@ pub trait SnapshotFs {
     fn mount_ro(&self, id: &SnapshotId) -> Result<MountPoint>;
 
     /// Makes the snapshot's content the content of its configuration.
+    ///
+    /// The caller holds the lock of the system (`SystemPaths::lock_file`,
+    /// taken by `rachi-tx` before its first check) for the whole call, and
+    /// for `settle` too. An implementation relies on that and takes no lock
+    /// of its own: a second lock on the same file would be refused.
     fn rollback(&self, id: &SnapshotId) -> Result<RollbackOutcome>;
 
     /// Brings single files back to what they were in the snapshot; a file

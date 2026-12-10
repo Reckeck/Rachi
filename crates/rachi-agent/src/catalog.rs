@@ -82,6 +82,10 @@ pub mod ids {
         details: &[
             DetailField::required("module", "Module id, <kind>.<id>"),
             DetailField::optional("cap", "The capability that is missing"),
+            DetailField::optional(
+                "config",
+                "The snapshot configuration the system does not have",
+            ),
         ],
     };
 

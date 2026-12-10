@@ -16,17 +16,27 @@ snapshots. Written against the snapshot trait, so it names no file system and no
 | `Transactions` | the operations over a `SnapshotFs`, a `Host` and the paths of a system: `condition`, `guard_mutation`, `begin`, `track`, `commit`, `rollback`, `list` |
 | `Validate`, `NoChecks` | what a commit asks before its post snapshots; a refusal is passed on as it is and the transaction stays open |
 | `Committed`, `RolledBack`, `TxRecord` | what the operations answer; all serialisable, with a JSON Schema |
-| `errors` | the error ids of the crate for the catalogue of a binary: `tx.busy`, `tx.open`, `tx.none` (1), `tx.unknown` (2), `system.snapshot_boot` (5), `system.reboot_pending` (1) |
+| `errors` | the error ids of the crate for the catalogue of a binary: `tx.busy`, `tx.open`, `tx.none` (1), `tx.unknown` (2), `system.snapshot_boot` (5), `system.reboot_pending` (1), `system.busy` (1: another rachi holds the lock) |
 
 No file means no transaction. A file that cannot be read, or one of another schema number, is
 an `internal.error` that names the file: nothing is guessed about a transaction.
 
 ## The operations
 
-Every operation that changes something first asks, in this order: root (`auth.required`, 3), not
-booted from a snapshot (5), no reboot pending after a rollback, and lets the snapshot layer
-`settle` an interrupted rollback. `guard_mutation` is that same question for the commands
-outside this crate, plus the refusal `tx.open` for a transaction left open by another boot.
+Every operation that changes something first asks, in this order: root (`auth.required`, 3),
+the lock of the system (`system.busy`, 1), not booted from a snapshot (5), no reboot pending
+after a rollback, and lets the snapshot layer `settle` an interrupted rollback.
+`guard_mutation` is that same question for the commands outside this crate, plus the refusal
+`tx.open` for a transaction left open by another boot.
+
+The lock is an exclusive `flock` on the file `rachi-paths` names (`lock_file`), taken without
+waiting and held from the first look at the state file to the last write; it is released when
+the operation returns or the process ends. Without it two `begin` at once could both see "no
+transaction" and the second state file would replace the first. It is taken **once**, here:
+`SnapshotFs::rollback` and `settle` run inside it and must not take it again (a second `flock`
+on the same file from the same process is refused like anybody else's). `guard_mutation` gives
+the lock back when it returns, so it does not cover what its caller changes afterwards.
+`condition` and `list` only read: they take no lock and need no root.
 
 | Operation | Steps, in order | Interrupted |
 |---|---|---|

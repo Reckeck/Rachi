@@ -9,7 +9,8 @@ place and lets tests point a tool at a temporary root.
 | Part | For |
 |---|---|
 | `SystemPaths::new(root)` | system-wide files under a root: configuration, the install record, module and plugin directories, state and runtime directories, `os-release`, the boot partition, the snapshots directory |
-| transactions and rollback | `tx_state_file` (the open transaction), `rollback_record` (what the last rollback did), `snapboot_flag` and `reboot_flag` (while they exist, changes are refused), `top_level_mount` (where the top of the root file system is mounted during a rollback) |
+| transactions and rollback | `tx_state_file` (the open transaction), `rollback_record` (what the last rollback did), `snapboot_flag` and `reboot_flag` (while they exist, changes are refused), `top_level_mount` (where the top of the root file system is mounted during a rollback), `lock_file` (held by the one rachi that is changing the system) |
+| the kernel's tables | `kernel_release`, `cpu_table`, `memory_table`, `efi_interface` |
 | `UserPaths::from_env()` | a user's files by the XDG rules: configuration and `config_file(name)` in it, state, data, the defaults link, service sockets |
 
 ## Use

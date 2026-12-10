@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rachi_agent::{AgentError, DetailField, ErrorSpec, ExitCode, ids};
-use rachi_host::Host;
+use rachi_host::{FileLock, Host};
 use rachi_paths::SystemPaths;
 use rachi_snap::caps::fs as caps;
 use rachi_snap::{
@@ -75,6 +75,13 @@ pub mod errors {
         details: &[],
     };
 
+    pub const SYSTEM_BUSY: ErrorSpec = ErrorSpec {
+        id: "system.busy",
+        code: ExitCode::Failure,
+        summary: "Another rachi is changing the system; repeat the command when it has finished",
+        details: &[],
+    };
+
     pub const ALL: &[ErrorSpec] = &[
         TX_BUSY,
         TX_OPEN,
@@ -82,6 +89,7 @@ pub mod errors {
         TX_UNKNOWN,
         SYSTEM_SNAPSHOT_BOOT,
         SYSTEM_REBOOT_PENDING,
+        SYSTEM_BUSY,
     ];
 }
 
@@ -197,7 +205,7 @@ impl<'a, H: Host> Transactions<'a, H> {
         self
     }
 
-    /// What the state file says now. Reads only.
+    /// What the state file says now. Reads only: no root, no lock.
     pub fn condition(&self) -> Result<Condition> {
         self.store.condition(&mut *self.host.borrow_mut())
     }
@@ -206,13 +214,30 @@ impl<'a, H: Host> Transactions<'a, H> {
         self.host.borrow_mut().exists(&path).map_err(internal)
     }
 
-    fn refuse_unless_changes_are_allowed(&self) -> Result<()> {
+    /// The way into every operation that changes something: root, then the
+    /// lock of the system, kept by the caller until its last write. Two
+    /// programs that both saw "no transaction" would otherwise both open one.
+    fn enter(&self) -> Result<FileLock> {
         if self.host.borrow().effective_uid() != 0 {
             return Err(
                 AgentError::new(ids::AUTH_REQUIRED, "changing the system needs root")
                     .detail("action", "change the system"),
             );
         }
+        let lock = self
+            .host
+            .borrow_mut()
+            .lock(&self.paths.lock_file())
+            .map_err(internal)?;
+        lock.ok_or_else(|| {
+            AgentError::new(
+                errors::SYSTEM_BUSY,
+                "another rachi is changing the system: repeat the command when it has finished",
+            )
+        })
+    }
+
+    fn refuse_unless_changes_are_allowed(&self) -> Result<()> {
         if self.flag(self.paths.snapboot_flag())? {
             return Err(AgentError::new(
                 errors::SYSTEM_SNAPSHOT_BOOT,
@@ -310,11 +335,13 @@ impl<'a, H: Host> Transactions<'a, H> {
         AgentError::new(errors::TX_NONE, "no transaction is open")
     }
 
-    /// What every command that changes the system asks first: root, not
-    /// booted from a snapshot, no reboot pending, no transaction left open
-    /// by another boot. It also completes what an interrupted rollback or
-    /// commit left to do.
+    /// What every command that changes the system asks first: root, no
+    /// other rachi at work, not booted from a snapshot, no reboot pending,
+    /// no transaction left open by another boot. It also completes what an
+    /// interrupted rollback or commit left to do. The lock is given back
+    /// when this returns: it does not cover what the caller does next.
     pub fn guard_mutation(&self) -> Result<()> {
+        let _lock = self.enter()?;
         match self.prepare()? {
             Condition::Stale(state) => Err(Self::left_open(&state)),
             Condition::None | Condition::Open(_) => Ok(()),
@@ -329,13 +356,15 @@ impl<'a, H: Host> Transactions<'a, H> {
             ids::MODULE_UNSUPPORTED,
             format!("{config} is not snapshotted on this system"),
         )
-        .detail("module", self.fs.module()))
+        .detail("module", self.fs.module())
+        .detail("config", config.to_string()))
     }
 
     /// Opens a transaction: a pre snapshot of the root, of `home` too when
     /// asked, then the state file. The snapshots come first, so the file is
     /// in none of them: a root rolled back has no transaction.
     pub fn begin(&self, who: Who, description: &str, home: bool) -> Result<TxState> {
+        let _lock = self.enter()?;
         match self.prepare()? {
             Condition::None => {}
             Condition::Open(state) => return Err(Self::busy(&state)),
@@ -375,6 +404,7 @@ impl<'a, H: Host> Transactions<'a, H> {
     /// changed, before they are. A configuration joins on its first file:
     /// its pre snapshot is taken here.
     pub fn track(&self, config: &ConfigId, files: &[PathBuf]) -> Result<TxState> {
+        let _lock = self.enter()?;
         let mut state = match self.prepare()? {
             Condition::Open(state) => state,
             Condition::Stale(state) => return Err(Self::left_open(&state)),
@@ -408,6 +438,7 @@ impl<'a, H: Host> Transactions<'a, H> {
     /// after its first post snapshot is decided: this call, or any other
     /// that changes the system, completes it.
     pub fn commit(&self, checks: &dyn Validate) -> Result<Committed> {
+        let _lock = self.enter()?;
         self.refuse_unless_changes_are_allowed()?;
         let state = match self.condition()? {
             Condition::Open(state) | Condition::Stale(state) => state,
@@ -459,6 +490,7 @@ impl<'a, H: Host> Transactions<'a, H> {
     /// none is open: the root is rolled back to that transaction's pre
     /// snapshot.
     pub fn rollback(&self, id: Option<&TxId>) -> Result<RolledBack> {
+        let _lock = self.enter()?;
         let condition = self.prepare()?;
         match (condition, id) {
             (Condition::Open(state) | Condition::Stale(state), None) => self.roll_back_open(&state),
@@ -492,7 +524,7 @@ impl<'a, H: Host> Transactions<'a, H> {
     }
 
     /// Every transaction the snapshots still tell of, oldest first, and the
-    /// open one. Reads only.
+    /// open one. Reads only: no root, no lock.
     pub fn list(&self) -> Result<Vec<TxRecord>> {
         struct Seen {
             who: Option<Who>,

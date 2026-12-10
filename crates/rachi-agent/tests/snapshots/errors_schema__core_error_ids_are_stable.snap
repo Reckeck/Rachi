@@ -82,6 +82,11 @@ expression: "errors_schema(&ErrorCatalog::core())"
           "description": "The capability that is missing",
           "name": "cap",
           "required": false
+        },
+        {
+          "description": "The snapshot configuration the system does not have",
+          "name": "config",
+          "required": false
         }
       ],
       "id": "module.unsupported",

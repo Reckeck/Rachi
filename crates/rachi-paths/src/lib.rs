@@ -121,6 +121,31 @@ impl SystemPaths {
     pub fn os_release(&self) -> PathBuf {
         self.root.join("etc/os-release")
     }
+
+    /// Held by the one rachi that is changing the system.
+    pub fn lock_file(&self) -> PathBuf {
+        self.runtime_dir().join("lock")
+    }
+
+    /// The release of the running kernel, as the kernel tells it.
+    pub fn kernel_release(&self) -> PathBuf {
+        self.root.join("proc/sys/kernel/osrelease")
+    }
+
+    /// The kernel's table of processors.
+    pub fn cpu_table(&self) -> PathBuf {
+        self.root.join("proc/cpuinfo")
+    }
+
+    /// The kernel's table of memory.
+    pub fn memory_table(&self) -> PathBuf {
+        self.root.join("proc/meminfo")
+    }
+
+    /// Present when the machine was started through UEFI.
+    pub fn efi_interface(&self) -> PathBuf {
+        self.root.join("sys/firmware/efi")
+    }
 }
 
 /// Per-user locations, resolved from the XDG variables with the standard
@@ -247,6 +272,20 @@ mod tests {
         assert_eq!(system.boot_dir(), root.join("boot"));
         assert_eq!(system.snapshots_dir(), root.join(".snapshots"));
         assert_eq!(system.os_release(), root.join("etc/os-release"));
+        assert_eq!(system.lock_file(), root.join("run/rachi/lock"));
+    }
+
+    #[test]
+    fn the_tables_of_the_kernel_follow_the_root() {
+        let root = env::temp_dir().join("rachi-paths-test-root");
+        let system = SystemPaths::new(&root);
+        assert_eq!(
+            system.kernel_release(),
+            root.join("proc/sys/kernel/osrelease")
+        );
+        assert_eq!(system.cpu_table(), root.join("proc/cpuinfo"));
+        assert_eq!(system.memory_table(), root.join("proc/meminfo"));
+        assert_eq!(system.efi_interface(), root.join("sys/firmware/efi"));
     }
 
     #[test]
