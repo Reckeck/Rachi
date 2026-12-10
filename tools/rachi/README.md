@@ -12,8 +12,13 @@ only; the logic lives in the `rachi-*` crates so that other front ends share it.
 | `rachi schema state` | prints the JSON Schema of `rachi state --json` | works |
 | `rachi doctor [--fix]` | checks the system's health and applies the safe fixes | answers `module.deferred` (exit code 6) |
 | `rachi tx begin\|commit\|rollback\|list` | opens, keeps, takes back and lists transactions | answers `module.deferred` |
-| `rachi config get\|set\|validate\|diff\|reset` | reads and changes RachiOS's own configuration | answers `module.deferred` |
-| `rachi schema doctor\|tx\|config` | prints a JSON Schema | answers `module.deferred` |
+| `rachi config get <key>` | prints a key, a table or a whole file as the layers give it (`rachi-config`) | works |
+| `rachi config set <key> <value>` | sets a key in the user's layer after checking the result | works; `--dry-run` writes nothing |
+| `rachi config reset [<key>]` | drops a key, a file or the whole user's layer | works; `--dry-run` writes nothing |
+| `rachi config validate` | checks the user's layer and the `schema` field of the machine's files; exit code 4 with findings | works |
+| `rachi config diff` | lists where the user's layer differs from the defaults; exit code 4 when it does | works |
+| `rachi schema config` | prints the schema of every configuration file and of each `config` command's output | works |
+| `rachi schema doctor\|tx` | prints a JSON Schema | answers `module.deferred` |
 
 All take `--json`; the changing ones take `--dry-run`.
 
@@ -26,13 +31,18 @@ All take `--json`; the changing ones take `--dry-run`.
   catalogue that `rachi schema errors` prints. Ids are added, never renamed.
 - The output does not depend on the locale. `rachi state` leaves out what identifies the
   machine or its people.
+- A key is `<file>.<path>`, as in `snapshots.snapboot.home`. A key nobody knows is
+  `config.unknown_key`, a value the schema refuses is `input.invalid`: both exit code 2.
+  `config validate` and `config diff` that find something print their data and exit with 4;
+  a user file that cannot be trusted refuses `get` and `diff` with `config.invalid` (4).
+- `rachi config` works on the layer of the user who runs it and needs no privileges.
 - Arguments that clap itself refuses still exit with 2 and no envelope.
 
 ## Tests
 
 A debug build has a hidden global flag `--root <dir>`: the system paths then hang off that
 directory, so a test describes a system in a temporary one. A release build does not have the
-flag. Commands the state asks of the system (`findmnt`, `systemctl`, `lspci`) are still the
+flag. The user's layer follows `XDG_CONFIG_HOME`, which the tests point into the same place. Commands the state asks of the system (`findmnt`, `systemctl`, `lspci`) are still the
 host's own, so the tests assert on what comes from files and only compare the rest.
 
 ## Check
@@ -41,5 +51,5 @@ host's own, so the tests assert on what comes from files and only compare the re
 cargo test -p rachi
 ```
 
-The snapshots of `schema errors` and `schema state` are in `tests/snapshots`: a renamed or lost
-id or field shows up in review.
+The snapshots of `schema errors`, `schema state` and `schema config` are in `tests/snapshots`:
+a renamed or lost id or field shows up in review.

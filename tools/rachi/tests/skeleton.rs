@@ -32,26 +32,8 @@ fn every_unwritten_command_is_known_and_deferred() {
         (&["tx", "commit"], "rachi.tx"),
         (&["tx", "rollback"], "rachi.tx"),
         (&["tx", "rollback", "some-id"], "rachi.tx"),
-        (
-            &["config", "get", "snapshots.snapboot.home"],
-            "rachi.config",
-        ),
-        (
-            &[
-                "config",
-                "set",
-                "snapshots.snapboot.home",
-                "true",
-                "--dry-run",
-            ],
-            "rachi.config",
-        ),
-        (&["config", "validate"], "rachi.config"),
-        (&["config", "diff"], "rachi.config"),
-        (&["config", "reset", "--dry-run"], "rachi.config"),
         (&["schema", "doctor"], "rachi.doctor"),
         (&["schema", "tx"], "rachi.tx"),
-        (&["schema", "config"], "rachi.config"),
     ];
     for (arguments, module) in cases {
         let mut with_json = arguments.to_vec();

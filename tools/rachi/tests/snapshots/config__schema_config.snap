@@ -1,0 +1,277 @@
+---
+source: tools/rachi/tests/config.rs
+expression: schema
+---
+{
+  "commands": {
+    "diff": {
+      "$defs": {
+        "Difference": {
+          "description": "A key the user's layer sets to something else than the default.",
+          "properties": {
+            "default": true,
+            "key": {
+              "type": "string"
+            },
+            "user": true
+          },
+          "required": [
+            "key",
+            "default",
+            "user"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What `rachi config diff` prints.",
+      "properties": {
+        "differences": {
+          "items": {
+            "$ref": "#/$defs/Difference"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "differences"
+      ],
+      "title": "Differences",
+      "type": "object"
+    },
+    "get": {
+      "$defs": {
+        "Layer": {
+          "description": "Where a value or a finding comes from.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "Shipped with RachiOS.",
+              "type": "string"
+            },
+            {
+              "const": "user",
+              "description": "The user's own file.",
+              "type": "string"
+            },
+            {
+              "const": "system",
+              "description": "A file of the machine, written by the installer or the administrator.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The value of a key as the layers give it.",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "layer": {
+          "$ref": "#/$defs/Layer",
+          "description": "`user` when the user's layer has the key or anything under it."
+        },
+        "value": true
+      },
+      "required": [
+        "key",
+        "value",
+        "layer"
+      ],
+      "title": "Entry",
+      "type": "object"
+    },
+    "reset": {
+      "$defs": {
+        "Change": {
+          "description": "One key whose value a `set` or a `reset` changes.",
+          "properties": {
+            "after": true,
+            "before": true,
+            "key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "key",
+            "before",
+            "after"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a `set` or a `reset` did, or would do under `--dry-run`.",
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/Change"
+          },
+          "type": "array"
+        },
+        "dry_run": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "dry_run",
+        "changes"
+      ],
+      "title": "Applied",
+      "type": "object"
+    },
+    "set": {
+      "$defs": {
+        "Change": {
+          "description": "One key whose value a `set` or a `reset` changes.",
+          "properties": {
+            "after": true,
+            "before": true,
+            "key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "key",
+            "before",
+            "after"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a `set` or a `reset` did, or would do under `--dry-run`.",
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/Change"
+          },
+          "type": "array"
+        },
+        "dry_run": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "dry_run",
+        "changes"
+      ],
+      "title": "Applied",
+      "type": "object"
+    },
+    "validate": {
+      "$defs": {
+        "Issue": {
+          "description": "Something wrong in a configuration file.",
+          "properties": {
+            "file": {
+              "description": "The name of the file inside its layer's directory.",
+              "type": "string"
+            },
+            "key": {
+              "description": "The key at fault, when the finding is about one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "layer": {
+              "$ref": "#/$defs/Layer"
+            },
+            "message": {
+              "description": "Not localised.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "layer",
+            "file",
+            "message"
+          ],
+          "type": "object"
+        },
+        "Layer": {
+          "description": "Where a value or a finding comes from.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "Shipped with RachiOS.",
+              "type": "string"
+            },
+            {
+              "const": "user",
+              "description": "The user's own file.",
+              "type": "string"
+            },
+            {
+              "const": "system",
+              "description": "A file of the machine, written by the installer or the administrator.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What `rachi config validate` prints.",
+      "properties": {
+        "issues": {
+          "items": {
+            "$ref": "#/$defs/Issue"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "issues"
+      ],
+      "title": "Validation",
+      "type": "object"
+    }
+  },
+  "files": {
+    "snapshots": {
+      "$defs": {
+        "HomeMode": {
+          "oneOf": [
+            {
+              "const": "rw",
+              "description": "Mounted as usual: what is written there stays.",
+              "type": "string"
+            },
+            {
+              "const": "overlay",
+              "description": "Under an overlay: what is written there is gone after the reboot.",
+              "type": "string"
+            }
+          ]
+        },
+        "Snapboot": {
+          "additionalProperties": false,
+          "description": "A boot from a snapshot.",
+          "properties": {
+            "home": {
+              "$ref": "#/$defs/HomeMode",
+              "default": "rw",
+              "description": "What the home directories are while the system runs from a snapshot."
+            }
+          },
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`snapshots.toml`: how snapshots behave for this user.",
+      "properties": {
+        "snapboot": {
+          "$ref": "#/$defs/Snapboot",
+          "default": {
+            "home": "rw"
+          }
+        }
+      },
+      "title": "Snapshots",
+      "type": "object"
+    }
+  }
+}

@@ -107,7 +107,7 @@ fn main() -> ExitCode {
         Command::State => emit(state::run(&environment), json),
         Command::Doctor(arguments) => emit(doctor::run(arguments), json),
         Command::Tx { command } => emit(tx::run(command), json),
-        Command::Config { command } => emit(config::run(command), json),
+        Command::Config { command } => emit(config::run(command, &environment), json),
         Command::Schema { name } => match schema(*name) {
             Ok(report) => emit(Ok(report), true),
             failed => emit(failed, json),
