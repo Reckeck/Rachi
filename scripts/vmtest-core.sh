@@ -29,6 +29,11 @@ fi
 # The release build: it has none of the hidden test switches.
 cargo build -q --release -p rachi
 export VMTEST_RACHI="$target/release/rachi"
+# The contract of the snapshot trait, to be run on the guest's own btrfs.
+VMTEST_CONTRACT="$(cargo test -q --release -p rachi-snap --test contract_btrfs --no-run --message-format=json \
+    | sed -n 's/.*"name":"contract_btrfs".*"executable":"\([^"]*\)".*/\1/p')"
+[ -x "$VMTEST_CONTRACT" ] || { echo "the contract test binary was not built" >&2; exit 1; }
+export VMTEST_CONTRACT
 
 if [ -z "${VMTEST_INSTALLED-}" ]; then
     VMTEST_INSTALLED="$(mktemp -d)"

@@ -15,9 +15,10 @@ use std::time::{Duration, Instant};
 use rachi_vmtest::{Agent, ExecRequest};
 use serde_json::Value;
 
-use common::{Scenario, ask, boot, installed_machine, power_off, required_path};
+use common::{Scenario, ask, boot, installed_machine, power_off, required_path, shell};
 
 const RACHI: &str = "/usr/local/bin/rachi";
+const CONTRACT: &str = "/usr/local/bin/rachi-snap-contract";
 const ROOT_DEVICE: &str = "/dev/mapper/rachi-root";
 const IMAGES: &str = "/efi/EFI/Linux";
 const IMAGE: &str = "rachios.efi";
@@ -316,4 +317,37 @@ fn tx_rollback_root() {
 
     assert_commit_leaves_a_pair(&mut agent);
     finish("tx_rollback_root", began, scenario, agent);
+}
+
+#[test]
+#[ignore = "needs a test image, QEMU, OVMF and rachi: scripts/vmtest-core.sh runs it"]
+fn fs_contract_btrfs() {
+    let began = Instant::now();
+    let (scenario, mut agent) = started("core");
+    let binary = std::fs::read(required_path("VMTEST_CONTRACT"))
+        .expect("the contract test binary is readable");
+    agent
+        .write_file(CONTRACT, &binary, 0o755)
+        .expect("the contract tests are put into the installed system");
+    let snapshots = "snapper --no-dbus -c root list";
+    let before = ask(&mut agent, snapshots);
+
+    let (code, printed) = shell(
+        &mut agent,
+        &format!("RACHI_SNAP_CONTRACT_REAL=1 {CONTRACT} --ignored --nocapture"),
+        Duration::from_secs(900),
+    );
+    println!("{printed}");
+    assert_eq!(code, Some(0), "the contract does not hold on real btrfs");
+    assert!(
+        printed.contains("test result: ok. 1 passed"),
+        "the real run was not the one test that ran"
+    );
+    assert_eq!(
+        ask(&mut agent, snapshots),
+        before,
+        "the contract tests left snapshots behind"
+    );
+    ask(&mut agent, "test ! -e /var/lib/rachi-contract");
+    finish("fs_contract_btrfs", began, scenario, agent);
 }

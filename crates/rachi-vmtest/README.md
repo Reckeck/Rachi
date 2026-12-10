@@ -34,6 +34,7 @@ A new hypervisor is a new adapter and one more arm in the factory; scenarios do 
 | `tests/install.rs` `install_resume_after_failure` | the package manager is killed in the middle of a package (after `VMTEST_KILL_AFTER` recorded ones, 30 by default); `--resume` finishes without partitioning or formatting again, and the system boots with every package whole |
 | `tests/core.rs` `doctor_clean` | on a fresh installation `rachi doctor --json` is one document without a critical finding; `rachi state --json` names the root `@`, a disk installation, no failed unit |
 | `tests/core.rs` `tx_rollback_root` | a transaction creates, changes and deletes files in the root and writes to `/home` and `/var/log`; `rachi tx rollback` asks for a reboot and refuses changes until then; after the reboot the root is `@` with the old content, the files outside it are kept, the replaced root is a `@backup-*` with the changes, nothing is left half-way; then a committed transaction leaves a pre/post pair |
+| `tests/core.rs` `fs_contract_btrfs` | the contract tests of the snapshot trait (`rachi-snap`, `contract_btrfs`) pass as root on the guest's own snapper and btrfs, and leave no snapshot behind |
 
 All are ignored by default: they need QEMU, firmware images and a guest. `scripts/vmtest.sh`
 runs the self-check, `scripts/vmtest-live.sh <image.iso>` the live image and the
@@ -48,7 +49,8 @@ machine installs it, plants the agent and saves the state as `installed`; the ot
 to that state (`tests/common`, `installed_machine`). `vmtest-core.sh` keeps the machines for
 one run; with `VMTEST_INSTALLED=<directory>` they stay there, and a later run with the same
 image starts from the saved state at once. `rachi` is no package yet, so
-`vmtest-core.sh` builds it (release) and a scenario puts it into the started system; `rachi` runs with `HOME=/root`, as under
+`vmtest-core.sh` builds it (release) and a scenario puts it into the started system, as it
+puts the contract test binary of `rachi-snap` there; `rachi` runs with `HOME=/root`, as under
 `sudo`.
 
 The scenarios' disks are thrown away with their machines and run with `cache=unsafe`
