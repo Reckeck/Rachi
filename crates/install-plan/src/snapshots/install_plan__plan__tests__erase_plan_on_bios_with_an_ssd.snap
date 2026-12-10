@@ -1,0 +1,370 @@
+---
+source: crates/install-plan/src/plan.rs
+expression: bios_plan(&bios_facts())
+---
+{
+  "jobs": [
+    {
+      "id": "partition",
+      "params": {
+        "disk": "/dev/disk/by-id/virtio-target",
+        "script": "label: gpt\nunit: sectors\nsector-size: 512\n\nstart=2048, size=2048, type=21686148-6449-6E6F-744E-656564454649, name=\"RACHI_BIOS\"\nstart=4096, size=2097152, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=\"RACHI_BOOT\"\nstart=2101248, size=132114432, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name=\"RACHI_ROOT\"\n"
+      }
+    },
+    {
+      "id": "format",
+      "params": {
+        "disk": "/dev/disk/by-id/virtio-target",
+        "boot_partition": 2,
+        "boot_label": "RACHI_BOOT",
+        "root_partition": 3,
+        "luks": {
+          "label": "RACHI_ROOT",
+          "name": "rachi-root",
+          "pbkdf": "argon2id",
+          "allow_discards": true
+        },
+        "fs_label": "rachios",
+        "subvolumes": [
+          "@",
+          "@home",
+          "@snapshots",
+          "@var_log",
+          "@var_cache",
+          "@containers",
+          "@swap"
+        ]
+      }
+    },
+    {
+      "id": "mount",
+      "params": {
+        "disk": "/dev/disk/by-id/virtio-target",
+        "boot_partition": 2,
+        "root_partition": 3,
+        "luks": {
+          "label": "RACHI_ROOT",
+          "name": "rachi-root",
+          "pbkdf": "argon2id",
+          "allow_discards": true
+        },
+        "mounts": [
+          {
+            "subvolume": "@",
+            "target": "",
+            "options": "noatime,compress=zstd:1,discard=async"
+          },
+          {
+            "subvolume": "@home",
+            "target": "home",
+            "options": "noatime,compress=zstd:1,discard=async"
+          },
+          {
+            "subvolume": "@snapshots",
+            "target": ".snapshots",
+            "options": "noatime,compress=zstd:1,discard=async"
+          },
+          {
+            "subvolume": "@var_log",
+            "target": "var/log",
+            "options": "noatime,compress=zstd:1,discard=async"
+          },
+          {
+            "subvolume": "@var_cache",
+            "target": "var/cache",
+            "options": "noatime,compress=zstd:1,discard=async"
+          },
+          {
+            "subvolume": "@containers",
+            "target": "var/lib/containers",
+            "options": "noatime,compress=zstd:1,discard=async"
+          },
+          {
+            "subvolume": "@swap",
+            "target": "swap",
+            "options": "noatime,compress=zstd:1,discard=async"
+          }
+        ],
+        "boot": {
+          "target": "boot",
+          "options": "umask=0077"
+        }
+      }
+    },
+    {
+      "id": "unpack",
+      "params": {
+        "repository": "/live/repo",
+        "packages": [
+          "base",
+          "linux",
+          "linux-firmware",
+          "mkinitcpio",
+          "btrfs-progs",
+          "cryptsetup",
+          "snapper",
+          "dosfstools",
+          "sudo",
+          "polkit",
+          "networkmanager",
+          "limine",
+          "sbctl",
+          "systemd-ukify",
+          "openssl",
+          "niri",
+          "xwayland-satellite",
+          "greetd",
+          "greetd-tuigreet",
+          "waybar",
+          "fuzzel",
+          "mako",
+          "swaybg",
+          "swaylock",
+          "swayidle",
+          "alacritty",
+          "xdg-desktop-portal-gtk",
+          "mesa",
+          "pipewire",
+          "wireplumber",
+          "noto-fonts",
+          "otf-font-awesome"
+        ]
+      }
+    },
+    {
+      "id": "fstab",
+      "params": {
+        "disk": "/dev/disk/by-id/virtio-target",
+        "boot_partition": 2,
+        "luks_name": "rachi-root",
+        "entries": [
+          {
+            "source": "root",
+            "target": "/",
+            "kind": "btrfs",
+            "options": "subvol=@,noatime,compress=zstd:1,discard=async",
+            "pass": 0
+          },
+          {
+            "source": "root",
+            "target": "/home",
+            "kind": "btrfs",
+            "options": "subvol=@home,noatime,compress=zstd:1,discard=async",
+            "pass": 0
+          },
+          {
+            "source": "root",
+            "target": "/.snapshots",
+            "kind": "btrfs",
+            "options": "subvol=@snapshots,noatime,compress=zstd:1,discard=async",
+            "pass": 0
+          },
+          {
+            "source": "root",
+            "target": "/var/log",
+            "kind": "btrfs",
+            "options": "subvol=@var_log,noatime,compress=zstd:1,discard=async",
+            "pass": 0
+          },
+          {
+            "source": "root",
+            "target": "/var/cache",
+            "kind": "btrfs",
+            "options": "subvol=@var_cache,noatime,compress=zstd:1,discard=async",
+            "pass": 0
+          },
+          {
+            "source": "root",
+            "target": "/var/lib/containers",
+            "kind": "btrfs",
+            "options": "subvol=@containers,noatime,compress=zstd:1,discard=async",
+            "pass": 0
+          },
+          {
+            "source": "root",
+            "target": "/swap",
+            "kind": "btrfs",
+            "options": "subvol=@swap,noatime,compress=zstd:1,discard=async",
+            "pass": 0
+          },
+          {
+            "source": "boot",
+            "target": "/boot",
+            "kind": "vfat",
+            "options": "umask=0077",
+            "pass": 2
+          },
+          {
+            "source": {
+              "file": "/swap/swapfile"
+            },
+            "target": "none",
+            "kind": "swap",
+            "options": "defaults,pri=0",
+            "pass": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "crypttab",
+      "params": {
+        "disk": "/dev/disk/by-id/virtio-target",
+        "root_partition": 3,
+        "luks": {
+          "label": "RACHI_ROOT",
+          "name": "rachi-root",
+          "pbkdf": "argon2id",
+          "allow_discards": true
+        }
+      }
+    },
+    {
+      "id": "locale",
+      "params": {
+        "locale": "en_US.UTF-8",
+        "timezone": "Europe/Moscow",
+        "hostname": "rachi"
+      }
+    },
+    {
+      "id": "keyboard",
+      "params": {
+        "layouts": [
+          "us",
+          "ru"
+        ]
+      }
+    },
+    {
+      "id": "users",
+      "params": {
+        "users": [
+          {
+            "name": "user",
+            "admin": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "hwdrivers",
+      "params": {
+        "repository": "/live/repo",
+        "packages": []
+      }
+    },
+    {
+      "id": "session",
+      "params": {
+        "session_command": "niri-session",
+        "autologin": "user"
+      }
+    },
+    {
+      "id": "bootloader",
+      "params": {
+        "scheme": "bios",
+        "disk": "/dev/disk/by-id/virtio-target",
+        "boot": "boot"
+      }
+    },
+    {
+      "id": "swapfile",
+      "params": {
+        "path": "/swap/swapfile",
+        "bytes": 8589934592
+      }
+    },
+    {
+      "id": "initramfs",
+      "params": {
+        "scheme": "bios",
+        "disk": "/dev/disk/by-id/virtio-target",
+        "root_partition": 3,
+        "luks": {
+          "label": "RACHI_ROOT",
+          "name": "rachi-root",
+          "pbkdf": "argon2id",
+          "allow_discards": true
+        },
+        "hooks": [
+          "base",
+          "systemd",
+          "modconf",
+          "keyboard",
+          "sd-vconsole",
+          "block",
+          "sd-encrypt",
+          "filesystems",
+          "fsck"
+        ],
+        "command_line": "root=/dev/mapper/rachi-root rootflags=subvol=@ rw",
+        "image": {
+          "kernel": "/boot/vmlinuz-linux",
+          "initramfs": "/boot/initramfs-linux.img"
+        },
+        "resume_from": "/swap/swapfile",
+        "loader_config": {
+          "timeout": 3,
+          "entries": [
+            {
+              "name": "RachiOS",
+              "boot": {
+                "protocol": "linux",
+                "kernel": {
+                  "path": "boot():/vmlinuz-linux"
+                },
+                "initramfs": {
+                  "path": "boot():/initramfs-linux.img"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "secureboot",
+      "params": {
+        "firmware": "absent",
+        "boot": "boot",
+        "image": {
+          "kernel": "/boot/vmlinuz-linux",
+          "initramfs": "/boot/initramfs-linux.img"
+        }
+      }
+    },
+    {
+      "id": "snapper",
+      "params": {
+        "config": "root",
+        "settings": "SUBVOLUME=\"/\"\nFSTYPE=\"btrfs\"\nQGROUP=\"\"\nSPACE_LIMIT=\"0.5\"\nFREE_LIMIT=\"0.2\"\nUNIQUE_NUMBERS=\"yes\"\nALLOW_USERS=\"\"\nALLOW_GROUPS=\"\"\nSYNC_ACL=\"no\"\nBACKGROUND_COMPARISON=\"yes\"\nNUMBER_CLEANUP=\"yes\"\nNUMBER_MIN_AGE=\"3600\"\nNUMBER_LIMIT=\"50\"\nNUMBER_LIMIT_IMPORTANT=\"10\"\nTIMELINE_CREATE=\"no\"\nTIMELINE_CLEANUP=\"yes\"\nTIMELINE_MIN_AGE=\"3600\"\nTIMELINE_LIMIT_HOURLY=\"10\"\nTIMELINE_LIMIT_DAILY=\"10\"\nTIMELINE_LIMIT_WEEKLY=\"0\"\nTIMELINE_LIMIT_MONTHLY=\"10\"\nTIMELINE_LIMIT_QUARTERLY=\"0\"\nTIMELINE_LIMIT_YEARLY=\"10\"\nEMPTY_PRE_POST_CLEANUP=\"yes\"\nEMPTY_PRE_POST_MIN_AGE=\"3600\"\n",
+        "snapshots": "/.snapshots",
+        "first_snapshot": "fresh installation"
+      }
+    },
+    {
+      "id": "persist"
+    },
+    {
+      "id": "browser"
+    },
+    {
+      "id": "services",
+      "params": {
+        "enable": [
+          "NetworkManager.service",
+          "greetd.service",
+          "fstrim.timer"
+        ]
+      }
+    },
+    {
+      "id": "finish",
+      "params": {
+        "record": "schema = 1\nmode = \"disk\"\nfirmware = \"auto\"\nlocale = \"en_US.UTF-8\"\nkeymap = [\"us\", \"ru\"]\ntimezone = \"Europe/Moscow\"\nhostname = \"rachi\"\nsource = \"offline\"\n\n[disk]\ntarget = \"/dev/disk/by-id/virtio-target\"\nscenario = \"erase\"\n\n[disk.encryption]\npassword_file = \"/run/credentials/install/luks\"\ntpm2_pin = false\n\n[[users]]\nname = \"user\"\npassword_hash_file = \"/run/credentials/install/user\"\nadmin = true\n\n[storage]\nfs = \"btrfs\"\n\n[session]\nwm = [\"niri\"]\nsets = []\n\n[sizes]\n\n[browsers]\ninstall = []\nextensions = []\n"
+      }
+    }
+  ]
+}

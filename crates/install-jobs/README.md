@@ -18,6 +18,17 @@ open containers, the mounts and the files of the target; it changes nothing and 
 record of earlier runs. Resuming an installation is walking the plan again and running the
 steps whose `check` says "not done".
 
+## UEFI and BIOS
+
+The steps do not ask which firmware the machine has. The steps that depend on how it starts
+carry a `BootScheme` and work with the `BootLayout` of `rachi-boot`; paths on the boot partition
+come from `TargetPaths` with that layout. What they write today is what a machine with a
+unified kernel image starts from. A plan for a machine without one (`boot.uki` missing from the
+layout's capabilities, which is BIOS) is refused by its first such step, `bootloader`, before
+anything of it is written; `install-plan` does not hand out such a plan either. `secureboot`
+with `absent` firmware access does nothing and leaves no note: there is nothing the user could
+change.
+
 ## How a step knows it is done
 
 | Steps | By |

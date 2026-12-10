@@ -8,12 +8,36 @@ parameters.
 
 | Part | For |
 |---|---|
-| `plan(config, facts)` | builds the steps of an erase-the-disk installation on UEFI |
+| `plan(config, facts)` | builds the steps of an erase-the-disk installation. It asks once how the machine starts (`Facts.uefi` against the answer file) and works with the `BootLayout` of `rachi-boot` from there |
 | `Facts` | what was probed of the machine before planning: disk size, rotating or not, memory, firmware and its Secure Boot state, where the package repository is, the processor and display adapters (`hwprobe::Hardware`) |
 | `hardware_packages(hardware)` | the packages the `hwdrivers` step installs: microcode of the processor's maker, the Vulkan driver of an Intel or AMD adapter; nothing yet for NVIDIA |
 | `swapfile_bytes(memory)` | the size of the file hibernation writes to: the memory, in whole mebibytes |
 | `target_packages`, `repository_packages` | what goes on every machine, and that plus what any hardware may ask for: the live medium's repository is built from the second |
 | `InstallPlan`, `Step` | the list and its entries; serialisable, so a plan can be shown, stored and compared |
+
+## UEFI and BIOS
+
+| | UEFI | BIOS |
+|---|---|---|
+| partitions | boot, root | BIOS boot, boot, root; the numbers in the steps come from the layout |
+| boot partition mounted at | `efi` | `boot` |
+| `bootloader` | the loader and its whole configuration | `scheme: bios`, the disk whose first sector starts the loader, no configuration |
+| `initramfs` | `image` is the unified kernel image | `image` is the kernel and the initramfs; `loader_config` is the menu, which the step completes with the command line and writes |
+| `secureboot` | `setup-mode` or `closed` | `absent` |
+
+What a UEFI plan serialises to did not change when BIOS came: the new fields are left out where
+they say nothing, a unified image is written as its path, and a saved plan from before reads as
+the UEFI plan it was.
+
+The BIOS plan is made and tested, and `plan` still refuses to hand it out
+(`PlanError::BiosNotAvailable`): the steps that carry it out are not all there, and an
+installation that stops half-way leaves a disk that starts nothing. `INSTALLABLE` in `plan.rs`
+is the list to extend when they are.
+
+The boot loader's menu on BIOS has no `serial: yes`: Limine's serial output on a machine
+without the port is untested, and the kernel's own console argument already reaches the log.
+
+## The steps
 
 The list always has every step of the installer's `exec` list. A step whose work belongs to a
 later milestone is in the list and does nothing. `swapfile` comes before `initramfs`: the

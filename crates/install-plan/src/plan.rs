@@ -2,7 +2,8 @@ use std::fmt;
 
 use hwprobe::Hardware;
 use install_model::{Firmware, InstallConfig, LayoutError, erase_layout};
-use rachi_boot::BootScheme;
+use rachi_boot::{BootImage, BootLayout, BootScheme, limine};
+use rachi_caps::boot;
 
 use crate::hardware::{hardware_packages, initramfs_hooks};
 use crate::step::{
@@ -16,15 +17,18 @@ const GIB: u64 = 1 << 30;
 const SYSTEM_BYTES: u64 = 12 * GIB;
 const DEFAULT_USER_DATA_GIB: u64 = 8;
 
-const BOOT_PARTITION: u32 = 1;
-const ROOT_PARTITION: u32 = 2;
+/// The boot schemes whose every step can be carried out. A plan for any
+/// other is made and tested here, and not handed out: an installation that
+/// stops half-way leaves a disk that starts nothing.
+const INSTALLABLE: &[BootScheme] = &[BootScheme::Uefi];
 const BOOT_LABEL: &str = "RACHI_BOOT";
 const ROOT_LABEL: &str = "RACHI_ROOT";
 const FS_LABEL: &str = "rachios";
 const MAPPER_NAME: &str = "rachi-root";
-const BOOT_TARGET: &str = "efi";
 const ROOT_SUBVOLUME: &str = "@";
-const IMAGE: &str = "EFI/Linux/rachios.efi";
+const ROOT_MOUNT: &str = "/";
+const MENU_TIMEOUT: u32 = 3;
+const MENU_ENTRY: &str = "RachiOS";
 /// The order matters: the container is opened by `sd-encrypt` after the
 /// block devices appear and before file systems are looked for.
 const INITRAMFS_HOOKS: &[&str] = &[
@@ -215,40 +219,77 @@ pub fn target_packages(compositors: &[String]) -> Vec<String> {
     packages
 }
 
+/// How the machine being installed starts. This is the one place of the
+/// installation that asks about the firmware; everything after it works
+/// with the answer.
+fn scheme_of(config: &InstallConfig, facts: &Facts) -> Result<BootScheme, PlanError> {
+    match (config.firmware, facts.uefi) {
+        (Firmware::Uefi, false) => Err(PlanError::FirmwareMismatch {
+            asked: "UEFI",
+            booted: "BIOS",
+        }),
+        (Firmware::Bios, true) => Err(PlanError::FirmwareMismatch {
+            asked: "BIOS",
+            booted: "UEFI",
+        }),
+        (Firmware::Bios | Firmware::Auto, false) => Ok(BootScheme::Bios),
+        (Firmware::Uefi | Firmware::Auto, true) => Ok(BootScheme::Uefi),
+    }
+}
+
 /// Builds the steps of an erase-the-disk installation. The configuration is
 /// taken as valid: `install_model::validate` comes first.
 pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanError> {
-    match (config.firmware, facts.uefi) {
-        (Firmware::Uefi, false) => {
-            return Err(PlanError::FirmwareMismatch {
-                asked: "UEFI",
-                booted: "BIOS",
-            });
-        }
-        (Firmware::Bios, true) => {
-            return Err(PlanError::FirmwareMismatch {
-                asked: "BIOS",
-                booted: "UEFI",
-            });
-        }
-        (Firmware::Bios | Firmware::Auto, false) => return Err(PlanError::BiosNotAvailable),
-        (Firmware::Uefi | Firmware::Auto, true) => {}
+    let scheme = scheme_of(config, facts)?;
+    if !INSTALLABLE.contains(&scheme) {
+        return Err(PlanError::BiosNotAvailable);
     }
+    compose(config, facts, scheme)
+}
 
-    let firmware = match (facts.setup_mode, facts.secure_boot) {
-        (true, _) => FirmwareAccess::SetupMode,
-        (false, false) => FirmwareAccess::Closed,
-        (false, true) => return Err(PlanError::SecureBootForeignKeys),
+fn compose(
+    config: &InstallConfig,
+    facts: &Facts,
+    scheme: BootScheme,
+) -> Result<InstallPlan, PlanError> {
+    let boot_layout = BootLayout::of(scheme);
+    let firmware = if !boot_layout.caps().has(boot::SECUREBOOT) {
+        FirmwareAccess::Absent
+    } else {
+        match (facts.setup_mode, facts.secure_boot) {
+            (true, _) => FirmwareAccess::SetupMode,
+            (false, false) => FirmwareAccess::Closed,
+            (false, true) => return Err(PlanError::SecureBootForeignKeys),
+        }
+    };
+    let boot_target = boot_layout.mount;
+    let image = boot_layout.image_in_system();
+    let menu = limine::Config {
+        timeout: MENU_TIMEOUT,
+        serial: false,
+        entries: vec![limine::Entry {
+            name: MENU_ENTRY.to_owned(),
+            boot: boot_layout.entry(""),
+        }],
+    };
+    // A menu that names a unified image is whole now. One that carries the
+    // command line waits for the step that knows where the swap file starts.
+    let (bootloader_config, initramfs_menu) = match &boot_layout.image {
+        BootImage::Uki(_) => (limine::render(&menu), None),
+        BootImage::Pair { .. } => (String::new(), Some(menu)),
     };
 
     let user_data = config.sizes.user_data_gib.unwrap_or(DEFAULT_USER_DATA_GIB) * GIB;
     let swap = swapfile_bytes(facts.memory_bytes);
-    let layout = erase_layout(
-        facts.disk_bytes,
-        SYSTEM_BYTES + user_data + swap,
-        BootScheme::Uefi,
-    )
-    .map_err(PlanError::Layout)?;
+    let layout = erase_layout(facts.disk_bytes, SYSTEM_BYTES + user_data + swap, scheme)
+        .map_err(PlanError::Layout)?;
+    let number_of = |mount: &str| {
+        layout
+            .number_mounted_at(mount)
+            .expect("the erase layout mounts the boot partition and the root")
+    };
+    let boot_partition = number_of(&format!("/{boot_target}"));
+    let root_partition = number_of(ROOT_MOUNT);
     let swapfile = format!("/{SWAP_TARGET}/{SWAPFILE}");
     let disk = config.disk.target.clone();
     let luks = Luks {
@@ -269,7 +310,7 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
         .collect();
     let boot = MountSpec {
         subvolume: None,
-        target: BOOT_TARGET.to_owned(),
+        target: boot_target.to_owned(),
         options: "umask=0077".to_owned(),
     };
 
@@ -292,7 +333,7 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
         .collect();
     entries.push(FstabEntry {
         source: FstabSource::Boot,
-        target: format!("/{BOOT_TARGET}"),
+        target: format!("/{boot_target}"),
         kind: "vfat".to_owned(),
         options: boot.options.clone(),
         pass: 2,
@@ -321,6 +362,10 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
         command_line.push_str(argument);
     }
     let (initramfs_disk, initramfs_luks) = (disk.clone(), luks.clone());
+    let loader_disk = match scheme {
+        BootScheme::Uefi => None,
+        BootScheme::Bios => Some(disk.clone()),
+    };
 
     let jobs = vec![
         Step::Partition {
@@ -329,9 +374,9 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
         },
         Step::Format {
             disk: disk.clone(),
-            boot_partition: BOOT_PARTITION,
+            boot_partition,
             boot_label: BOOT_LABEL.to_owned(),
-            root_partition: ROOT_PARTITION,
+            root_partition,
             luks: luks.clone(),
             fs_label: FS_LABEL.to_owned(),
             subvolumes: SUBVOLUMES
@@ -341,8 +386,8 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
         },
         Step::Mount {
             disk: disk.clone(),
-            boot_partition: BOOT_PARTITION,
-            root_partition: ROOT_PARTITION,
+            boot_partition,
+            root_partition,
             luks: luks.clone(),
             mounts,
             boot,
@@ -353,13 +398,13 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
         },
         Step::Fstab {
             disk: disk.clone(),
-            boot_partition: BOOT_PARTITION,
+            boot_partition,
             luks_name: luks.name.clone(),
             entries,
         },
         Step::Crypttab {
             disk,
-            root_partition: ROOT_PARTITION,
+            root_partition,
             luks,
         },
         Step::Locale {
@@ -389,28 +434,30 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
             autologin,
         },
         Step::Bootloader {
-            boot: BOOT_TARGET.to_owned(),
-            config: format!(
-                "timeout: 3\n\n/RachiOS\n    protocol: efi\n    path: boot():/{IMAGE}\n"
-            ),
+            scheme,
+            disk: loader_disk,
+            boot: boot_target.to_owned(),
+            config: bootloader_config,
         },
         Step::Swapfile {
             path: swapfile.clone(),
             bytes: swap,
         },
         Step::Initramfs {
+            scheme,
             disk: initramfs_disk,
-            root_partition: ROOT_PARTITION,
+            root_partition,
             luks: initramfs_luks,
             hooks: initramfs_hooks(owned(INITRAMFS_HOOKS), &facts.hardware),
             command_line,
-            image: format!("/{BOOT_TARGET}/{IMAGE}"),
+            image: image.clone(),
             resume_from: Some(swapfile),
+            loader_config: initramfs_menu,
         },
         Step::Secureboot {
             firmware,
-            boot: BOOT_TARGET.to_owned(),
-            image: format!("/{BOOT_TARGET}/{IMAGE}"),
+            boot: boot_target.to_owned(),
+            image,
         },
         Step::Snapper {
             config: ROOT_SNAPSHOTS.to_owned(),
@@ -432,6 +479,8 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
 
 #[cfg(test)]
 mod tests {
+    use rachi_boot::limine;
+
     use super::*;
 
     const ANSWERS: &str = r#"
@@ -725,6 +774,303 @@ admin = true
             plan(&config(), &small),
             Err(PlanError::Layout(LayoutError::DiskTooSmall { .. }))
         ));
+    }
+
+    fn bios_facts() -> Facts {
+        Facts {
+            uefi: false,
+            setup_mode: false,
+            ..facts()
+        }
+    }
+
+    fn bios_plan(facts: &Facts) -> InstallPlan {
+        assert_eq!(scheme_of(&config(), facts), Ok(BootScheme::Bios));
+        compose(&config(), facts, BootScheme::Bios).unwrap()
+    }
+
+    #[test]
+    fn erase_plan_on_bios_with_an_ssd() {
+        insta::assert_json_snapshot!(bios_plan(&bios_facts()));
+    }
+
+    #[test]
+    fn a_bios_plan_has_the_same_steps_in_the_same_order() {
+        let ids =
+            |plan: &InstallPlan| -> Vec<&'static str> { plan.jobs.iter().map(Step::id).collect() };
+        assert_eq!(
+            ids(&bios_plan(&bios_facts())),
+            ids(&plan(&config(), &facts()).unwrap())
+        );
+    }
+
+    #[test]
+    fn on_bios_the_boot_partition_is_the_second_and_the_root_the_third() {
+        let planned = bios_plan(&bios_facts());
+        let mut seen = 0;
+        for step in &planned.jobs {
+            match step {
+                Step::Format {
+                    boot_partition,
+                    root_partition,
+                    ..
+                }
+                | Step::Mount {
+                    boot_partition,
+                    root_partition,
+                    ..
+                } => {
+                    assert_eq!((*boot_partition, *root_partition), (2, 3));
+                    seen += 1;
+                }
+                Step::Fstab { boot_partition, .. } => {
+                    assert_eq!(*boot_partition, 2);
+                    seen += 1;
+                }
+                Step::Crypttab { root_partition, .. } | Step::Initramfs { root_partition, .. } => {
+                    assert_eq!(*root_partition, 3);
+                    seen += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(seen, 5);
+        let Step::Partition { script, .. } = &planned.jobs[0] else {
+            panic!("partition is the first step")
+        };
+        assert_eq!(
+            script
+                .lines()
+                .filter(|line| line.contains("start="))
+                .count(),
+            3
+        );
+    }
+
+    #[test]
+    fn on_bios_the_kernel_lies_on_the_partition_mounted_at_boot() {
+        let planned = bios_plan(&bios_facts());
+        let boot_mount = planned
+            .jobs
+            .iter()
+            .find_map(|step| match step {
+                Step::Mount { boot, .. } => Some(boot.target.as_str()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(boot_mount, "boot");
+        let in_table = planned
+            .jobs
+            .iter()
+            .find_map(|step| match step {
+                Step::Fstab { entries, .. } => entries
+                    .iter()
+                    .find(|entry| entry.source == FstabSource::Boot),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            (in_table.target.as_str(), in_table.kind.as_str()),
+            ("/boot", "vfat")
+        );
+    }
+
+    #[test]
+    fn on_bios_the_loader_goes_to_the_disk_and_its_menu_waits_for_the_command_line() {
+        let planned = bios_plan(&bios_facts());
+        let bootloader = planned
+            .jobs
+            .iter()
+            .find(|step| step.id() == "bootloader")
+            .unwrap();
+        assert_eq!(
+            bootloader,
+            &Step::Bootloader {
+                scheme: BootScheme::Bios,
+                disk: Some("/dev/disk/by-id/virtio-target".to_owned()),
+                boot: "boot".to_owned(),
+                config: String::new(),
+            }
+        );
+        let Some(Step::Initramfs {
+            scheme,
+            image,
+            loader_config: Some(menu),
+            command_line,
+            ..
+        }) = planned.jobs.iter().find(|step| step.id() == "initramfs")
+        else {
+            panic!("the initramfs step of BIOS carries the menu")
+        };
+        assert_eq!(*scheme, BootScheme::Bios);
+        assert_eq!(image.uki(), None);
+        assert_eq!(image.files().len(), 2);
+        assert_eq!(
+            command_line,
+            "root=/dev/mapper/rachi-root rootflags=subvol=@ rw"
+        );
+
+        // What the step does once it knows the whole command line.
+        let mut filled = menu.clone();
+        for entry in &mut filled.entries {
+            if let limine::EntryBoot::Linux { cmdline, .. } = &mut entry.boot {
+                *cmdline = format!("rd.luks.name=0a1b=rachi-root {command_line} resume_offset=1");
+            }
+        }
+        insta::assert_snapshot!(limine::render(&filled), @r"
+        timeout: 3
+
+        /RachiOS
+            protocol: linux
+            path: boot():/vmlinuz-linux
+            module_path: boot():/initramfs-linux.img
+            cmdline: rd.luks.name=0a1b=rachi-root root=/dev/mapper/rachi-root rootflags=subvol=@ rw resume_offset=1
+        ");
+    }
+
+    #[test]
+    fn on_uefi_the_menu_is_whole_when_the_loader_is_installed() {
+        let planned = plan(&config(), &facts()).unwrap();
+        for step in &planned.jobs {
+            match step {
+                Step::Bootloader {
+                    scheme,
+                    disk,
+                    boot,
+                    config,
+                } => {
+                    assert_eq!(
+                        (*scheme, disk, boot.as_str()),
+                        (BootScheme::Uefi, &None, "efi")
+                    );
+                    assert_eq!(
+                        config,
+                        "timeout: 3\n\n/RachiOS\n    protocol: efi\n    path: boot():/EFI/Linux/rachios.efi\n"
+                    );
+                }
+                Step::Initramfs {
+                    scheme,
+                    image,
+                    loader_config,
+                    ..
+                } => {
+                    assert_eq!(*scheme, BootScheme::Uefi);
+                    assert_eq!(image.uki(), Some("/efi/EFI/Linux/rachios.efi"));
+                    assert_eq!(*loader_config, None);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn bios_has_no_secure_boot_whatever_the_probe_said() {
+        for (setup_mode, secure_boot) in [(false, false), (true, false), (false, true)] {
+            let probed = Facts {
+                setup_mode,
+                secure_boot,
+                ..bios_facts()
+            };
+            let planned = bios_plan(&probed);
+            assert!(planned.jobs.iter().any(|step| matches!(
+                step,
+                Step::Secureboot {
+                    firmware: FirmwareAccess::Absent,
+                    ..
+                }
+            )));
+        }
+    }
+
+    #[test]
+    fn a_bios_disk_needs_less_room_before_the_root() {
+        let needed = install_model::minimum_disk_bytes(
+            SYSTEM_BYTES + DEFAULT_USER_DATA_GIB * GIB + 8 * GIB,
+            BootScheme::Bios,
+        );
+        assert!(needed < minimum_for(8 * GIB));
+        let fits = Facts {
+            disk_bytes: needed,
+            ..bios_facts()
+        };
+        assert!(compose(&config(), &fits, BootScheme::Bios).is_ok());
+        let short = Facts {
+            disk_bytes: needed - 1,
+            ..bios_facts()
+        };
+        assert_eq!(
+            compose(&config(), &short, BootScheme::Bios),
+            Err(PlanError::Layout(LayoutError::DiskTooSmall {
+                needed,
+                available: needed - 1,
+            }))
+        );
+    }
+
+    #[test]
+    fn the_firmware_question_is_answered_from_the_machine_and_checked_against_the_answers() {
+        let mut asked = config();
+        assert_eq!(scheme_of(&asked, &facts()), Ok(BootScheme::Uefi));
+        assert_eq!(scheme_of(&asked, &bios_facts()), Ok(BootScheme::Bios));
+        asked.firmware = Firmware::Bios;
+        assert_eq!(scheme_of(&asked, &bios_facts()), Ok(BootScheme::Bios));
+        assert_eq!(
+            scheme_of(&asked, &facts()),
+            Err(PlanError::FirmwareMismatch {
+                asked: "BIOS",
+                booted: "UEFI"
+            })
+        );
+    }
+
+    #[test]
+    fn a_bios_plan_is_not_handed_out_while_its_steps_cannot_be_carried_out() {
+        let mut asked = config();
+        assert_eq!(
+            plan(&asked, &bios_facts()),
+            Err(PlanError::BiosNotAvailable)
+        );
+        asked.firmware = Firmware::Bios;
+        assert_eq!(
+            plan(&asked, &bios_facts()),
+            Err(PlanError::BiosNotAvailable)
+        );
+    }
+
+    #[test]
+    fn the_state_of_an_installation_started_before_bios_reads_as_the_uefi_plan() {
+        let before = r#"[
+            {"id": "bootloader", "params": {"boot": "efi", "config": "timeout: 3\n\n/RachiOS\n    protocol: efi\n    path: boot():/EFI/Linux/rachios.efi\n"}},
+            {"id": "initramfs", "params": {
+                "disk": "/dev/disk/by-id/virtio-target", "root_partition": 2,
+                "luks": {"label": "RACHI_ROOT", "name": "rachi-root", "pbkdf": "argon2id", "allow_discards": true},
+                "hooks": ["base", "systemd", "modconf", "keyboard", "sd-vconsole", "block", "sd-encrypt", "filesystems", "fsck"],
+                "command_line": "root=/dev/mapper/rachi-root rootflags=subvol=@ rw",
+                "image": "/efi/EFI/Linux/rachios.efi", "resume_from": "/swap/swapfile"}},
+            {"id": "secureboot", "params": {"firmware": "setup-mode", "boot": "efi", "image": "/efi/EFI/Linux/rachios.efi"}}
+        ]"#;
+        let read: Vec<Step> = serde_json::from_str(before).unwrap();
+        let planned = plan(&config(), &facts()).unwrap();
+        let today: Vec<Step> = planned
+            .jobs
+            .iter()
+            .filter(|step| ["bootloader", "initramfs", "secureboot"].contains(&step.id()))
+            .cloned()
+            .collect();
+        assert_eq!(read, today);
+        for (step, written) in today
+            .iter()
+            .zip(serde_json::from_str::<Vec<serde_json::Value>>(before).unwrap())
+        {
+            assert_eq!(serde_json::to_value(step).unwrap(), written);
+        }
+    }
+
+    #[test]
+    fn a_bios_plan_survives_the_trip_through_json() {
+        let planned = bios_plan(&bios_facts());
+        let text = serde_json::to_string(&planned).unwrap();
+        assert_eq!(serde_json::from_str::<InstallPlan>(&text).unwrap(), planned);
     }
 
     #[test]

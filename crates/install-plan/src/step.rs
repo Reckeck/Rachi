@@ -1,3 +1,4 @@
+use rachi_boot::{BootImage, BootScheme, limine};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +66,9 @@ pub enum FirmwareAccess {
     /// The firmware holds a platform key and checks no signatures: nothing
     /// can be enrolled, and nothing is.
     Closed,
+    /// The machine starts in a way that has no Secure Boot: there is
+    /// nothing to set up and nothing to tell the user to change.
+    Absent,
 }
 
 /// One step with everything it needs to know. The step names are the ones of
@@ -138,9 +142,20 @@ pub enum Step {
         autologin: Option<String>,
     },
     Bootloader {
+        /// How the machine starts. A plan made before there was a choice
+        /// does not say, and means UEFI.
+        #[serde(default, skip_serializing_if = "BootScheme::is_uefi")]
+        scheme: BootScheme,
+        /// The disk whose first sector starts the boot loader, where the
+        /// firmware does not find the loader as a file.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        disk: Option<String>,
         /// Where the boot file system is mounted, relative to the root.
         boot: String,
-        /// The whole configuration of the boot loader.
+        /// The whole configuration of the boot loader. Empty where the
+        /// configuration holds the kernel command line: that one is
+        /// written by `initramfs`, the step that knows the line.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         config: String,
     },
     /// The file hibernation writes the memory to.
@@ -150,20 +165,29 @@ pub enum Step {
         bytes: u64,
     },
     Initramfs {
+        #[serde(default, skip_serializing_if = "BootScheme::is_uefi")]
+        scheme: BootScheme,
         disk: String,
         root_partition: u32,
         luks: Luks,
         hooks: Vec<String>,
         /// The kernel command line after the part that names the encrypted container.
         command_line: String,
-        /// The unified kernel image, as a path inside the installed system.
-        image: String,
+        /// What the boot loader starts, as paths inside the installed
+        /// system: the unified kernel image this step builds, or the kernel
+        /// and the initramfs it builds for it.
+        image: BootImage,
         /// The swap file the machine resumes from after hibernation, as a
         /// path inside the installed system. Where it starts on the disk is
         /// known only once it is there: this step asks the disk and puts
         /// the answer into the command line.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resume_from: Option<String>,
+        /// The boot loader's menu, where the command line is not built
+        /// into the image: this step puts the line into the entries and
+        /// writes the configuration and its spare.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        loader_config: Option<limine::Config>,
     },
     /// The machine's own keys, the signatures on what it boots, and the
     /// keys given to the firmware last. The disk key is not bound to the
@@ -172,8 +196,9 @@ pub enum Step {
         firmware: FirmwareAccess,
         /// Where the boot file system is mounted, relative to the root.
         boot: String,
-        /// The unified kernel image, as a path inside the installed system.
-        image: String,
+        /// What the boot loader starts, as paths inside the installed
+        /// system. Only a unified kernel image can be signed.
+        image: BootImage,
     },
     Snapper {
         /// The name of the snapshot configuration.

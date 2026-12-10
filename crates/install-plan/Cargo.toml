@@ -11,6 +11,7 @@ publish.workspace = true
 hwprobe = { workspace = true }
 install-model = { workspace = true }
 rachi-boot = { workspace = true }
+rachi-caps = { workspace = true }
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
 

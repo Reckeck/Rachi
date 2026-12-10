@@ -3,7 +3,8 @@ use install_plan::{
     FirmwareAccess, FstabEntry, FstabSource, InstallPlan, Luks, MountSpec, PlannedUser, Step,
 };
 use install_sys::{LivePaths, LuksParams, Result, Secret, SysError, TargetPaths};
-use rachi_boot::{BootImage, BootLayout, BootScheme};
+use rachi_boot::{BootLayout, BootScheme};
+use rachi_caps::boot;
 
 use crate::job::{Context, Job};
 
@@ -17,6 +18,9 @@ const MIB: u64 = 1 << 20;
 const PUBLIC_KEY_END: &str = "-----END PUBLIC KEY-----";
 const SECURE_BOOT_SKIPPED: &str =
     "Secure Boot is not set up: the firmware holds a platform key, so it is not in Setup Mode";
+const NO_SECURE_BOOT: &str = "this machine starts without Secure Boot: its firmware has none";
+const SCHEME_NOT_CARRIED_OUT: &str =
+    "this version installs systems that start from a unified kernel image only";
 const SECURE_BOOT_HINT: &str = "Secure Boot was not set up: the firmware is not in Setup Mode, so it takes no new keys. \
      To set it up, open the firmware setup, find the Secure Boot keys and delete them (\"reset to \
      Setup Mode\", \"clear all Secure Boot keys\" or \"delete the platform key\", depending on the \
@@ -229,7 +233,22 @@ fn greeter_text(session_command: &str, autologin: Option<&str>) -> String {
     text
 }
 
+/// How the machine the step is for starts, for the steps that depend on it.
+fn scheme_of(step: &Step) -> Option<BootScheme> {
+    match step {
+        Step::Bootloader { scheme, .. } | Step::Initramfs { scheme, .. } => Some(*scheme),
+        _ => None,
+    }
+}
+
 impl StepJob {
+    /// The steps here write what a machine with a unified kernel image
+    /// starts from. A plan for another kind of machine is refused before
+    /// its first such step changes anything.
+    fn carried_out(&self) -> bool {
+        scheme_of(&self.step).is_none_or(|scheme| BootLayout::of(scheme).caps().has(boot::UKI))
+    }
+
     /// What a finished step that ran programs in the target leaves behind:
     /// its own parameters, so a changed plan runs it again.
     fn marker(&self) -> String {
@@ -393,11 +412,18 @@ impl Job for StepJob {
                 firmware: FirmwareAccess::Closed,
                 ..
             } => SECURE_BOOT_SKIPPED.to_owned(),
+            Step::Secureboot {
+                firmware: FirmwareAccess::Absent,
+                ..
+            } => NO_SECURE_BOOT.to_owned(),
             Step::Persist | Step::Browser => "nothing to do in this version".to_owned(),
         }
     }
 
     fn check(&self, context: &mut Context<'_>) -> Result<bool> {
+        if !self.carried_out() {
+            return Ok(false);
+        }
         let paths = TargetPaths::new(context.target);
         match &self.step {
             Step::Partition { disk, script } => {
@@ -463,8 +489,13 @@ impl Job for StepJob {
                 &greeter_text(session_command, autologin.as_deref()),
             ),
             Step::Finish { record } => file_is(context, &paths.install_record(), record),
-            Step::Bootloader { boot, config } => {
-                let layout = BootLayout::of(BootScheme::Uefi);
+            Step::Bootloader {
+                scheme,
+                boot,
+                config,
+                ..
+            } => {
+                let layout = BootLayout::of(*scheme);
                 let installed = context.system.uefi_installed(&paths.at(boot))?;
                 Ok(installed && file_is(context, &paths.loader_config(&layout), config)?)
             }
@@ -494,6 +525,9 @@ impl Job for StepJob {
                 boot,
                 image,
             } => {
+                let Some(image) = image.uki() else {
+                    return Ok(false);
+                };
                 let loader = TargetPaths::loader_file(boot);
                 Ok(context.system.signing_keys_exist(context.target)?
                     && context.system.loader_config_pinned(&paths.at(boot))?
@@ -502,7 +536,7 @@ impl Job for StepJob {
                     && context.system.keys_enrolled(context.target)?)
             }
             Step::Secureboot {
-                firmware: FirmwareAccess::Closed,
+                firmware: FirmwareAccess::Closed | FirmwareAccess::Absent,
                 ..
             } => Ok(true),
             Step::Snapper { .. } => self.marked(context),
@@ -523,6 +557,9 @@ impl Job for StepJob {
     }
 
     fn run(&self, context: &mut Context<'_>) -> Result<()> {
+        if !self.carried_out() {
+            return Err(failure(&self.step, SCHEME_NOT_CARRIED_OUT));
+        }
         let paths = TargetPaths::new(context.target);
         match &self.step {
             Step::Partition { disk, script } => context.system.write_table(disk, script),
@@ -676,8 +713,13 @@ impl Job for StepJob {
                 context.system.run_in(context.target, &argv, None)?;
                 self.mark(context)
             }
-            Step::Bootloader { boot, config } => {
-                let layout = BootLayout::of(BootScheme::Uefi);
+            Step::Bootloader {
+                scheme,
+                boot,
+                config,
+                ..
+            } => {
+                let layout = BootLayout::of(*scheme);
                 context.system.install_uefi(&paths.at(boot))?;
                 context
                     .system
@@ -708,12 +750,12 @@ impl Job for StepJob {
                 context
                     .system
                     .write(&paths.kernel_command_line(), line.as_bytes(), 0o644)?;
-                let preset = TargetPaths::kernel_preset_text(&BootImage::Uki(image.clone()));
+                let preset = TargetPaths::kernel_preset_text(image);
                 context
                     .system
                     .write(&paths.kernel_preset(), preset.as_bytes(), 0o644)?;
                 // The image's directory is not made by the tool that writes the image.
-                if let Some((directory, _)) = image.rsplit_once('/') {
+                if let Some((directory, _)) = image.uki().and_then(|file| file.rsplit_once('/')) {
                     context.system.run_in(
                         context.target,
                         &["install", "--directory", directory],
@@ -787,9 +829,14 @@ impl Job for StepJob {
                 firmware: FirmwareAccess::SetupMode,
                 boot,
                 image,
-            } => self.set_up_secure_boot(context, boot, image),
+            } => {
+                let image = image.uki().ok_or_else(|| {
+                    failure(&self.step, "only a unified kernel image can be signed")
+                })?;
+                self.set_up_secure_boot(context, boot, image)
+            }
             Step::Secureboot {
-                firmware: FirmwareAccess::Closed,
+                firmware: FirmwareAccess::Closed | FirmwareAccess::Absent,
                 ..
             }
             | Step::Persist
@@ -817,5 +864,80 @@ impl Job for StepJob {
             context.system.luks_close(&luks.name)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use install_sys::{Fake, FakeDisk, FirmwareKind};
+    use rachi_boot::BootImage;
+
+    use super::*;
+    use crate::job::Secrets;
+
+    const DISK: &str = "/dev/disk/by-id/fake";
+
+    #[test]
+    fn a_plan_for_a_machine_without_a_unified_image_is_refused_before_it_changes_anything() {
+        let layout = BootLayout::of(BootScheme::Bios);
+        let plan = InstallPlan {
+            jobs: vec![
+                Step::Bootloader {
+                    scheme: layout.scheme,
+                    disk: Some(DISK.to_owned()),
+                    boot: layout.mount.to_owned(),
+                    config: String::new(),
+                },
+                Step::Secureboot {
+                    firmware: FirmwareAccess::Absent,
+                    boot: layout.mount.to_owned(),
+                    image: layout.image_in_system(),
+                },
+            ],
+        };
+        let mut fake =
+            Fake::new(FirmwareKind::Bios, 8 << 30).with_disk(DISK, FakeDisk::new(64 << 30));
+        let secrets = Secrets::default();
+        let mut context = Context {
+            system: &mut fake,
+            secrets: &secrets,
+            target: "/mnt",
+        };
+        let steps = jobs(&plan);
+        assert_eq!(steps[0].check(&mut context), Ok(false));
+        let refused = steps[0].run(&mut context).unwrap_err();
+        assert_eq!(refused.operation, "step bootloader");
+        assert_eq!(refused.message, SCHEME_NOT_CARRIED_OUT);
+
+        assert_eq!(steps[1].check(&mut context), Ok(true));
+        assert_eq!(steps[1].run(&mut context), Ok(()));
+        assert_eq!(steps[1].note(), None);
+        assert_eq!(steps[1].describe(), NO_SECURE_BOOT);
+        assert!(fake.transcript().is_empty());
+    }
+
+    #[test]
+    fn only_a_unified_image_is_signed() {
+        let layout = BootLayout::of(BootScheme::Bios);
+        let pair = layout.image_in_system();
+        assert!(matches!(pair, BootImage::Pair { .. }));
+        let plan = InstallPlan {
+            jobs: vec![Step::Secureboot {
+                firmware: FirmwareAccess::SetupMode,
+                boot: layout.mount.to_owned(),
+                image: pair,
+            }],
+        };
+        let mut fake = Fake::new(FirmwareKind::Uefi, 8 << 30);
+        let secrets = Secrets::default();
+        let mut context = Context {
+            system: &mut fake,
+            secrets: &secrets,
+            target: "/mnt",
+        };
+        let steps = jobs(&plan);
+        assert_eq!(steps[0].check(&mut context), Ok(false));
+        assert!(steps[0].run(&mut context).is_err());
+        assert!(fake.transcript().is_empty());
     }
 }

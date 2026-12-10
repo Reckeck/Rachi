@@ -393,6 +393,7 @@ dependencies = [
  "install-plan",
  "install-sys",
  "rachi-boot",
+ "rachi-caps",
  "serde_json",
 ]
 
@@ -417,6 +418,7 @@ dependencies = [
  "insta",
  "install-model",
  "rachi-boot",
+ "rachi-caps",
  "schemars",
  "serde",
  "serde_json",
