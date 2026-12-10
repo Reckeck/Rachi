@@ -7,3 +7,9 @@ pub mod btrfs;
 pub mod contract;
 mod mem;
 mod types;
+
+pub use mem::MemSnapshotFs;
+pub use types::{
+    Change, ConfigId, Meta, MountPoint, Result, RollbackOutcome, Settled, SnapKind, Snapshot,
+    SnapshotFs, SnapshotId, Timestamp, Usage, errors,
+};
