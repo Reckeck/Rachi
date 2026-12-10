@@ -1,0 +1,20 @@
+[package]
+name = "rachi-boot"
+description = "The one seam between UEFI and BIOS: what lies on the boot partition, what the boot loader is told, without I/O"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rachi-caps = { workspace = true }
+schemars = "1.2.3"
+serde = { version = "1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+insta = { version = "1.49.0", features = ["json"] }
+serde_json = "1.0.154"
+
+[lints]
+workspace = true

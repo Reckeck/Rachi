@@ -577,6 +577,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rachi-boot"
+version = "0.0.0"
+dependencies = [
+ "insta",
+ "rachi-caps",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rachi-caps"
 version = "0.0.0"
 dependencies = [
