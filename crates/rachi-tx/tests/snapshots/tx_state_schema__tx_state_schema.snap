@@ -1,0 +1,102 @@
+---
+source: crates/rachi-tx/tests/tx_state_schema.rs
+expression: "output_schema::<TxState>()"
+---
+{
+  "$defs": {
+    "ConfigId": {
+      "description": "What is snapshotted together: `root`, `home`.",
+      "type": "string"
+    },
+    "SnapshotId": {
+      "description": "One snapshot. What the key means is the implementation's business; a\ncaller only passes the id back. In text it is `<config>/<key>`.",
+      "type": "string"
+    },
+    "Timestamp": {
+      "description": "A moment, to the second, in UTC. In text it is `2026-12-10T04:32:29Z`.",
+      "type": "string"
+    },
+    "TxConfig": {
+      "additionalProperties": false,
+      "description": "One snapshot configuration that takes part in the transaction.",
+      "properties": {
+        "config": {
+          "$ref": "#/$defs/ConfigId"
+        },
+        "files": {
+          "description": "The files the transaction changed, where a rollback restores files\none by one instead of the whole configuration.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "pre": {
+          "$ref": "#/$defs/SnapshotId",
+          "description": "The snapshot taken before the first change."
+        }
+      },
+      "required": [
+        "config",
+        "pre",
+        "files"
+      ],
+      "type": "object"
+    },
+    "TxId": {
+      "description": "The name of one transaction: the moment it was opened and four hexadecimal\ndigits, `20261210-043229-1a2b`. It is kept with every snapshot of the\ntransaction, so it holds only what any snapshot store can keep.",
+      "type": "string"
+    },
+    "Who": {
+      "description": "Who opened the transaction.",
+      "enum": [
+        "user",
+        "agent",
+        "app"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The content of the state file. No file means no transaction.",
+  "properties": {
+    "boot_id": {
+      "description": "The boot the transaction was opened in: found open in another boot,\nit was left behind by a crash or a reboot.",
+      "type": "string"
+    },
+    "configs": {
+      "items": {
+        "$ref": "#/$defs/TxConfig"
+      },
+      "type": "array"
+    },
+    "description": {
+      "type": "string"
+    },
+    "id": {
+      "$ref": "#/$defs/TxId"
+    },
+    "opened_at": {
+      "$ref": "#/$defs/Timestamp"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "who": {
+      "$ref": "#/$defs/Who"
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "who",
+    "description",
+    "opened_at",
+    "boot_id",
+    "configs"
+  ],
+  "title": "TxState",
+  "type": "object"
+}
