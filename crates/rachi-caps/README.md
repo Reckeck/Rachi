@@ -10,11 +10,15 @@ capability the module lacks refuses with exit code 6 instead of failing halfway.
 | `Cap` | one capability by its registry name, `<area>.<what>`; a malformed name does not compile |
 | `CapSet` | what one module declares: `has` to hide an option, `require` to refuse with `module.unsupported` (exit code 6) and the module and capability in `details` |
 | `fs` | the capabilities of file system modules: `snapshot.compress`, `snapshot.send`, `snapshot.file_restore`, `snapshot.boot` |
+| `boot` | the capabilities of the way the machine starts: `boot.uki`, `boot.secureboot`, `boot.tpm` on UEFI (`UEFI_SET`), `boot.bios` alone on BIOS (`BIOS_SET`) |
 
 ## Use
 
 `require` is called before the first change, so a refusal leaves nothing to undo. The module
 name passed to it is `<kind>.<id>`, as in `fs.btrfs`.
+
+Code that behaves differently on BIOS asks for a `boot` capability, never for the firmware: a
+machine without `boot.secureboot` is not offered Secure Boot, and its absence is not a finding.
 
 ## Check
 

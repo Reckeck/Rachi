@@ -126,6 +126,27 @@ pub mod fs {
     pub const ALL: [Cap; 4] = [COMPRESS, SEND, FILE_RESTORE, BOOT];
 }
 
+/// Capabilities of the way the machine starts: what the firmware and the
+/// boot loader make possible. A machine has one of the two sets.
+pub mod boot {
+    use super::Cap;
+
+    /// The kernel, its initramfs and its command line are one signed image.
+    pub const UKI: Cap = Cap::new("boot.uki");
+    /// The firmware checks signatures of what it starts.
+    pub const SECUREBOOT: Cap = Cap::new("boot.secureboot");
+    /// A disk key can be bound to the measurements of the start.
+    pub const TPM: Cap = Cap::new("boot.tpm");
+    /// The kernel and its initramfs are two files and the command line is
+    /// in the boot loader's configuration; nothing is signed or measured.
+    pub const BIOS: Cap = Cap::new("boot.bios");
+
+    /// What a machine started by UEFI firmware has.
+    pub const UEFI_SET: [Cap; 3] = [UKI, SECUREBOOT, TPM];
+    /// What a machine started by BIOS firmware has.
+    pub const BIOS_SET: [Cap; 1] = [BIOS];
+}
+
 #[cfg(test)]
 mod tests {
     use rachi_agent::ExitCode;
@@ -142,6 +163,27 @@ mod tests {
         assert_eq!(error.details()["module"], "fs.mem");
         assert_eq!(error.details()["cap"], "snapshot.file_restore");
         assert!(error.missing_details().is_empty());
+    }
+
+    #[test]
+    fn a_machine_that_starts_through_bios_is_refused_secure_boot() {
+        let caps = CapSet::of(&boot::BIOS_SET);
+        assert!(caps.has(boot::BIOS));
+        let error = caps.require(boot::SECUREBOOT, "boot.limine").unwrap_err();
+        assert_eq!(error.id(), "module.unsupported");
+        assert_eq!(error.code().as_u8(), 6);
+        assert_eq!(error.details()["cap"], "boot.secureboot");
+        for cap in boot::UEFI_SET {
+            assert!(!caps.has(cap), "{cap}");
+        }
+    }
+
+    #[test]
+    fn a_machine_that_starts_through_uefi_has_the_three_and_not_bios() {
+        let caps = CapSet::of(&boot::UEFI_SET);
+        let names: Vec<&str> = caps.iter().map(Cap::name).collect();
+        assert_eq!(names, ["boot.secureboot", "boot.tpm", "boot.uki"]);
+        assert!(caps.require(boot::BIOS, "boot.limine").is_err());
     }
 
     #[test]
