@@ -1,0 +1,82 @@
+{
+  "root": [
+    {
+      "subvolume": "/",
+      "number": 0,
+      "default": false,
+      "active": false,
+      "type": "single",
+      "pre-number": null,
+      "date": "",
+      "user": "root",
+      "used-space": null,
+      "cleanup": "",
+      "description": "current",
+      "userdata": null
+    },
+    {
+      "subvolume": "/",
+      "number": 1,
+      "default": false,
+      "active": false,
+      "type": "single",
+      "pre-number": null,
+      "date": "2026-12-10 04:29:31",
+      "user": "root",
+      "used-space": null,
+      "cleanup": "",
+      "description": "fresh installation",
+      "userdata": null
+    },
+    {
+      "subvolume": "/",
+      "number": 2,
+      "default": false,
+      "active": false,
+      "type": "pre",
+      "pre-number": null,
+      "date": "2026-12-10 04:32:29",
+      "user": "root",
+      "used-space": null,
+      "cleanup": "number",
+      "description": "rachi tx t2-0001",
+      "userdata": {
+        "rachi-tx": "t2-0001",
+        "who": "agent"
+      }
+    },
+    {
+      "subvolume": "/",
+      "number": 3,
+      "default": false,
+      "active": false,
+      "type": "post",
+      "pre-number": 2,
+      "date": "2026-12-10 04:32:30",
+      "user": "root",
+      "used-space": null,
+      "cleanup": "number",
+      "description": "rachi tx t2-0001",
+      "userdata": {
+        "rachi-tx": "t2-0001",
+        "who": "agent"
+      }
+    },
+    {
+      "subvolume": "/",
+      "number": 4,
+      "default": false,
+      "active": false,
+      "type": "single",
+      "pre-number": null,
+      "date": "2026-12-10 04:32:33",
+      "user": "root",
+      "used-space": null,
+      "cleanup": "",
+      "description": "single, with \"quotes\" and юникод",
+      "userdata": {
+        "key": "value with space"
+      }
+    }
+  ]
+}

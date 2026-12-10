@@ -1,0 +1,10 @@
++..... /etc/t2-created
+-..... /etc/t2-deleted
++..... /etc/t2-dir
++..... /etc/t2-dir/inner
+c..... /etc/t2-modified
++..... /root/fx/create-post.cmd
++..... /root/fx/create-post.stderr
++..... /root/fx/create-post.stdout
++..... /root/fx/create-pre.exit
+c..... /root/fx/create-pre.stdout

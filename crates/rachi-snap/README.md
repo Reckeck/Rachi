@@ -18,7 +18,7 @@ platform crate: system paths and tool names may appear here.
 | `errors` | the error ids of the crate (`snapshot.unknown`, exit code 2) for the catalogue of a binary |
 | `MemSnapshotFs` | snapshots of file trees kept in memory, for the tests of every caller |
 | `contract` | the cases every implementation must pass: `CASES` by name, `run_all`, and the `Fixture` an implementation is put behind |
-| `btrfs` | the implementation on btrfs (empty so far): `snapper` talks to snapper, `rollback` rolls the root back, `model` is a model of both for tests |
+| `btrfs::Btrfs` | the implementation on btrfs through the snapper command behind a `Host`; rolling the root back is not written yet (`rollback` and `model` are empty) |
 
 ## The implementation in memory
 
@@ -45,6 +45,33 @@ files and deletes its snapshots, so the same cases can run on an installed syste
 
 `tests/contract_mem.rs` runs them on `MemSnapshotFs`: without file restore, with every
 capability, on a second configuration, and all in a row on a system that already has a snapshot.
+
+## On btrfs
+
+`Btrfs::new(host, paths)` declares all four capabilities and is `fs.btrfs`. Every call is one
+snapper command, run as `snapper --no-dbus --utc`: reading ones through `Host::query`, changing
+ones through `Host::run`, so they are in the transcript of a `FakeHost`.
+
+| Call | Command |
+|---|---|
+| `configs` | `--jsonout list-configs` |
+| `list` | `--jsonout -c <config> list`; number 0, the running system, is left out |
+| `create` | `-c <config> create --type single\|pre\|post [--pre-number N] --print-number --description … [--userdata k=v,…]`; no cleanup algorithm, so snapper deletes none of these on its own |
+| `delete` | `-c <config> delete N` |
+| `diff` | `-c <config> status A..B`: `+` created, `-` deleted, anything else modified |
+| `restore_files` | `-c <config> undochange N..0 <files>`; with no file named nothing is run, snapper would undo every change |
+| `usage` | sizes from `list`, `SPACE_LIMIT` from `--jsonout -c <config> get-config`, size and free space from `df -B1 --output=size,used,avail` of the snapshots directory |
+| `mount_ro` | no command: the path `<subvolume>/.snapshots/N/snapshot`, read-only as snapper made it |
+| `rollback`, `settle` | not written: `module.deferred` (6), and nothing to settle |
+
+A refusal of snapper is told by its one line on stderr: `Config '…' not found.` and `Snapshot
+'…' not found.` become `snapshot.unknown`, anything else `internal.error` with the command.
+The key of a `SnapshotId` here is snapper's number.
+
+`tests/fixtures/snapper` holds what snapper 0.13.2 printed in a test machine; its README says
+which file is which, and which one is written by hand. Not checked on a real system yet:
+`--utc`, `undochange`, the `df` call, and the paths `status` prints for a configuration other
+than `root`.
 
 ## Check
 

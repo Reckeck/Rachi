@@ -1,0 +1,8 @@
+{
+  "configs": [
+    {
+      "config": "root",
+      "subvolume": "/"
+    }
+  ]
+}

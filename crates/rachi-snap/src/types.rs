@@ -141,6 +141,10 @@ impl SnapshotId {
     pub fn config(&self) -> &ConfigId {
         &self.config
     }
+
+    pub(crate) fn key(&self) -> &str {
+        &self.key
+    }
 }
 
 impl fmt::Display for SnapshotId {

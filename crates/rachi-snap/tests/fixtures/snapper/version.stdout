@@ -1,0 +1,3 @@
+snapper 0.13.2
+libsnapper 8.2.0
+flags btrfs,bcachefs,lvm,ext4,xattrs,rollback,btrfs-quota,no-selinux
