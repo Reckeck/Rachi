@@ -26,7 +26,7 @@ A new hypervisor is a new adapter and one more arm in the factory; scenarios do 
 | Test | Checks |
 |---|---|
 | `tests/selfcheck.rs` | the harness itself: a kernel and an initramfs with the agent, on BIOS and UEFI |
-| `tests/live.rs` | the live image boots to a niri session with a picture on the screen |
+| `tests/live.rs` | the live image boots to a niri session with a picture on the screen, on the firmware it was started with |
 | `tests/install.rs` `install_erase_uefi` | the installer puts a system on an empty disk from the test answers; it boots from the disk to a niri session, on the planned subvolumes, with no failed unit |
 | `tests/install.rs` `install_hibernate_resume` | the swap file is as large as the memory and in use, the kernel was told to resume from where it starts; the machine hibernates, and after the passphrase it is the same boot with a process from before and the same session; on a machine without the 3D card (see Notes) |
 | `tests/install.rs` `install_secure_boot` | on a Secure Boot build of OVMF in Setup Mode (`VMTEST_OVMF_SECBOOT_CODE`) the installer enrols the machine's keys; the installed system starts with Secure Boot on, its image carries the signed measurements, and an image changed after signing is not started |
@@ -38,6 +38,13 @@ A new hypervisor is a new adapter and one more arm in the factory; scenarios do 
 | `tests/core.rs` `fs_contract_btrfs` | the contract tests of the snapshot trait (`rachi-snap`, `contract_btrfs`) pass as root on the guest's own snapper and btrfs, and leave no snapshot behind |
 | `tests/core.rs` `tx_rollback_power_cut` | the power is cut while a rollback stands after one of four steps (the copy, the built image, the exchange of the roots, the renamed image; `VMTEST_CUT_POINTS` picks some): the system starts from `@`, `rachi doctor --fix` leaves wholly the old root (the transaction open, taken back again) or wholly the new one, and no second root, image or mount |
 | `tests/core.rs` `tx_rollback_secure_boot` | installed in Setup Mode as `install_secure_boot`: after a rollback the machine starts with Secure Boot on and the old content, its image signed and with the signed measurements; a rollback to a snapshot without the machine's signing keys is refused and changes nothing |
+
+The firmware is an axis, not a second set of scenarios: `VMTEST_FIRMWARE` (`uefi` by default,
+`bios`, `uefi-secure-boot`) names what the machines of a run get (`tests/common`, `firmware`),
+and a scenario that is about one firmware names it itself (`on_firmware`). `vmtest-live.sh`
+starts the live image once per firmware of `VMTEST_FIRMWARES` (`uefi bios` by default; the
+BIOS picture is `live_boots_rachios_bios.png`) and runs the installations on UEFI: the
+installer does not know the BIOS yet.
 
 All are ignored by default: they need QEMU, firmware images and a guest. `scripts/vmtest.sh`
 runs the self-check, `scripts/vmtest-live.sh <image.iso>` the live image and the

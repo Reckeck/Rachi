@@ -1,18 +1,26 @@
-//! The live image boots to a working session.
+//! The live image boots to a working session, on the firmware named by
+//! `VMTEST_FIRMWARE` (UEFI when it is not set).
 //!
 //! Needs a test image (one built with the guest agent in it), QEMU and OVMF,
 //! so it is ignored by default; the `iso` workflow builds the image and runs it.
+
+mod common;
 
 use std::env;
 use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use rachi_vmtest::{Agent, Hypervisor, MachineSpec, machine};
+use rachi_vmtest::{Agent, FirmwareKind, Hypervisor, MachineSpec, machine};
 
-fn required_path(variable: &str) -> PathBuf {
-    let value = env::var_os(variable).unwrap_or_else(|| panic!("{variable} is not set"));
-    PathBuf::from(value)
+use common::{firmware, on_firmware, required_path};
+
+/// UEFI keeps the name the picture always had.
+fn screenshot_name(firmware: FirmwareKind) -> String {
+    match firmware {
+        FirmwareKind::Uefi => "live_boots_rachios.png".to_owned(),
+        other => format!("live_boots_rachios_{other}.png"),
+    }
 }
 
 /// Runs a shell snippet in the guest and returns its trimmed stdout, whatever
@@ -48,8 +56,8 @@ fn live_boots_rachios() {
     spec.image = Some(required_path("VMTEST_ISO"));
     // Nothing is installed here: the disk only has to exist.
     spec.disk_gb = 1;
-    spec.qemu.firmware_code = required_path("VMTEST_OVMF_CODE");
-    spec.qemu.firmware_vars = required_path("VMTEST_OVMF_VARS");
+    let firmware = firmware();
+    on_firmware(&mut spec, firmware);
     spec.qemu.no_kvm = env::var_os("VMTEST_NO_KVM").is_some();
     let mut vm = machine(Hypervisor::Qemu, spec);
     vm.start().expect("QEMU starts and answers on QMP");
@@ -61,6 +69,17 @@ fn live_boots_rachios() {
             vm.console()
         ),
     };
+
+    let started_by = shell(
+        &mut agent,
+        "test -d /sys/firmware/efi && echo uefi || echo bios",
+    );
+    println!("the live system was started by {started_by} firmware");
+    assert_eq!(
+        started_by == "uefi",
+        firmware.is_uefi(),
+        "the machine has {firmware} firmware and the system says {started_by}"
+    );
 
     // Evidence first, so a failed assertion below still leaves something to read.
     let report = |agent: &mut Agent| {
@@ -121,7 +140,7 @@ fn live_boots_rachios() {
     let screenshot = env::var_os("VMTEST_SCREENSHOT_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| work_dir.path().to_owned())
-        .join("live_boots_rachios.png");
+        .join(screenshot_name(firmware));
     std::fs::write(&screenshot, &picture).expect("the screenshot is saved");
     println!(
         "screenshot: {} ({} bytes)",
