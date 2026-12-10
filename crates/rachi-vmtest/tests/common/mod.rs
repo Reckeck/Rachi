@@ -12,7 +12,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use rachi_vmtest::disk_prompt::{self, PROMPT};
-use rachi_vmtest::{Agent, ExecRequest, Hypervisor, Machine, MachineSpec, machine};
+use rachi_vmtest::{Agent, ExecRequest, FirmwareKind, Hypervisor, Machine, MachineSpec, machine};
 
 /// The disk passphrase of the test answers; public on purpose.
 pub const PASSPHRASE: &str = "rachi-test";
@@ -24,6 +24,30 @@ pub const INSTALL_LIMIT: Duration = Duration::from_secs(1500);
 pub fn required_path(variable: &str) -> PathBuf {
     let value = env::var_os(variable).unwrap_or_else(|| panic!("{variable} is not set"));
     PathBuf::from(value)
+}
+
+/// The firmware the scenarios run on: `VMTEST_FIRMWARE`, UEFI when it is
+/// not set. A scenario that needs one firmware says so in its own machine.
+pub fn firmware() -> FirmwareKind {
+    match env::var("VMTEST_FIRMWARE") {
+        Ok(name) => name
+            .parse()
+            .unwrap_or_else(|error| panic!("VMTEST_FIRMWARE: {error}")),
+        Err(_) => FirmwareKind::Uefi,
+    }
+}
+
+/// A machine with the given firmware and the files QEMU needs for it.
+pub fn on_firmware(spec: &mut MachineSpec, firmware: FirmwareKind) {
+    spec.firmware = firmware;
+    if firmware.is_uefi() {
+        let code = match firmware {
+            FirmwareKind::UefiSecureBoot => "VMTEST_OVMF_SECBOOT_CODE",
+            _ => "VMTEST_OVMF_CODE",
+        };
+        spec.qemu.firmware_code = required_path(code);
+        spec.qemu.firmware_vars = required_path("VMTEST_OVMF_VARS");
+    }
 }
 
 pub struct Scenario {
@@ -40,8 +64,7 @@ fn usual_spec(name: &str, directory: &Path) -> MachineSpec {
     let mut spec = MachineSpec::new(name, directory);
     spec.disk_gb = 32;
     spec.accelerated_3d = false;
-    spec.qemu.firmware_code = required_path("VMTEST_OVMF_CODE");
-    spec.qemu.firmware_vars = required_path("VMTEST_OVMF_VARS");
+    on_firmware(&mut spec, firmware());
     spec.qemu.no_kvm = env::var_os("VMTEST_NO_KVM").is_some();
     spec.qemu.volatile_disk = true;
     spec

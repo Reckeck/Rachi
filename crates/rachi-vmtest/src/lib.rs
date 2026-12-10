@@ -16,7 +16,7 @@ pub mod vm;
 
 pub use agent::{AgentClient, ExecOutput, ExecRequest};
 pub use error::{Result, VmError};
-pub use machine::{Agent, Hypervisor, Machine, MachineSpec, QemuHost, machine};
+pub use machine::{Agent, FirmwareKind, Hypervisor, Machine, MachineSpec, QemuHost, machine};
 pub use qemu::{Accel, Boot, Firmware, Graphics, MachineConfig};
 pub use qmp::Qmp;
 pub use vm::Vm;

@@ -14,13 +14,14 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use rachi_agent::{
     AgentError, DryRunFlag, OutputFlags, Report, emit, errors_schema, output_schema,
 };
-use rachi_vmtest::{ExecRequest, Hypervisor, Machine, MachineSpec, VmError, machine};
+use rachi_vmtest::{ExecRequest, FirmwareKind, Hypervisor, Machine, MachineSpec, VmError, machine};
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::Value;
 
 const KVM_DEVICE: &str = "/dev/kvm";
 const FIRMWARE_CODE: &str = "OVMF_CODE.4m.fd";
+const FIRMWARE_CODE_SECURE_BOOT: &str = "OVMF_CODE.secboot.4m.fd";
 const FIRMWARE_VARS: &str = "OVMF_VARS.4m.fd";
 const AGENT_LIMIT: Duration = Duration::from_secs(300);
 
@@ -50,7 +51,17 @@ struct Cli {
     /// Directory the machines live in; the machine's own folder is <dir>/<name>
     #[arg(long, global = true, env = "RACHI_VM_DIR")]
     dir: Option<PathBuf>,
-    /// QEMU only: the directory with the UEFI firmware (OVMF_CODE.4m.fd, OVMF_VARS.4m.fd)
+    /// What starts the machine; say it with every command for that machine
+    #[arg(
+        long,
+        global = true,
+        value_enum,
+        env = "RACHI_VM_FIRMWARE",
+        default_value = "uefi"
+    )]
+    firmware: Firmware,
+    /// QEMU with UEFI only: the directory with the firmware (OVMF_CODE.4m.fd,
+    /// OVMF_CODE.secboot.4m.fd, OVMF_VARS.4m.fd)
     #[arg(long, global = true, env = "RACHI_VM_FIRMWARE_DIR")]
     firmware_dir: Option<PathBuf>,
     #[command(subcommand)]
@@ -68,6 +79,25 @@ impl From<Kind> for Hypervisor {
         match kind {
             Kind::Qemu => Hypervisor::Qemu,
             Kind::Virtualbox => Hypervisor::VirtualBox,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Firmware {
+    Uefi,
+    /// UEFI that checks what it starts; a new machine is in Setup Mode
+    UefiSecureBoot,
+    /// The legacy BIOS: SeaBIOS in QEMU
+    Bios,
+}
+
+impl From<Firmware> for FirmwareKind {
+    fn from(firmware: Firmware) -> Self {
+        match firmware {
+            Firmware::Uefi => FirmwareKind::Uefi,
+            Firmware::UefiSecureBoot => FirmwareKind::UefiSecureBoot,
+            Firmware::Bios => FirmwareKind::Bios,
         }
     }
 }
@@ -235,15 +265,22 @@ fn spec(cli: &Cli, hardware: Option<&Hardware>) -> Result<MachineSpec, AgentErro
         spec.cpus = hardware.cpus;
         spec.disk_gb = hardware.disk_gb;
     }
+    spec.firmware = cli.firmware.into();
     if matches!(cli.hypervisor, Kind::Qemu) {
-        let firmware = cli.firmware_dir.clone().ok_or_else(|| {
-            AgentError::new(
-                errors::FIRMWARE_REQUIRED,
-                "say where the UEFI firmware is: --firmware-dir <dir> or RACHI_VM_FIRMWARE_DIR",
-            )
-        })?;
-        spec.qemu.firmware_code = firmware.join(FIRMWARE_CODE);
-        spec.qemu.firmware_vars = firmware.join(FIRMWARE_VARS);
+        if spec.firmware.is_uefi() {
+            let firmware = cli.firmware_dir.clone().ok_or_else(|| {
+                AgentError::new(
+                    errors::FIRMWARE_REQUIRED,
+                    "say where the UEFI firmware is: --firmware-dir <dir> or RACHI_VM_FIRMWARE_DIR",
+                )
+            })?;
+            let code = match spec.firmware {
+                FirmwareKind::UefiSecureBoot => FIRMWARE_CODE_SECURE_BOOT,
+                _ => FIRMWARE_CODE,
+            };
+            spec.qemu.firmware_code = firmware.join(code);
+            spec.qemu.firmware_vars = firmware.join(FIRMWARE_VARS);
+        }
         spec.qemu.no_kvm = OpenOptions::new().write(true).open(KVM_DEVICE).is_err();
     }
     Ok(spec)
@@ -688,6 +725,32 @@ mod tests {
         request.firmware_dir = None;
         let error = run(&request).err().unwrap();
         assert_eq!(error.id(), "vm.firmware_required");
+    }
+
+    fn planned_start(arguments: &[&str]) -> String {
+        let mut request = cli(arguments);
+        request.firmware_dir = Some("firmware".into());
+        run(&request).unwrap().data.commands.join("\n")
+    }
+
+    #[test]
+    fn the_firmware_is_uefi_unless_another_is_asked_for() {
+        let usual = planned_start(&["--dry-run", "start"]);
+        assert!(usual.contains("if=pflash,format=raw,readonly=on,file=firmware/OVMF_CODE.4m.fd"));
+        assert!(!usual.contains("smm=on"));
+
+        let checking = planned_start(&["--firmware", "uefi-secure-boot", "--dry-run", "start"]);
+        assert!(checking.contains("file=firmware/OVMF_CODE.secboot.4m.fd"));
+        assert!(checking.contains("smm=on"));
+    }
+
+    #[test]
+    fn a_bios_machine_needs_no_firmware_directory() {
+        let mut request = cli(&["--dry-run", "start", "--firmware", "bios"]);
+        request.firmware_dir = None;
+        let commands = run(&request).unwrap().data.commands.join("\n");
+        assert!(commands.contains("qemu-system-x86_64"));
+        assert!(!commands.contains("pflash"));
     }
 
     #[test]

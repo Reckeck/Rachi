@@ -13,12 +13,12 @@ mod common;
 use std::env;
 use std::time::{Duration, Instant};
 
-use rachi_vmtest::{Agent, ExecRequest};
+use rachi_vmtest::{Agent, ExecRequest, FirmwareKind};
 use serde_json::Value;
 
 use common::{
-    Scenario, USER, ask, boot, firmware_flag, installed_machine, power_off, required_path,
-    restore_installed, shell,
+    Scenario, USER, ask, boot, firmware_flag, installed_machine, on_firmware, power_off,
+    required_path, restore_installed, shell,
 };
 
 const RACHI: &str = "/usr/local/bin/rachi";
@@ -738,15 +738,11 @@ fn disk_picture(agent: &mut Agent) -> String {
 #[ignore = "needs a test image, QEMU, a Secure Boot build of OVMF and rachi: scripts/vmtest-core.sh runs it"]
 fn tx_rollback_secure_boot() {
     let began = Instant::now();
-    let code = required_path("VMTEST_OVMF_SECBOOT_CODE");
     // The empty variable store of a Secure Boot build means Setup Mode: the
     // installer enrols the machine's keys.
     let mut scenario = installed_machine(
         "core-secureboot",
-        |spec| {
-            spec.qemu.firmware_code = code;
-            spec.qemu.secure_boot = true;
-        },
+        |spec| on_firmware(spec, FirmwareKind::UefiSecureBoot),
         |live, report| {
             let step = report
                 .lines()

@@ -1,6 +1,7 @@
 //! The VirtualBox adapter: every request becomes `VBoxManage` commands.
 //!
-//! The machine is close to a modern laptop: UEFI, a SATA SSD, a 3D-capable
+//! The machine is close to a modern laptop: UEFI (or the BIOS, when the
+//! specification asks for it; Secure Boot is not set up), a SATA SSD, a 3D-capable
 //! display adapter, a USB tablet, NAT networking, the first serial port
 //! written to a file, the second one a socket on the host: the guest agent's
 //! channel, since VirtualBox has no virtio-serial.
@@ -179,7 +180,11 @@ impl VirtualBoxMachine {
                 "--cpus",
                 &cpus,
                 "--firmware",
-                "efi",
+                if self.spec.firmware.is_uefi() {
+                    "efi"
+                } else {
+                    "bios"
+                },
                 "--ioapic",
                 "on",
                 "--rtc-use-utc",
@@ -489,6 +494,22 @@ mod tests {
                 rest.split(' ').next().unwrap().to_owned()
             })
             .collect()
+    }
+
+    #[test]
+    fn a_bios_machine_is_made_with_the_bios() {
+        let mut spec = MachineSpec::new("test", "/machines");
+        spec.firmware = crate::machine::FirmwareKind::Bios;
+        let plan = VirtualBoxMachine::new(spec, Box::new(SystemTool)).plan();
+        assert!(
+            plan.iter()
+                .any(|command| command.contains("--firmware bios"))
+        );
+        assert!(
+            !plan
+                .iter()
+                .any(|command| command.contains("--firmware efi"))
+        );
     }
 
     #[test]

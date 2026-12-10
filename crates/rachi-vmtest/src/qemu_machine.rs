@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use crate::agent::AgentClient;
 use crate::error::{Result, VmError};
 use crate::keys;
-use crate::machine::{Agent, Hypervisor, Machine, MachineSpec};
+use crate::machine::{Agent, FirmwareKind, Hypervisor, Machine, MachineSpec};
 use crate::qemu::{Accel, Boot, Firmware, Graphics, MachineConfig};
 use crate::qmp::Qmp;
 
@@ -74,6 +74,15 @@ impl QemuMachine {
         self.folder().join(format!("OVMF_VARS.{label}.fd"))
     }
 
+    /// The file the firmware keeps its settings in. The BIOS has none: what
+    /// it remembers is not kept between starts.
+    fn firmware_settings(&self) -> Option<PathBuf> {
+        self.spec
+            .firmware
+            .is_uefi()
+            .then(|| self.config().uefi_vars())
+    }
+
     fn image(&self) -> Option<PathBuf> {
         self.spec.image.clone().or_else(|| {
             let recorded = fs::read_to_string(self.drive_record()).ok()?;
@@ -95,10 +104,14 @@ impl QemuMachine {
         config.volatile_disk = self.spec.qemu.volatile_disk;
         config.window = self.spec.window;
         config.keep_uefi_vars = true;
-        config.secure_boot = self.spec.qemu.secure_boot;
-        config.firmware = Firmware::Uefi {
-            code: self.spec.qemu.firmware_code.clone(),
-            vars_template: self.spec.qemu.firmware_vars.clone(),
+        config.secure_boot = self.spec.firmware == FirmwareKind::UefiSecureBoot;
+        config.firmware = if self.spec.firmware.is_uefi() {
+            Firmware::Uefi {
+                code: self.spec.qemu.firmware_code.clone(),
+                vars_template: self.spec.qemu.firmware_vars.clone(),
+            }
+        } else {
+            Firmware::Bios
         };
         if self.spec.qemu.no_kvm {
             config.accel = Accel::Tcg;
@@ -212,13 +225,13 @@ impl Machine for QemuMachine {
             self.image_tool(&self.disk_arguments())?;
         }
         let config = self.config();
-        if !config.uefi_vars().exists() {
-            fs::copy(&self.spec.qemu.firmware_vars, config.uefi_vars()).map_err(VmError::io(
-                format!(
-                    "copying UEFI variables from {}",
-                    self.spec.qemu.firmware_vars.display()
-                ),
-            ))?;
+        if let Some(settings) = self.firmware_settings()
+            && !settings.exists()
+        {
+            fs::copy(&self.spec.qemu.firmware_vars, settings).map_err(VmError::io(format!(
+                "copying UEFI variables from {}",
+                self.spec.qemu.firmware_vars.display()
+            )))?;
         }
         for socket in [config.qmp_socket(), config.agent_socket()] {
             let _ = fs::remove_file(socket);
@@ -350,7 +363,10 @@ impl Machine for QemuMachine {
         self.must_be_off("take a snapshot")?;
         let arguments = ["snapshot", "-c", label, &shown(&self.disk())].map(str::to_owned);
         self.image_tool(&arguments)?;
-        fs::copy(self.config().uefi_vars(), self.saved_firmware(label))
+        let Some(settings) = self.firmware_settings() else {
+            return Ok(());
+        };
+        fs::copy(settings, self.saved_firmware(label))
             .map(drop)
             .map_err(VmError::io("saving the firmware settings"))
     }
@@ -359,7 +375,10 @@ impl Machine for QemuMachine {
         self.must_be_off("go back to a snapshot")?;
         let arguments = ["snapshot", "-a", label, &shown(&self.disk())].map(str::to_owned);
         self.image_tool(&arguments)?;
-        fs::copy(self.saved_firmware(label), self.config().uefi_vars())
+        let Some(settings) = self.firmware_settings() else {
+            return Ok(());
+        };
+        fs::copy(self.saved_firmware(label), settings)
             .map(drop)
             .map_err(VmError::io("restoring the firmware settings"))
     }
@@ -422,6 +441,41 @@ mod tests {
         let plan = QemuMachine::new(spec).plan().concat();
         assert!(plan.contains("-display none -device virtio-vga "));
         assert!(!plan.contains("virtio-vga-gl"));
+    }
+
+    #[test]
+    fn a_bios_machine_has_no_firmware_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut spec = MachineSpec::new("test", directory.path());
+        spec.firmware = FirmwareKind::Bios;
+        let machine = QemuMachine::new(spec);
+        let plan = machine.plan().concat();
+        assert!(!plan.contains("pflash"));
+        assert!(!plan.contains("smm=on"));
+        assert_eq!(machine.firmware_settings(), None);
+    }
+
+    #[test]
+    fn a_uefi_machine_keeps_its_settings_in_its_folder() {
+        let directory = tempfile::tempdir().unwrap();
+        let machine = QemuMachine::new(spec(directory.path()));
+        let plan = machine.plan().concat();
+        assert!(plan.contains("if=pflash,format=raw,readonly=on,file=firmware/code.fd"));
+        assert!(!plan.contains("smm=on"));
+        assert_eq!(
+            machine.firmware_settings(),
+            Some(directory.path().join("test/OVMF_VARS.fd"))
+        );
+    }
+
+    #[test]
+    fn secure_boot_firmware_gets_its_variable_store_protected() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut spec = spec(directory.path());
+        spec.firmware = FirmwareKind::UefiSecureBoot;
+        let plan = QemuMachine::new(spec).plan().concat();
+        assert!(plan.contains("q35,accel=kvm,smm=on"));
+        assert!(plan.contains("driver=cfi.pflash01,property=secure,value=on"));
     }
 
     #[test]

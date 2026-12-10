@@ -11,12 +11,12 @@ use std::env;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use rachi_vmtest::Agent;
 use rachi_vmtest::disk_prompt::{self, Answer, PROMPT};
+use rachi_vmtest::{Agent, FirmwareKind};
 
 use common::{
     INSTALL_LIMIT, QUESTIONS, USER, agent_of, ask, console_tail, firmware_flag, install_command,
-    live_machine, live_machine_of, plant_agent, power_off, reboot_to_prompt, required_path, shell,
+    live_machine, live_machine_of, on_firmware, plant_agent, power_off, reboot_to_prompt, shell,
     start_to_prompt, unlock,
 };
 
@@ -274,11 +274,9 @@ fn install_hibernate_resume() {
 #[test]
 #[ignore = "needs a test image, QEMU and a Secure Boot build of OVMF: the iso workflow runs it"]
 fn install_secure_boot() {
-    let code = required_path("VMTEST_OVMF_SECBOOT_CODE");
     // The empty variable store of a Secure Boot build means Setup Mode.
     let (mut scenario, mut live) = live_machine_of("secureboot", |spec| {
-        spec.qemu.firmware_code = code;
-        spec.qemu.secure_boot = true;
+        on_firmware(spec, FirmwareKind::UefiSecureBoot);
     });
     assert_eq!(firmware_flag(&mut live, "SetupMode"), "1");
     assert_eq!(firmware_flag(&mut live, "SecureBoot"), "0");

@@ -5,6 +5,7 @@
 #
 #   RACHI_VM_DIR=<dir> vm.sh start --image out/<image>.iso --window
 #   RACHI_VM_DIR=<dir> vm.sh console
+#   RACHI_VM_DIR=<dir> vm.sh --firmware bios start    a machine with SeaBIOS
 #   vm.sh down                      stop the container, and every machine in it
 #
 # All the work is rachi-vm's (tools/rachi-vm). This only keeps one container

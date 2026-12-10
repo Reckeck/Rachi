@@ -50,15 +50,63 @@ impl FromStr for Hypervisor {
     }
 }
 
+/// What starts the machine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FirmwareKind {
+    #[default]
+    Uefi,
+    /// UEFI that can check what it starts. With an empty variable store it
+    /// is in Setup Mode.
+    UefiSecureBoot,
+    /// The legacy BIOS of the hypervisor: SeaBIOS in QEMU.
+    Bios,
+}
+
+impl FirmwareKind {
+    pub const ALL: [FirmwareKind; 3] = [
+        FirmwareKind::Uefi,
+        FirmwareKind::UefiSecureBoot,
+        FirmwareKind::Bios,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            FirmwareKind::Uefi => "uefi",
+            FirmwareKind::UefiSecureBoot => "uefi-secure-boot",
+            FirmwareKind::Bios => "bios",
+        }
+    }
+
+    pub fn is_uefi(self) -> bool {
+        self != FirmwareKind::Bios
+    }
+}
+
+impl fmt::Display for FirmwareKind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+impl FromStr for FirmwareKind {
+    type Err = String;
+
+    fn from_str(text: &str) -> std::result::Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|firmware| firmware.name() == text)
+            .ok_or_else(|| format!("`{text}` is not a firmware: uefi, uefi-secure-boot or bios"))
+    }
+}
+
 /// What QEMU needs from the host and has no way to find by itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QemuHost {
-    /// UEFI firmware code and the template of its variable store.
+    /// UEFI firmware code and the template of its variable store. For
+    /// [`FirmwareKind::UefiSecureBoot`] the code is a Secure Boot build.
+    /// The BIOS is QEMU's own and needs neither.
     pub firmware_code: PathBuf,
     pub firmware_vars: PathBuf,
-    /// `firmware_code` is a Secure Boot build. With an empty variable store
-    /// it starts in Setup Mode.
-    pub secure_boot: bool,
     /// Emulate instead of using KVM: slow, for hosts without it.
     pub no_kvm: bool,
     /// The disk is a throw-away: what the guest flushes reaches the host's
@@ -68,8 +116,8 @@ pub struct QemuHost {
     pub volatile_disk: bool,
 }
 
-/// A machine, described the same way for every hypervisor: UEFI, one disk,
-/// an optical drive, a display that a Wayland compositor accepts.
+/// A machine, described the same way for every hypervisor: its firmware, one
+/// disk, an optical drive, a display that a Wayland compositor accepts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MachineSpec {
     pub name: String,
@@ -79,6 +127,7 @@ pub struct MachineSpec {
     pub cpus: u32,
     /// Size of the disk made on first start.
     pub disk_gb: u32,
+    pub firmware: FirmwareKind,
     /// A live medium to put in the drive at the next start. It stays there
     /// until [`Machine::eject_image`]; with an empty drive the disk boots.
     pub image: Option<PathBuf>,
@@ -103,6 +152,7 @@ impl MachineSpec {
             memory_mb: 4096,
             cpus: 4,
             disk_gb: 64,
+            firmware: FirmwareKind::default(),
             image: None,
             window: false,
             accelerated_3d: true,
@@ -197,6 +247,19 @@ mod tests {
         assert_eq!("virtualbox".parse(), Ok(Hypervisor::VirtualBox));
         assert!("hyperv".parse::<Hypervisor>().is_err());
         assert_eq!(Hypervisor::VirtualBox.to_string(), "virtualbox");
+    }
+
+    #[test]
+    fn firmware_is_named_and_found_by_name() {
+        assert_eq!("uefi".parse(), Ok(FirmwareKind::Uefi));
+        assert_eq!("uefi-secure-boot".parse(), Ok(FirmwareKind::UefiSecureBoot));
+        assert_eq!("bios".parse(), Ok(FirmwareKind::Bios));
+        assert!("coreboot".parse::<FirmwareKind>().is_err());
+        assert_eq!(FirmwareKind::UefiSecureBoot.to_string(), "uefi-secure-boot");
+        assert_eq!(
+            MachineSpec::new("test", "machines").firmware,
+            FirmwareKind::Uefi
+        );
     }
 
     #[test]

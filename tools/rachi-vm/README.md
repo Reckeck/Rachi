@@ -30,6 +30,12 @@ where the machines live, each in `<dir>/<name>/`; `--name` defaults to `rachios-
 `--json` and `--dry-run` work as in every tool; a dry run of `start` lists the hypervisor's
 own commands.
 
+`--firmware uefi|uefi-secure-boot|bios` (or `RACHI_VM_FIRMWARE`, `uefi` by default) says what
+starts the machine. It is not stored with the machine: say it with every command for a
+machine that is not plain UEFI (`start`, `snapshot` and `restore` depend on it). `bios` is
+SeaBIOS in QEMU and the legacy BIOS in VirtualBox; `uefi-secure-boot` is QEMU's Secure Boot
+build of OVMF, in Setup Mode on a new machine, and plain UEFI in VirtualBox.
+
 ## How it is built
 
 The tool is wiring. A machine is `rachi_vmtest::Machine`; the factory `rachi_vmtest::machine`
@@ -41,7 +47,7 @@ got. See [`crates/rachi-vmtest`](../../crates/rachi-vmtest/README.md).
 | | QEMU | VirtualBox |
 |---|---|---|
 | Runs | in the development container: `scripts/vm.sh <arguments>` or `mise run vm -- <arguments>` | on the host, directly |
-| Needs | `--firmware-dir` / `RACHI_VM_FIRMWARE_DIR` (the launcher sets it) | VirtualBox installed, `vboxdrv` loaded |
+| Needs | for UEFI, `--firmware-dir` / `RACHI_VM_FIRMWARE_DIR` (the launcher sets it); nothing for `--firmware bios` | VirtualBox installed, `vboxdrv` loaded |
 | Guest disk | `/dev/disk/by-id/virtio-target` | `/dev/sda` |
 | `exec`, `put`, `get` | yes, on images built with the test agent; over virtio-serial | yes, on images built with the test agent; over the second serial port (`agent.sock` in the machine's folder), one client at a time |
 | `screenshot` | firmware and console screens; a compositor's picture is taken in the guest | yes |
@@ -52,9 +58,11 @@ got. See [`crates/rachi-vmtest`](../../crates/rachi-vmtest/README.md).
 > stop, snapshot. QEMU in the container: a clean installation through `exec`, then eject, boot
 > from the disk, the passphrase typed, the login prompt; snapshot, restore, delete. VirtualBox,
 > the live image with the agent started by hand: `exec`, `put`, `get` (a 300 kB file came back
-> identical). VirtualBox, a test image built with the serial-port agent (the `iso` workflow's):
+> identical). QEMU, `--firmware bios`: `start` on an empty disk, the screenshot shows SeaBIOS
+> with "No bootable device"; `stop`, `snapshot`, `restore`, `delete`. VirtualBox, a test image built with the serial-port agent (the `iso` workflow's):
 > `start --image`, and `exec -- uname -r` is answered by the image's own agent service 14 s
-> later with nothing done by hand; `delete`. Not run: `--window` on QEMU through the launcher.
+> later with nothing done by hand; `delete`. Not run: `--window` on QEMU through the launcher,
+> `--firmware bios` on VirtualBox.
 
 ## Check
 

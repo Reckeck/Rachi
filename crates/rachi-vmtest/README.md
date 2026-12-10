@@ -10,7 +10,7 @@ guest what happened; `tools/rachi-vm` is the same interface as a command.
 |---|---|
 | `Machine` | the interface: `start`, `power_off`, `cut_power`, `wait_off`, `eject_image`, `agent`, `console`, `screenshot`, `press`, `type_text`, `snapshot`, `restore`, `delete`, `plan` |
 | `machine(hypervisor, spec)` | the factory: the one place that knows which adapters exist |
-| `MachineSpec` | the machine, described once for every hypervisor: UEFI, one disk, a drive, memory, CPUs; `QemuHost::secure_boot` says the firmware code is a Secure Boot build, `QemuHost::volatile_disk` that the disk is a throw-away (both QEMU only) |
+| `MachineSpec` | the machine, described once for every hypervisor: its firmware, one disk, a drive, memory, CPUs. `firmware` is a `FirmwareKind`: `Uefi`, `UefiSecureBoot` (QEMU only; VirtualBox gives plain UEFI) or `Bios` (SeaBIOS in QEMU). `QemuHost` holds what QEMU needs for it: the UEFI code and variable store files (none for the BIOS), and `volatile_disk`, which says the disk is a throw-away |
 | `qemu_machine::QemuMachine` | adapter: a QEMU process driven over QMP, found again through its socket |
 | `virtualbox::VirtualBoxMachine` | adapter: `VBoxManage` commands, behind the `Tool` trait so tests record them; the agent's channel is the second serial port, a socket `agent.sock` in the machine's folder |
 | `keys` | key names shared by both, and their scancodes |
