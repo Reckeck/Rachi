@@ -22,6 +22,7 @@ platform crate: system paths and tool names may appear here.
 | `contract` | the cases every implementation must pass: `CASES` by name, `run_all`, and the `Fixture` an implementation is put behind |
 | `btrfs::Btrfs` | the implementation on btrfs: snapshots through the snapper command behind a `Host`, the rollback of the root by an exchange of two subvolume names |
 | `btrfs::RollbackRecord`, `btrfs::EarlierRollback`, `btrfs::errors` | the record a rollback leaves in the new root (`rollback.json`); the ids `rollback.refused` and `rollback.interrupted` (both exit code 1) for the catalogue of a binary |
+| `btrfs::boot` | the boot side of a rollback behind one trait, `BootSwitch` (`prepare`, `commit`, `finish`, `discard`, `state`), and `PairSwitch`, the switch of a kernel and an initramfs through the configuration of the boot loader; see "The boot switch" |
 | `btrfs::model::Machine` | a model of an installed machine on a `FakeHost` (snapper, subvolumes, mounts, kernel image, signing, restart) for the tests of `Btrfs` |
 
 ## The implementation in memory
@@ -108,8 +109,11 @@ rollback (the time in hexadecimal). The caller holds the lock; none is taken her
 A failure before the exchange undoes what was done (mounts, side image, copy) and returns the
 error; the running system is as before. A failure after it returns `rollback.interrupted` and the
 next `settle` completes the rollback. `rollback.refused` (detail `reason`: `snapshot_boot`,
-`reboot_pending`, `image_unknown`, `boot_space`, `secure_boot`, `measurement_keys`) means a check
-of step 0 did not hold and nothing was changed.
+`reboot_pending`, `image_unknown`, `boot_pair`, `boot_space`, `secure_boot`, `measurement_keys`)
+means a check of step 0 did not hold and nothing was changed. `boot_pair` is the answer on a
+system whose kernel preset builds an initramfs and no unified kernel image, the layout of an
+installation on BIOS: its root is not rolled back yet (see "The boot switch"). `image_unknown`
+is a preset that builds neither.
 
 `settle` needs root. It unmounts what a killed run left mounted, asks `btrfs subvolume list`
 whether a top-level `@.next` exists, and only then mounts `T`. It tells the two halves of a
@@ -142,6 +146,42 @@ exactly those files; the caller (`rachi-tx`) holds the lock, so no rollback runs
 Without root `@.next` cannot be seen: a normal user may be told of an image a running rollback
 still builds, and cannot remove it. On the model only; no builder was made to outlive its
 `rachi` on a real system.
+
+### The boot switch
+
+`btrfs::boot::BootSwitch` is what a rollback asks of the boot partition: `prepare` builds the
+new generation under side names and leaves what the boot loader starts alone; `commit` makes
+the boot loader start it with one rename; `finish` gives it the usual names; `discard` removes
+what `prepare` made and refuses once the boot loader starts it; `state` reads how far it got
+(`Settled`, `Prepared`, `Committed`, `Leftovers`). The caller exchanges the root between
+`prepare` and `commit`. Every step looks before it acts, so an interrupted one is called again.
+
+`PairSwitch` is the switch for a system that starts a kernel and an initramfs named in
+`limine.conf`: the layout of an installation on BIOS (`rachi_boot::BootLayout`). `X` is the id
+of the rollback, the files are on the boot partition.
+
+| Step | Calls | A power cut before any of them leaves |
+|---|---|---|
+| `prepare` | reads the kernel of the copy (`usr/lib/modules/<kernel>/vmlinuz`) and the main configuration, and stops before any change when the configuration is not exactly what `rachi_boot::limine::render` writes or names another pair; `chroot … mkinitcpio -k <kernel> -g <initramfs>.rollback-X` in the copy (the mounts of the UEFI build); writes `vmlinuz-linux.rollback-X` (temporary file, flush, rename); flushes the initramfs; `b2sum` of both; writes `limine/limine.conf.rollback-X`: the main configuration with its entry pointed at the side pair, each file with its BLAKE2B checksum | the old pair, started by the untouched main configuration; side files nothing names |
+| `commit` | renames `limine/limine.conf.rollback-X` to `limine/limine.conf`, flushes | before the rename the old pair, after it the side pair, whole and checked by the boot loader |
+| `finish` | writes the side kernel and the side initramfs over the usual names (each: temporary file, flush, rename; skipped when equal); writes the main configuration for the usual names, without checksums; writes the spare configuration (`limine.conf` at the root of the partition) when it differs; removes the side files; flushes | the main configuration names the side pair until the usual pair is whole, and the side pair is removed only after the main configuration stopped naming it |
+| `discard` | writes the main configuration from the spare one if it is gone; removes the side configuration first, then the side initramfs and kernel; flushes | the old pair |
+
+A main configuration that is gone after the commit (the boot loader then reads the spare one)
+is written again by `finish` from the spare one, and the side pair still gets the usual names:
+`prepare` returns only when that pair is whole and flushed.
+
+`PairSwitch` is not connected to `rollback`: a rollback on such a system is refused
+(`boot_pair`). It was run on the model only (`tests/boot_pair.rs`): the transcript, a failure
+before every changing call of the whole order with the completion or the discard after it, two
+failures in a row while completing and while discarding, a lost main configuration. After
+every failure the configuration the boot loader would read (the main one, the spare one when
+the main one is gone) names two files that exist and, where it gives checksums, have them. The
+model makes every call whole or not at all; never run for real: the order as a whole on a
+machine, a write torn inside one call on FAT, a boot loader that reads a main configuration
+that is damaged rather than gone, `b2sum` against the checksum Limine computes, the image
+builder with `-g` inside the copy, and which kernel version a snapshot's `linux` package is
+(the caller names it in `Build::kernel`).
 
 `rollback.json` (`RollbackRecord`): `schema`, `id`, `snapshot`, `previous`, `backup`, `image`,
 `created`, `modules_copy`, `after`, `earlier`. `Btrfs::last_rollback()` reads the one of the
@@ -223,6 +263,9 @@ every changing call, then restart, `settle`, a repeated rollback — the machine
 subvolume that was there is lost, the result equals a clean rollback — on a fresh root, on a
 root rolled back before, with another kernel version, with Secure Boot; one failed call at a
 time; the Secure Boot refusals; the modules copy and its removal.
+
+`tests/boot_pair.rs`: the switch of a pair (see "The boot switch").
+`tests/rollback_pair_refused.rs`: the refusal `boot_pair`.
 
 `tests/contract_btrfs.rs` runs the contract on the model. The same file has an ignored test
 for a real system; it takes and deletes snapshots of the root and writes under

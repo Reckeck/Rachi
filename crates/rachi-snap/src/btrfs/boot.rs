@@ -1,0 +1,457 @@
+//! Making the boot loader start the kernel of a root that was rolled back
+//! to. A unified kernel image is switched by renaming one file; a kernel
+//! and an initramfs are switched by renaming the configuration that names
+//! them. Both are the same four steps to a rollback: [`BootSwitch`].
+//!
+//! Every step looks at the boot partition before it acts and does only what
+//! is still missing, so a step that was interrupted is simply called again.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
+use rachi_agent::AgentError;
+use rachi_boot::{BootLayout, BootScheme, limine};
+use rachi_host::Host;
+
+use super::internal;
+use crate::types::Result;
+
+const MOUNT: [&str; 2] = ["mount", "--make-private"];
+const MODULES: &str = "usr/lib/modules";
+const KERNEL_IN_MODULES: &str = "vmlinuz";
+const CHECKSUM: [&str; 2] = ["b2sum", "--"];
+const CHECKSUM_DIGITS: usize = 128;
+const FILE_MODE: u32 = 0o644;
+
+/// What building the new generation needs to know of the rollback.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Build {
+    /// The copy of the snapshot that becomes the root.
+    pub copy: PathBuf,
+    /// Where the copy is bound while the initramfs is built inside it.
+    pub chroot: PathBuf,
+    /// The boot partition as the running system has it mounted.
+    pub boot_mount: PathBuf,
+    /// The same place as the copy names it.
+    pub boot_inside: String,
+    /// The kernel the image builder is told to build for (its `-k`).
+    pub kernel: String,
+}
+
+/// How far the switch of one rollback got, as the boot partition tells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwitchState {
+    /// Nothing of this rollback is on the boot partition.
+    Settled,
+    /// The new generation lies beside the old one, which is still started.
+    Prepared,
+    /// The boot loader starts the new generation under its side names.
+    Committed,
+    /// The boot loader starts the usual names; side files of this rollback
+    /// that nothing names are still there.
+    Leftovers,
+}
+
+/// The boot side of a rollback of the root.
+///
+/// The order is `prepare`, the exchange of the root, `commit`, `finish`.
+/// Before the exchange the way back is `discard`; after it `commit` and
+/// `finish` are called until they succeed. `prepare` returns only when the
+/// new generation is whole and flushed, and `finish` relies on that.
+pub trait BootSwitch {
+    /// Builds the new generation under side names. What the boot loader
+    /// starts is not touched.
+    fn prepare(&self, build: &Build) -> Result<()>;
+
+    /// Makes the boot loader start the new generation: one rename.
+    fn commit(&self) -> Result<()>;
+
+    /// Gives the new generation the usual names and removes the side ones.
+    fn finish(&self) -> Result<()>;
+
+    /// Removes what `prepare` made. Refuses once the boot loader starts it.
+    fn discard(&self) -> Result<()>;
+
+    /// Only reads.
+    fn state(&self) -> Result<SwitchState>;
+}
+
+fn text_of(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+fn run<H: Host>(host: &RefCell<H>, argv: &[&str]) -> Result<()> {
+    let output = host.borrow_mut().run(argv, None).map_err(internal)?;
+    output.checked(argv).map_err(internal)?;
+    Ok(())
+}
+
+fn read<H: Host>(host: &RefCell<H>, path: &Path) -> Result<Option<Vec<u8>>> {
+    host.borrow_mut().read(path).map_err(internal)
+}
+
+fn exists<H: Host>(host: &RefCell<H>, path: &Path) -> Result<bool> {
+    host.borrow_mut().exists(path).map_err(internal)
+}
+
+/// Runs the image builder inside the copy, with the boot partition and the
+/// kernel's own file systems mounted there for as long as it runs.
+fn build_in_copy<H: Host>(host: &RefCell<H>, build: &Build, builder: &[&str]) -> Result<()> {
+    if !exists(host, &build.chroot)? {
+        let mut host = host.borrow_mut();
+        host.create_dir(&build.chroot).map_err(internal)?;
+    }
+    let inside = |below: &str| text_of(&build.chroot.join(below.trim_start_matches('/')));
+    let (chroot, copy, boot_mount) = (
+        text_of(&build.chroot),
+        text_of(&build.copy),
+        text_of(&build.boot_mount),
+    );
+    let (process, system, devices, scratch, boot) = (
+        inside("proc"),
+        inside("sys"),
+        inside("dev"),
+        inside("tmp"),
+        inside(&build.boot_inside),
+    );
+    let mounts: [&[&str]; 6] = [
+        &["--bind", &copy, &chroot],
+        &["-t", "proc", "proc", &process],
+        &["-t", "sysfs", "-o", "ro", "sys", &system],
+        &["-t", "devtmpfs", "dev", &devices],
+        &["-t", "tmpfs", "tmp", &scratch],
+        &["--bind", &boot_mount, &boot],
+    ];
+    for words in mounts {
+        let mut argv = MOUNT.to_vec();
+        argv.extend(words);
+        run(host, &argv)?;
+    }
+    let mut argv = vec!["chroot", &chroot];
+    argv.extend(builder);
+    run(host, &argv)?;
+    for target in [&boot, &scratch, &devices, &system, &process, &chroot] {
+        run(host, &["umount", target])?;
+    }
+    Ok(())
+}
+
+/// The files of one generation of a pair, in the running system, and the
+/// two files as the boot loader's configuration names them.
+struct PairFiles {
+    kernel: PathBuf,
+    initramfs: PathBuf,
+    initramfs_inside: String,
+    kernel_named: String,
+    initramfs_named: String,
+}
+
+impl PairFiles {
+    fn of(layout: &BootLayout, mount: &Path) -> Option<Self> {
+        let [kernel, initramfs] = layout.image.files()[..] else {
+            return None;
+        };
+        let limine::EntryBoot::Linux {
+            kernel: kernel_named,
+            initramfs: initramfs_named,
+            ..
+        } = layout.entry("")
+        else {
+            return None;
+        };
+        Some(Self {
+            kernel: mount.join(kernel),
+            initramfs: mount.join(initramfs),
+            initramfs_inside: format!("/{}/{initramfs}", layout.mount),
+            kernel_named: kernel_named.path,
+            initramfs_named: initramfs_named.path,
+        })
+    }
+
+    fn named_by(&self, boot: &limine::EntryBoot) -> bool {
+        matches!(boot, limine::EntryBoot::Linux { kernel, initramfs, .. }
+            if kernel.path == self.kernel_named && initramfs.path == self.initramfs_named)
+    }
+}
+
+fn names(config: &limine::Config, pair: &PairFiles) -> bool {
+    config
+        .entries
+        .iter()
+        .any(|entry| pair.named_by(&entry.boot))
+}
+
+/// The configuration with every entry that starts `from` starting `to`
+/// instead; the command line stays.
+fn pointed(
+    config: &limine::Config,
+    from: &PairFiles,
+    to: (limine::FileRef, limine::FileRef),
+) -> limine::Config {
+    let mut pointed = config.clone();
+    for entry in &mut pointed.entries {
+        if !from.named_by(&entry.boot) {
+            continue;
+        }
+        if let limine::EntryBoot::Linux {
+            kernel, initramfs, ..
+        } = &mut entry.boot
+        {
+            (*kernel, *initramfs) = to.clone();
+        }
+    }
+    pointed
+}
+
+/// The switch of a kernel and an initramfs the boot loader is told about in
+/// its configuration: the layout of an installation on BIOS.
+///
+/// The pointer is the configuration. The new pair is written under side
+/// names with a configuration of its own that names it with its checksums;
+/// renaming that configuration over the main one is the commit. Afterwards
+/// the pair is copied to the usual names and both configurations are
+/// written for those. The spare configuration names the usual pair at
+/// every moment.
+pub struct PairSwitch<'host, H: Host> {
+    host: &'host RefCell<H>,
+    mount: PathBuf,
+    config: PathBuf,
+    spare_config: PathBuf,
+    side_config: PathBuf,
+    usual: PairFiles,
+    side: PairFiles,
+}
+
+impl<'host, H: Host> PairSwitch<'host, H> {
+    /// The switch of the rollback `id` on the system under `root`.
+    pub fn new(host: &'host RefCell<H>, root: &Path, id: &str) -> Self {
+        let layout = BootLayout::of(BootScheme::Bios);
+        let beside = layout.side(id);
+        let mount = root.join(layout.mount);
+        let pair = |layout: &BootLayout| {
+            PairFiles::of(layout, &mount).expect("the BIOS layout starts a pair")
+        };
+        let spare = layout.fallback_config.as_deref();
+        Self {
+            host,
+            config: mount.join(&layout.loader_config),
+            spare_config: mount.join(spare.expect("the BIOS layout has a spare configuration")),
+            side_config: mount.join(&beside.loader_config),
+            usual: pair(&layout),
+            side: pair(&beside),
+            mount,
+        }
+    }
+
+    fn read_text(&self, path: &Path) -> Result<Option<String>> {
+        let content = read(self.host, path)?;
+        Ok(content.map(|content| String::from_utf8_lossy(&content).into_owned()))
+    }
+
+    /// The main configuration, when it is there and can be read as one.
+    fn main_config(&self) -> Result<Option<limine::Config>> {
+        let text = self.read_text(&self.config)?;
+        Ok(text.and_then(|text| limine::parse(&text).ok()))
+    }
+
+    fn write(&self, path: &Path, content: &[u8]) -> Result<()> {
+        let mut host = self.host.borrow_mut();
+        host.write_atomic(path, content, FILE_MODE)
+            .map_err(internal)
+    }
+
+    fn checksum(&self, file: &Path) -> Result<String> {
+        let file_text = text_of(file);
+        let argv = [CHECKSUM[0], CHECKSUM[1], &file_text];
+        let output = self.host.borrow_mut().query(&argv).map_err(internal)?;
+        let printed = output.checked(&argv).map_err(internal)?.stdout_text();
+        let digits = printed.split_whitespace().next().unwrap_or_default();
+        let whole = digits.len() == CHECKSUM_DIGITS
+            && digits.bytes().all(|digit| digit.is_ascii_hexdigit());
+        if !whole {
+            return Err(AgentError::internal(format!(
+                "b2sum printed no checksum of {}",
+                file.display()
+            )));
+        }
+        Ok(digits.to_ascii_lowercase())
+    }
+
+    fn remove_side_files(&self) -> Result<()> {
+        let mut removed = false;
+        for file in [&self.side_config, &self.side.initramfs, &self.side.kernel] {
+            if exists(self.host, file)? {
+                self.host.borrow_mut().remove(file).map_err(internal)?;
+                removed = true;
+            }
+        }
+        if removed {
+            self.host.borrow_mut().sync(&self.mount).map_err(internal)?;
+        }
+        Ok(())
+    }
+}
+
+impl<H: Host> BootSwitch for PairSwitch<'_, H> {
+    fn prepare(&self, build: &Build) -> Result<()> {
+        let kernel_source = build
+            .copy
+            .join(MODULES)
+            .join(&build.kernel)
+            .join(KERNEL_IN_MODULES);
+        let kernel = read(self.host, &kernel_source)?.ok_or_else(|| {
+            AgentError::internal(format!(
+                "the snapshot has no kernel at {}",
+                kernel_source.display()
+            ))
+        })?;
+        let not_ours = |why: &str| {
+            AgentError::internal(format!(
+                "{} is not the configuration this system writes ({why}); nothing was changed",
+                self.config.display()
+            ))
+        };
+        let text = self
+            .read_text(&self.config)?
+            .ok_or_else(|| not_ours("it is not there"))?;
+        let config = limine::parse(&text).map_err(|error| not_ours(&error.to_string()))?;
+        if limine::render(&config) != text {
+            return Err(not_ours("it holds more than the system wrote"));
+        }
+        if !names(&config, &self.usual) {
+            return Err(not_ours("no entry starts the kernel of the system"));
+        }
+
+        let builder = [
+            "mkinitcpio",
+            "-k",
+            &build.kernel,
+            "-g",
+            &self.side.initramfs_inside,
+        ];
+        build_in_copy(self.host, build, &builder)?;
+        if !exists(self.host, &self.side.initramfs)? {
+            return Err(AgentError::internal("the new initramfs was not written"));
+        }
+        self.write(&self.side.kernel, &kernel)?;
+        let mut host = self.host.borrow_mut();
+        host.sync(&self.side.initramfs).map_err(internal)?;
+        drop(host);
+
+        let to = (
+            limine::FileRef::new(&self.side.kernel_named)
+                .with_blake2b(self.checksum(&self.side.kernel)?),
+            limine::FileRef::new(&self.side.initramfs_named)
+                .with_blake2b(self.checksum(&self.side.initramfs)?),
+        );
+        let side_config = limine::render(&pointed(&config, &self.usual, to));
+        self.write(&self.side_config, side_config.as_bytes())
+    }
+
+    fn commit(&self) -> Result<()> {
+        if !exists(self.host, &self.side_config)? {
+            return Ok(());
+        }
+        let mut host = self.host.borrow_mut();
+        host.rename(&self.side_config, &self.config)
+            .map_err(internal)?;
+        host.sync(&self.config).map_err(internal)
+    }
+
+    fn finish(&self) -> Result<()> {
+        let main = self.read_text(&self.config)?;
+        let spare = self.read_text(&self.spare_config)?;
+        let parsed = main.as_deref().and_then(|text| limine::parse(text).ok());
+        let started = parsed
+            .as_ref()
+            .is_some_and(|config| names(config, &self.side));
+        let side_pair = (
+            read(self.host, &self.side.kernel)?,
+            read(self.host, &self.side.initramfs)?,
+        );
+        let copies = match side_pair {
+            (Some(kernel), Some(initramfs)) if started || main.is_none() => vec![
+                (&self.usual.kernel, kernel),
+                (&self.usual.initramfs, initramfs),
+            ],
+            _ if started => {
+                return Err(AgentError::internal(format!(
+                    "{} names a kernel or an initramfs that is not there",
+                    self.config.display()
+                )));
+            }
+            _ => Vec::new(),
+        };
+        let usual_text = match (&parsed, &spare) {
+            (Some(config), _) => {
+                let to = (
+                    limine::FileRef::new(&self.usual.kernel_named),
+                    limine::FileRef::new(&self.usual.initramfs_named),
+                );
+                limine::render(&pointed(config, &self.side, to))
+            }
+            (None, Some(spare)) => spare.clone(),
+            (None, None) => {
+                return Err(AgentError::internal(format!(
+                    "neither {} nor {} can be read: there is nothing to write the boot \
+                     loader's configuration from",
+                    self.config.display(),
+                    self.spare_config.display()
+                )));
+            }
+        };
+
+        for (usual, content) in copies {
+            if read(self.host, usual)?.as_ref() != Some(&content) {
+                self.write(usual, &content)?;
+            }
+        }
+        if main.as_ref() != Some(&usual_text) {
+            self.write(&self.config, usual_text.as_bytes())?;
+        }
+        if spare.as_ref() != Some(&usual_text) {
+            self.write(&self.spare_config, usual_text.as_bytes())?;
+        }
+        self.remove_side_files()
+    }
+
+    fn discard(&self) -> Result<()> {
+        match self.read_text(&self.config)? {
+            Some(text) => {
+                let started = limine::parse(&text).is_ok_and(|config| names(&config, &self.side));
+                if started {
+                    return Err(AgentError::internal(format!(
+                        "{} already starts the kernel of this rollback: it is completed, not \
+                         discarded",
+                        self.config.display()
+                    )));
+                }
+            }
+            None => {
+                if let Some(spare) = self.read_text(&self.spare_config)? {
+                    self.write(&self.config, spare.as_bytes())?;
+                }
+            }
+        }
+        self.remove_side_files()
+    }
+
+    fn state(&self) -> Result<SwitchState> {
+        if self
+            .main_config()?
+            .is_some_and(|config| names(&config, &self.side))
+        {
+            return Ok(SwitchState::Committed);
+        }
+        if exists(self.host, &self.side_config)? {
+            return Ok(SwitchState::Prepared);
+        }
+        let leftovers =
+            exists(self.host, &self.side.kernel)? || exists(self.host, &self.side.initramfs)?;
+        Ok(if leftovers {
+            SwitchState::Leftovers
+        } else {
+            SwitchState::Settled
+        })
+    }
+}

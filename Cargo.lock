@@ -683,6 +683,7 @@ version = "0.0.0"
 dependencies = [
  "insta",
  "rachi-agent",
+ "rachi-boot",
  "rachi-caps",
  "rachi-host",
  "rachi-paths",

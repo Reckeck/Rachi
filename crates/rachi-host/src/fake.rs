@@ -160,6 +160,7 @@ struct Machine {
     handler: Option<Handler>,
     transcript: Vec<String>,
     fail_on: Option<String>,
+    fail_at: Option<usize>,
     uid: u32,
     boot_id: String,
     locked: BTreeSet<PathBuf>,
@@ -181,6 +182,10 @@ impl Drop for HeldLock {
 
 impl Machine {
     fn interrupt(&mut self, line: &str) -> Result<()> {
+        if self.fail_at == Some(self.transcript.len()) {
+            self.fail_at = None;
+            return Err(HostError::new(line, "injected failure"));
+        }
         if let Some(prefix) = &self.fail_on
             && line.starts_with(prefix.as_str())
         {
@@ -240,6 +245,7 @@ impl FakeHost {
                 handler: None,
                 transcript: Vec::new(),
                 fail_on: None,
+                fail_at: None,
                 uid: 0,
                 boot_id: "boot-0001".to_owned(),
                 locked: BTreeSet::new(),
@@ -281,6 +287,13 @@ impl FakeHost {
     /// power cut just before that call.
     pub fn fail_on(&self, prefix: &str) {
         self.machine.borrow_mut().fail_on = Some(prefix.to_owned());
+    }
+
+    /// The changing call that would be line `position` of the transcript,
+    /// counted from 0, fails and changes nothing; the calls after it work
+    /// again. Unlike `fail_on` it tells two calls with the same line apart.
+    pub fn fail_at(&self, position: usize) {
+        self.machine.borrow_mut().fail_at = Some(position);
     }
 
     pub fn set_effective_uid(&self, uid: u32) {
@@ -570,6 +583,17 @@ mod tests {
             .unwrap();
         assert_eq!(host.file("/esp/image").unwrap(), b"new");
         assert_eq!(host.transcript().len(), 2);
+    }
+
+    #[test]
+    fn fail_at_stops_the_call_at_one_position_of_the_transcript() {
+        let mut host = FakeHost::new().with_dir("/a");
+        host.fail_at(1);
+        host.sync(path("/a")).unwrap();
+        let error = host.sync(path("/a")).unwrap_err();
+        assert_eq!(error.cause(), "injected failure");
+        host.sync(path("/a")).unwrap();
+        assert_eq!(host.transcript(), ["sync: /a", "sync: /a"]);
     }
 
     #[test]

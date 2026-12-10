@@ -27,6 +27,8 @@ seen as taken by every other handle of the same machine until it is dropped.
 `fail_on(prefix)` makes the next changing call whose line starts with the prefix fail without
 effect, once: a power cut just before that call. Failing on each line of a clean run's
 transcript in turn walks through every point where an operation can be interrupted.
+`fail_at(position)` does the same to the call that would be line `position` of the transcript:
+it tells two calls with the same line apart, and a line that begins another.
 
 Commands are answered by `reply(prefix, output)`, or by a `handle` closure that may also change
 the files: that is how a model of a tool is put on the machine. A changing command nobody

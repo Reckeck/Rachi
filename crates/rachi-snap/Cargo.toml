@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 rachi-agent = { workspace = true }
+rachi-boot = { workspace = true }
 rachi-caps = { workspace = true }
 rachi-host = { workspace = true }
 rachi-paths = { workspace = true }

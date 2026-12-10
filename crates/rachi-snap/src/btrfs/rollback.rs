@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use rachi_agent::{AgentError, ids};
+use rachi_boot::BootLayout;
 use rachi_host::{Host, Output};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -28,7 +29,7 @@ pub mod errors {
         summary: "The root cannot be rolled back to this snapshot now; nothing was changed",
         details: &[DetailField::required(
             "reason",
-            "snapshot_boot, reboot_pending, image_unknown, boot_space, secure_boot or measurement_keys",
+            "snapshot_boot, reboot_pending, image_unknown, boot_pair, boot_space, secure_boot or measurement_keys",
         )],
     };
 
@@ -486,6 +487,15 @@ impl<H: Host> Btrfs<H> {
         let unknown_image = |what: &str| refused("image_unknown", what.to_owned());
         let preset = self.read(&self.in_root(PRESET))?.unwrap_or_default();
         let image_inside = preset_value(&preset, "default_uki").ok_or_else(|| {
+            let layout = BootLayout::from_preset(&String::from_utf8_lossy(&preset));
+            if layout.is_some_and(|layout| layout.image.uki().is_none()) {
+                return refused(
+                    "boot_pair",
+                    "this system starts a kernel and an initramfs that the configuration of \
+                     the boot loader names, as an installation on BIOS does; rolling the root \
+                     back is not available for such a system yet",
+                );
+            }
             unknown_image("the kernel preset of the running system names no unified kernel image")
         })?;
         let kept_preset = self.read(&source.join(PRESET))?.unwrap_or_default();
