@@ -666,6 +666,7 @@ dependencies = [
  "install-plan",
  "install-sys",
  "rachi-agent",
+ "rachi-boot",
  "schemars",
  "serde",
  "serde_json",

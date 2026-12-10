@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use install_engine::{EngineError, Event, run as walk};
 use install_jobs::{Context, Job, Secrets, jobs};
 use install_model::{InstallConfig, IssueKind, Modules, validate};
-use install_plan::{Facts, InstallPlan, PlanError, plan};
+use install_plan::{Facts, InstallPlan, PlanError, booted_scheme, plan};
 use install_sys::{
     Fake, FakeDisk, FirmwareKeys, FirmwareKind, LivePaths, Secret, SysError, System,
 };
@@ -176,9 +176,6 @@ fn probe(
 
 fn make_plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, AgentError> {
     plan(config, facts).map_err(|error| match error {
-        PlanError::BiosNotAvailable => {
-            AgentError::new(errors::FIRMWARE_UNSUPPORTED, error.to_string())
-        }
         PlanError::SecureBootForeignKeys => {
             AgentError::new(errors::SECURE_BOOT_FOREIGN_KEYS, error.to_string())
         }
@@ -365,6 +362,22 @@ pub fn run(
             .detail("file", LivePaths::state_file()));
         }
         let machine = probe(system, &state.config, repository, &request.kernel_args)?;
+        // The plan was made for the firmware of the session that started
+        // it. What it puts on the disk does not start under the other one.
+        let (planned, booted) = (state.plan.scheme(), booted_scheme(&machine.facts));
+        if planned != booted {
+            return Err(AgentError::new(
+                errors::STATE_OTHER_FIRMWARE,
+                format!(
+                    "the interrupted installation was planned for {planned} firmware, and the \
+                     machine was started with {booted} now; start the live medium the way it \
+                     was started then, or start over without --resume"
+                ),
+            )
+            .detail("file", LivePaths::state_file())
+            .detail("planned", planned.to_string())
+            .detail("booted", booted.to_string()));
+        }
         (state, machine)
     } else {
         let config = answers.ok_or_else(|| {
@@ -880,21 +893,171 @@ admin = true
         assert_eq!(count(&fake, "signing-keys "), 0);
     }
 
-    #[test]
-    fn a_bios_machine_is_told_it_is_not_supported_yet() {
+    fn bios_machine() -> Fake {
         let mut fake =
             Fake::new(FirmwareKind::Bios, 8 * GIB).with_disk(DISK, FakeDisk::new(64 * GIB));
         fake.write(ANSWERS_FILE, ANSWERS.as_bytes(), 0o600).unwrap();
-        let error = go(
-            &Request {
-                yes: true,
-                ..request()
-            },
-            &mut fake,
-        )
-        .0
-        .unwrap_err();
-        assert_eq!(error.id(), "install.firmware_unsupported");
-        assert_eq!(error.code(), ExitCode::Unsupported);
+        fake.write("/tmp/luks", b"correct horse\n", 0o600).unwrap();
+        fake.write("/tmp/user-hash", b"$y$j9T$fake$hash\n", 0o600)
+            .unwrap();
+        fake.clear_transcript();
+        fake
+    }
+
+    fn confirmed() -> Request {
+        Request {
+            yes: true,
+            ..request()
+        }
+    }
+
+    fn resumed() -> Request {
+        Request {
+            resume: true,
+            yes: true,
+            answers: None,
+            ..request()
+        }
+    }
+
+    fn saved_state(fake: &mut Fake) -> State {
+        serde_json::from_slice(&fake.read(LivePaths::state_file()).unwrap().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_bios_machine_is_installed_on_and_its_records_name_the_firmware() {
+        let mut fake = bios_machine();
+        let report = go(&confirmed(), &mut fake).0.unwrap();
+        assert_eq!(report.data.steps.len(), 20);
+        assert!(report.data.notes.is_empty());
+        assert!(report.text.contains("done  bootloader"));
+        assert!(report.text.contains("skip  secureboot"));
+        assert_eq!(
+            count(&fake, &format!("bootloader-bios /mnt/boot {DISK}")),
+            1
+        );
+        assert_eq!(count(&fake, "replace /mnt/boot/limine/limine.conf "), 1);
+        assert_eq!(count(&fake, "replace /mnt/boot/limine.conf "), 1);
+        for call in [
+            "bootloader /mnt",
+            "sign",
+            "enroll-keys ",
+            "policy-keys ",
+            "loader-config-checksum ",
+        ] {
+            assert_eq!(count(&fake, call), 0, "`{call}` on BIOS");
+        }
+
+        let state = saved_state(&mut fake);
+        assert_eq!(state.plan.scheme(), rachi_boot::BootScheme::Bios);
+        assert!(
+            serde_json::to_string(&state)
+                .unwrap()
+                .contains("\"scheme\":\"bios\"")
+        );
+        let Some(install_plan::Step::Finish { record }) = state.plan.jobs.last() else {
+            panic!("finish is the last step")
+        };
+        assert!(record.contains("firmware = \"bios\"\n"), "{record}");
+    }
+
+    #[test]
+    fn a_dry_run_on_a_bios_machine_shows_the_bios_plan_and_writes_nothing() {
+        let mut fake = bios_machine();
+        let asked = Request {
+            dry_run: true,
+            ..request()
+        };
+        let report = go(&asked, &mut fake).0.unwrap();
+        assert!(fake.transcript().is_empty());
+        let shown = report.data.transcript.join("\n");
+        assert!(shown.contains("type=21686148-6449-6E6F-744E-656564454649"));
+        assert!(shown.contains(&format!("bootloader-bios /mnt/boot {DISK}")));
+        assert!(shown.contains("replace /mnt/boot/limine/limine.conf "));
+        assert!(
+            report
+                .text
+                .contains("plan  initramfs   build the initramfs and write the boot loader's menu")
+        );
+        assert!(
+            report
+                .text
+                .contains("skip  secureboot  this machine starts without Secure Boot")
+        );
+    }
+
+    #[test]
+    fn a_bios_installation_that_failed_at_the_loader_or_the_menu_is_resumed() {
+        for call in [
+            "bootloader-bios ",
+            "chroot /mnt: mkinitcpio ",
+            "replace /mnt/boot/limine/limine.conf ",
+            "replace /mnt/boot/limine.conf ",
+        ] {
+            let mut fake = bios_machine();
+            fake.fail_on(call);
+            let error = go(&confirmed(), &mut fake).0.unwrap_err();
+            assert_eq!(error.id(), "install.step_failed", "{call}");
+
+            fake.clear_transcript();
+            go(&resumed(), &mut fake).0.unwrap();
+            assert_eq!(count(&fake, "partition "), 0, "{call}");
+            assert_eq!(count(&fake, "packages "), 0, "{call}");
+            assert_eq!(count(&fake, "replace /mnt/boot/limine/limine.conf "), 1);
+            assert_eq!(count(&fake, "replace /mnt/boot/limine.conf "), 1);
+
+            // Nothing is left to do but mounting.
+            fake.clear_transcript();
+            let again = go(&resumed(), &mut fake).0.unwrap();
+            let ran: Vec<&str> = again
+                .data
+                .steps
+                .iter()
+                .filter(|step| step.outcome == Outcome::Ran)
+                .map(|step| step.id.as_str())
+                .collect();
+            assert_eq!(ran, ["mount"], "{call}");
+        }
+    }
+
+    #[test]
+    fn an_installation_is_not_resumed_on_a_machine_started_by_other_firmware() {
+        let machines: [fn() -> Fake; 2] = [bios_machine, machine];
+        let firmware = ["BIOS", "UEFI"];
+        for started in 0..machines.len() {
+            let resumed_on = 1 - started;
+            let (planned, booted) = (firmware[started], firmware[resumed_on]);
+            let mut first = machines[started]();
+            fake_failure(&mut first);
+            let state = first.read(LivePaths::state_file()).unwrap().unwrap();
+
+            // The same live session cannot change its firmware; a state
+            // file carried to another start of the medium can meet one.
+            let other = machines[resumed_on];
+            let mut second = other();
+            second
+                .write(LivePaths::state_file(), &state, 0o600)
+                .unwrap();
+            second.clear_transcript();
+            for dry_run in [false, true] {
+                let asked = Request {
+                    dry_run,
+                    ..resumed()
+                };
+                let error = go(&asked, &mut second).0.unwrap_err();
+                assert_eq!(error.id(), "install.state_other_firmware");
+                assert_eq!(error.code(), ExitCode::InvalidInput);
+                assert_eq!(error.details()["planned"], planned);
+                assert_eq!(error.details()["booted"], booted);
+                assert!(error.missing_details().is_empty());
+                assert!(second.transcript().is_empty());
+            }
+        }
+    }
+
+    fn fake_failure(fake: &mut Fake) {
+        fake.fail_on("packages ");
+        let error = go(&confirmed(), fake).0.unwrap_err();
+        assert_eq!(error.id(), "install.step_failed");
     }
 }

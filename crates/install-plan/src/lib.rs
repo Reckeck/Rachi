@@ -11,7 +11,7 @@ mod plan;
 mod step;
 
 pub use hardware::{hardware_packages, repository_packages};
-pub use plan::{Facts, PlanError, plan, swapfile_bytes, target_packages};
+pub use plan::{Facts, PlanError, booted_scheme, plan, swapfile_bytes, target_packages};
 pub use step::{
     FirmwareAccess, FstabEntry, FstabSource, InstallPlan, Luks, MountSpec, PlannedUser, Step,
 };

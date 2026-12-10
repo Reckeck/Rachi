@@ -108,8 +108,6 @@ expression: bios_plan(&bios_facts())
           "polkit",
           "networkmanager",
           "limine",
-          "sbctl",
-          "systemd-ukify",
           "openssl",
           "niri",
           "xwayland-satellite",
@@ -363,7 +361,7 @@ expression: bios_plan(&bios_facts())
     {
       "id": "finish",
       "params": {
-        "record": "schema = 1\nmode = \"disk\"\nfirmware = \"auto\"\nlocale = \"en_US.UTF-8\"\nkeymap = [\"us\", \"ru\"]\ntimezone = \"Europe/Moscow\"\nhostname = \"rachi\"\nsource = \"offline\"\n\n[disk]\ntarget = \"/dev/disk/by-id/virtio-target\"\nscenario = \"erase\"\n\n[disk.encryption]\npassword_file = \"/run/credentials/install/luks\"\ntpm2_pin = false\n\n[[users]]\nname = \"user\"\npassword_hash_file = \"/run/credentials/install/user\"\nadmin = true\n\n[storage]\nfs = \"btrfs\"\n\n[session]\nwm = [\"niri\"]\nsets = []\n\n[sizes]\n\n[browsers]\ninstall = []\nextensions = []\n"
+        "record": "schema = 1\nmode = \"disk\"\nfirmware = \"bios\"\nlocale = \"en_US.UTF-8\"\nkeymap = [\"us\", \"ru\"]\ntimezone = \"Europe/Moscow\"\nhostname = \"rachi\"\nsource = \"offline\"\n\n[disk]\ntarget = \"/dev/disk/by-id/virtio-target\"\nscenario = \"erase\"\n\n[disk.encryption]\npassword_file = \"/run/credentials/install/luks\"\ntpm2_pin = false\n\n[[users]]\nname = \"user\"\npassword_hash_file = \"/run/credentials/install/user\"\nadmin = true\n\n[storage]\nfs = \"btrfs\"\n\n[session]\nwm = [\"niri\"]\nsets = []\n\n[sizes]\n\n[browsers]\ninstall = []\nextensions = []\n"
       }
     }
   ]

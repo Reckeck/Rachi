@@ -10,6 +10,8 @@
 
 pub mod limine;
 
+use std::fmt;
+
 use rachi_caps::{CapSet, boot};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -42,6 +44,16 @@ pub enum BootScheme {
 impl BootScheme {
     pub fn is_uefi(&self) -> bool {
         *self == Self::Uefi
+    }
+}
+
+/// The firmware's name, as people say it.
+impl fmt::Display for BootScheme {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Uefi => "UEFI",
+            Self::Bios => "BIOS",
+        })
     }
 }
 
@@ -304,5 +316,7 @@ mod tests {
             "\"bios\""
         );
         assert_eq!(BootScheme::default(), BootScheme::Uefi);
+        assert_eq!(BootScheme::Bios.to_string(), "BIOS");
+        assert_eq!(BootScheme::Uefi.to_string(), "UEFI");
     }
 }

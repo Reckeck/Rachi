@@ -29,13 +29,6 @@ pub const PLAN_REFUSED: ErrorSpec = ErrorSpec {
     details: &[DetailField::optional("cause", "Why, not localised")],
 };
 
-pub const FIRMWARE_UNSUPPORTED: ErrorSpec = ErrorSpec {
-    id: "install.firmware_unsupported",
-    code: ExitCode::Unsupported,
-    summary: "This version does not install on the machine's firmware",
-    details: &[],
-};
-
 pub const SECURE_BOOT_FOREIGN_KEYS: ErrorSpec = ErrorSpec {
     id: "install.secure_boot_foreign_keys",
     code: ExitCode::Unsupported,
@@ -65,6 +58,17 @@ pub const STATE_MISMATCH: ErrorSpec = ErrorSpec {
     code: ExitCode::InvalidInput,
     summary: "The answer file differs from the one the interrupted installation was started with",
     details: &[DetailField::required("file", "The state file")],
+};
+
+pub const STATE_OTHER_FIRMWARE: ErrorSpec = ErrorSpec {
+    id: "install.state_other_firmware",
+    code: ExitCode::InvalidInput,
+    summary: "The interrupted installation was planned for other firmware than the machine was started with now; nothing was written",
+    details: &[
+        DetailField::required("file", "The state file"),
+        DetailField::required("planned", "The firmware the installation was planned for"),
+        DetailField::required("booted", "The firmware that started the machine now"),
+    ],
 };
 
 pub const PROBE_FAILED: ErrorSpec = ErrorSpec {
@@ -103,11 +107,11 @@ pub fn catalog() -> ErrorCatalog {
         ANSWERS_INVALID,
         CONFIRMATION_REQUIRED,
         PLAN_REFUSED,
-        FIRMWARE_UNSUPPORTED,
         SECURE_BOOT_FOREIGN_KEYS,
         SECRET_MISSING,
         STATE_MISSING,
         STATE_MISMATCH,
+        STATE_OTHER_FIRMWARE,
         PROBE_FAILED,
         STEP_FAILED,
         CANCELLED,

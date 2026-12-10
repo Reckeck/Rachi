@@ -9,7 +9,7 @@ are names and the text of the boot loader's configuration.
 
 | Part | For |
 |---|---|
-| `BootScheme` | how the machine starts: `uefi` or `bios` |
+| `BootScheme` | how the machine starts: `uefi` or `bios`; shown to people as `UEFI` and `BIOS` |
 | `BootImage` | what the boot loader starts: one unified kernel image, or a kernel and an initramfs as two files. A unified image is serialised as its path alone |
 | `BootLayout` | what lies on the boot partition: where it is mounted, the loader's configuration and the spare one, the image. Paths are relative to the partition |
 | `BootLayout::of` | the layout of a scheme |

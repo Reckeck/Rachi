@@ -29,6 +29,28 @@ those only some hardware gets (microcode, graphics drivers). The live medium's p
 is built from that list. `schema <errors|answers|install|state>` prints the schema of the error ids, the answer file,
 the output and the state file.
 
+## UEFI and BIOS
+
+The installer installs for the firmware the live medium was started with; `firmware` in the
+answer file may name it and is refused when it names the other one. `--dry-run` shows the plan
+of this machine's firmware.
+
+| | UEFI | BIOS |
+|---|---|---|
+| disk | boot partition, root | BIOS boot partition, boot partition, root |
+| boot partition | `/efi`, holds the loader and one unified kernel image | `/boot`, holds the loader's last stage, the kernel, the initramfs and the loader's menu with its spare |
+| command line | built into the image | in the menu (`/boot/limine/limine.conf`, spare `/boot/limine.conf`) |
+| Secure Boot | see below | none; the step is reported as skipped, without a note |
+| `/etc/rachi/install.toml` | `firmware` as the answers gave it | `firmware = "bios"` |
+
+On BIOS the kernel package's own script puts the kernel on the boot partition while the
+packages are installed, and the `initramfs` step builds the initramfs beside it and writes the
+menu last, each file replaced in one step. After the installation, an update of the kernel
+through the package manager goes the same way: its hook copies the new kernel to
+`/boot/vmlinuz-linux` and builds `/boot/initramfs-linux.img`, both in place under the names
+the menu already has, so the menu is not touched. That needs `/boot` mounted, and it is not
+safe against a power cut in the middle of the copy; neither was run in a VM yet.
+
 ## Secure Boot
 
 | Firmware when the installation starts | What happens |
@@ -45,7 +67,9 @@ installed system that only root reads; they are in no output, log or state file.
 The configuration and the plan are saved before the first step, in the live session's runtime
 directory; they are gone after a reboot. What is already done is not recorded anywhere: each
 step looks at the machine. `--resume` with an answer file that differs from the saved one is
-refused.
+refused (`install.state_mismatch`). The saved plan says which firmware it was made for; on a
+machine started with the other one `--resume` is refused before anything is written
+(`install.state_other_firmware`).
 
 Every event of a run is appended to the installer's log as one JSON line. The last step copies
 the log into the installed system, to the same path. Ctrl-C (or SIGTERM) stops the installation

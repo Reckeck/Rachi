@@ -88,12 +88,6 @@ expression: "schema(SchemaName::Errors)"
       "summary": "The installation erases a disk and was not confirmed with --yes"
     },
     {
-      "code": 6,
-      "details": [],
-      "id": "install.firmware_unsupported",
-      "summary": "This version does not install on the machine's firmware"
-    },
-    {
       "code": 2,
       "details": [
         {
@@ -168,6 +162,28 @@ expression: "schema(SchemaName::Errors)"
       ],
       "id": "install.state_missing",
       "summary": "There is no installation to resume, or its record cannot be read"
+    },
+    {
+      "code": 2,
+      "details": [
+        {
+          "description": "The state file",
+          "name": "file",
+          "required": true
+        },
+        {
+          "description": "The firmware the installation was planned for",
+          "name": "planned",
+          "required": true
+        },
+        {
+          "description": "The firmware that started the machine now",
+          "name": "booted",
+          "required": true
+        }
+      ],
+      "id": "install.state_other_firmware",
+      "summary": "The interrupted installation was planned for other firmware than the machine was started with now; nothing was written"
     },
     {
       "code": 1,

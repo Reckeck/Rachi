@@ -17,6 +17,7 @@ install-plan = { workspace = true }
 install-sys = { workspace = true }
 install-jobs = { workspace = true }
 install-engine = { workspace = true }
+rachi-boot = { workspace = true }
 clap = { version = "4.6.10", features = ["derive"] }
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }

@@ -2,7 +2,7 @@
 
 use hwprobe::{CpuVendor, GpuVendor, Hardware};
 
-use crate::plan::target_packages;
+use crate::plan::every_target_package;
 
 const MICROCODE_HOOK: &str = "microcode";
 /// The hook the microcode one goes in front of, as in the distribution's own order.
@@ -53,7 +53,7 @@ fn every_hardware() -> Hardware {
 /// each machine and what only some hardware needs. The medium's repository
 /// is built from this list.
 pub fn repository_packages(compositors: &[String]) -> Vec<String> {
-    let mut packages = target_packages(compositors);
+    let mut packages = every_target_package(compositors);
     packages.extend(
         CPU_VENDORS
             .iter()
@@ -78,7 +78,10 @@ pub(crate) fn initramfs_hooks(mut hooks: Vec<String>, hardware: &Hardware) -> Ve
 
 #[cfg(test)]
 mod tests {
+    use rachi_boot::BootScheme;
+
     use super::*;
+    use crate::plan::target_packages;
 
     fn hardware(cpu: Option<CpuVendor>, gpus: &[GpuVendor]) -> Hardware {
         Hardware {
@@ -123,8 +126,10 @@ mod tests {
     fn the_repository_holds_what_any_hardware_may_ask_for() {
         let compositors = ["niri".to_owned()];
         let offered = repository_packages(&compositors);
-        for package in target_packages(&compositors) {
-            assert!(offered.contains(&package), "{package} is missing");
+        for scheme in [BootScheme::Uefi, BootScheme::Bios] {
+            for package in target_packages(&compositors, scheme) {
+                assert!(offered.contains(&package), "{package} is missing");
+            }
         }
         for cpu in CPU_VENDORS {
             let asked = hardware_packages(&hardware(Some(*cpu), GPU_VENDORS));

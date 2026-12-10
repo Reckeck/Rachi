@@ -3,7 +3,7 @@ use std::fmt;
 use hwprobe::Hardware;
 use install_model::{Firmware, InstallConfig, LayoutError, erase_layout};
 use rachi_boot::{BootImage, BootLayout, BootScheme, limine};
-use rachi_caps::boot;
+use rachi_caps::{Cap, CapSet, boot};
 
 use crate::hardware::{hardware_packages, initramfs_hooks};
 use crate::step::{
@@ -17,10 +17,6 @@ const GIB: u64 = 1 << 30;
 const SYSTEM_BYTES: u64 = 12 * GIB;
 const DEFAULT_USER_DATA_GIB: u64 = 8;
 
-/// The boot schemes whose every step can be carried out. A plan for any
-/// other is made and tested here, and not handed out: an installation that
-/// stops half-way leaves a disk that starts nothing.
-const INSTALLABLE: &[BootScheme] = &[BootScheme::Uefi];
 const BOOT_LABEL: &str = "RACHI_BOOT";
 const ROOT_LABEL: &str = "RACHI_ROOT";
 const FS_LABEL: &str = "rachios";
@@ -110,6 +106,14 @@ const BASE_PACKAGES: &[&str] = &[
     "openssl",
 ];
 
+/// The packages of `BASE_PACKAGES` that serve one capability of the way the
+/// machine starts. A machine without the capability does not get them:
+/// `sbctl` brings a package manager hook that signs what was updated, and
+/// there is nothing to sign and no firmware to hold keys where the
+/// firmware checks no signatures.
+const CAPABILITY_PACKAGES: &[(&str, Cap)] =
+    &[("sbctl", boot::SECUREBOOT), ("systemd-ukify", boot::UKI)];
+
 /// The stand-ins of the session, the same ones as on the live medium.
 const SESSION_PACKAGES: &[&str] = &[
     "xwayland-satellite",
@@ -158,8 +162,6 @@ pub enum PlanError {
         asked: &'static str,
         booted: &'static str,
     },
-    /// BIOS installations come with a later milestone.
-    BiosNotAvailable,
     /// Secure Boot is on with keys that are not this machine's own: what
     /// the installation puts on the disk carries no signature they accept.
     SecureBootForeignKeys,
@@ -174,9 +176,6 @@ impl fmt::Display for PlanError {
                     formatter,
                     "the answer file asks for {asked} firmware, the machine booted with {booted}"
                 )
-            }
-            Self::BiosNotAvailable => {
-                formatter.write_str("installing on BIOS firmware is not available in this version")
             }
             Self::SecureBootForeignKeys => formatter.write_str(
                 "Secure Boot is on with keys that are not this machine's own, and the installed \
@@ -210,48 +209,87 @@ pub fn swapfile_bytes(memory_bytes: u64) -> u64 {
     memory_bytes.div_ceil(MIB) * MIB
 }
 
-/// Every package an installation with these compositors puts on the disk.
-/// The live medium carries exactly these, with their dependencies.
-pub fn target_packages(compositors: &[String]) -> Vec<String> {
-    let mut packages = owned(BASE_PACKAGES);
+fn packages_with(compositors: &[String], wanted: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut packages: Vec<String> = BASE_PACKAGES
+        .iter()
+        .filter(|package| wanted(package))
+        .map(|package| (*package).to_owned())
+        .collect();
     packages.extend(compositors.iter().cloned());
     packages.extend(owned(SESSION_PACKAGES));
     packages
 }
 
-/// How the machine being installed starts. This is the one place of the
-/// installation that asks about the firmware; everything after it works
-/// with the answer.
+/// Whether a machine that can do `caps` gets `package`.
+fn serves(package: &str, caps: &CapSet) -> bool {
+    CAPABILITY_PACKAGES
+        .iter()
+        .all(|(name, cap)| *name != package || caps.has(*cap))
+}
+
+/// Every package an installation with these compositors puts on the disk
+/// of a machine that starts this way.
+pub fn target_packages(compositors: &[String], scheme: BootScheme) -> Vec<String> {
+    let caps = BootLayout::of(scheme).caps();
+    packages_with(compositors, |package| serves(package, &caps))
+}
+
+/// The packages of every way of starting together: the live medium carries
+/// exactly these, with their dependencies and those of the hardware.
+pub(crate) fn every_target_package(compositors: &[String]) -> Vec<String> {
+    packages_with(compositors, |_| true)
+}
+
+/// How the machine the installer runs on was started. This and
+/// `scheme_of` are the one place of the installation that asks about the
+/// firmware; everything after it works with the answer.
+pub fn booted_scheme(facts: &Facts) -> BootScheme {
+    if facts.uefi {
+        BootScheme::Uefi
+    } else {
+        BootScheme::Bios
+    }
+}
+
+/// How the machine being installed starts: the way it was started now,
+/// unless the answers ask for the other one.
 fn scheme_of(config: &InstallConfig, facts: &Facts) -> Result<BootScheme, PlanError> {
-    match (config.firmware, facts.uefi) {
-        (Firmware::Uefi, false) => Err(PlanError::FirmwareMismatch {
+    let booted = booted_scheme(facts);
+    match (config.firmware, booted) {
+        (Firmware::Uefi, BootScheme::Bios) => Err(PlanError::FirmwareMismatch {
             asked: "UEFI",
             booted: "BIOS",
         }),
-        (Firmware::Bios, true) => Err(PlanError::FirmwareMismatch {
+        (Firmware::Bios, BootScheme::Uefi) => Err(PlanError::FirmwareMismatch {
             asked: "BIOS",
             booted: "UEFI",
         }),
-        (Firmware::Bios | Firmware::Auto, false) => Ok(BootScheme::Bios),
-        (Firmware::Uefi | Firmware::Auto, true) => Ok(BootScheme::Uefi),
+        (Firmware::Bios | Firmware::Auto, BootScheme::Bios)
+        | (Firmware::Uefi | Firmware::Auto, BootScheme::Uefi) => Ok(booted),
     }
+}
+
+/// What the installed system keeps about its installation: the answers.
+/// A record of a BIOS installation names the firmware even when the
+/// answers left it open, so the record says what the disk was made for. A
+/// UEFI record keeps the answer as it was given: records written before
+/// there was a choice say `auto`, and that is read as UEFI.
+fn record_of(config: &InstallConfig, scheme: BootScheme) -> String {
+    let firmware = match scheme {
+        BootScheme::Uefi => config.firmware,
+        BootScheme::Bios => Firmware::Bios,
+    };
+    InstallConfig {
+        firmware,
+        ..config.clone()
+    }
+    .to_toml()
 }
 
 /// Builds the steps of an erase-the-disk installation. The configuration is
 /// taken as valid: `install_model::validate` comes first.
 pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanError> {
     let scheme = scheme_of(config, facts)?;
-    if !INSTALLABLE.contains(&scheme) {
-        return Err(PlanError::BiosNotAvailable);
-    }
-    compose(config, facts, scheme)
-}
-
-fn compose(
-    config: &InstallConfig,
-    facts: &Facts,
-    scheme: BootScheme,
-) -> Result<InstallPlan, PlanError> {
     let boot_layout = BootLayout::of(scheme);
     let firmware = if !boot_layout.caps().has(boot::SECUREBOOT) {
         FirmwareAccess::Absent
@@ -346,7 +384,7 @@ fn compose(
         pass: 0,
     });
 
-    let packages = target_packages(&config.session.wm);
+    let packages = target_packages(&config.session.wm, scheme);
 
     let names: Vec<&str> = config.users.iter().map(|user| user.name.as_str()).collect();
     let autologin = (names.len() == 1).then(|| names[0].to_owned());
@@ -471,7 +509,7 @@ fn compose(
             enable: owned(&["NetworkManager.service", "greetd.service", "fstrim.timer"]),
         },
         Step::Finish {
-            record: config.to_toml(),
+            record: record_of(config, scheme),
         },
     ];
     Ok(InstallPlan { jobs })
@@ -756,7 +794,7 @@ admin = true
             uefi: false,
             ..facts()
         };
-        assert_eq!(plan(&config(), &bios), Err(PlanError::BiosNotAvailable));
+        assert!(plan(&config(), &bios).is_ok());
         let mut asked_uefi = config();
         asked_uefi.firmware = Firmware::Uefi;
         assert_eq!(
@@ -785,8 +823,7 @@ admin = true
     }
 
     fn bios_plan(facts: &Facts) -> InstallPlan {
-        assert_eq!(scheme_of(&config(), facts), Ok(BootScheme::Bios));
-        compose(&config(), facts, BootScheme::Bios).unwrap()
+        plan(&config(), facts).unwrap()
     }
 
     #[test]
@@ -993,13 +1030,13 @@ admin = true
             disk_bytes: needed,
             ..bios_facts()
         };
-        assert!(compose(&config(), &fits, BootScheme::Bios).is_ok());
+        assert!(plan(&config(), &fits).is_ok());
         let short = Facts {
             disk_bytes: needed - 1,
             ..bios_facts()
         };
         assert_eq!(
-            compose(&config(), &short, BootScheme::Bios),
+            plan(&config(), &short),
             Err(PlanError::Layout(LayoutError::DiskTooSmall {
                 needed,
                 available: needed - 1,
@@ -1024,17 +1061,65 @@ admin = true
     }
 
     #[test]
-    fn a_bios_plan_is_not_handed_out_while_its_steps_cannot_be_carried_out() {
+    fn a_bios_machine_gets_the_bios_plan_whether_the_answers_ask_for_it_or_leave_it_open() {
         let mut asked = config();
-        assert_eq!(
-            plan(&asked, &bios_facts()),
-            Err(PlanError::BiosNotAvailable)
-        );
+        let left_open = plan(&asked, &bios_facts()).unwrap();
+        assert_eq!(left_open.scheme(), BootScheme::Bios);
         asked.firmware = Firmware::Bios;
+        assert_eq!(plan(&asked, &bios_facts()), Ok(left_open));
         assert_eq!(
-            plan(&asked, &bios_facts()),
-            Err(PlanError::BiosNotAvailable)
+            plan(&config(), &facts()).unwrap().scheme(),
+            BootScheme::Uefi
         );
+    }
+
+    fn record_of(plan: &InstallPlan) -> InstallConfig {
+        let Some(Step::Finish { record }) = plan.jobs.last() else {
+            panic!("finish is the last step")
+        };
+        InstallConfig::from_toml(record).unwrap()
+    }
+
+    #[test]
+    fn the_record_of_a_bios_installation_names_the_firmware_it_was_made_for() {
+        assert_eq!(config().firmware, Firmware::Auto);
+        let recorded = record_of(&bios_plan(&bios_facts()));
+        assert_eq!(recorded.firmware, Firmware::Bios);
+        // Nothing else of the answers is touched.
+        assert_eq!(
+            InstallConfig {
+                firmware: Firmware::Auto,
+                ..recorded
+            },
+            config()
+        );
+        // A UEFI record is what it was before there was a choice.
+        assert_eq!(record_of(&plan(&config(), &facts()).unwrap()), config());
+    }
+
+    fn unpacked(plan: &InstallPlan) -> &[String] {
+        let Step::Unpack { packages, .. } = &plan.jobs[3] else {
+            panic!("unpack is the fourth step")
+        };
+        packages
+    }
+
+    #[test]
+    fn a_bios_system_gets_no_tools_for_what_its_firmware_cannot_do() {
+        let bios = bios_plan(&bios_facts());
+        let uefi = plan(&config(), &facts()).unwrap();
+        let on_bios = unpacked(&bios);
+        let on_uefi = unpacked(&uefi);
+        let only_uefi: Vec<&String> = on_uefi
+            .iter()
+            .filter(|package| !on_bios.contains(package))
+            .collect();
+        assert_eq!(only_uefi, ["sbctl", "systemd-ukify"]);
+        assert!(on_bios.iter().all(|package| on_uefi.contains(package)));
+        // What starts a BIOS machine and builds what it starts from.
+        for package in ["linux", "mkinitcpio", "limine", "dosfstools", "cryptsetup"] {
+            assert!(on_bios.iter().any(|name| name == package), "no {package}");
+        }
     }
 
     #[test]
@@ -1120,7 +1205,7 @@ admin = true
 
     #[test]
     fn the_tools_that_sign_what_the_machine_boots_are_installed() {
-        let offered = target_packages(&["niri".to_owned()]);
+        let offered = target_packages(&["niri".to_owned()], BootScheme::Uefi);
         for package in ["sbctl", "systemd-ukify", "openssl"] {
             assert!(offered.iter().any(|name| name == package), "no {package}");
         }

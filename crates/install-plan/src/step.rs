@@ -8,6 +8,20 @@ pub struct InstallPlan {
     pub jobs: Vec<Step>,
 }
 
+impl InstallPlan {
+    /// How the machine this plan was made for starts: what its
+    /// `bootloader` step says, and UEFI when that says nothing.
+    pub fn scheme(&self) -> BootScheme {
+        self.jobs
+            .iter()
+            .find_map(|step| match step {
+                Step::Bootloader { scheme, .. } => Some(*scheme),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Luks {
     /// The label of the container; set last, it marks a finished format.
