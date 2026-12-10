@@ -16,7 +16,7 @@ platform crate: system paths and tool names may appear here.
 | `Timestamp` | a moment in UTC to the second, `2026-12-10T04:32:29Z` in text; built on `std` alone |
 | `errors` | the error ids of the crate (`snapshot.unknown`, exit code 2) for the catalogue of a binary |
 | `MemSnapshotFs` | snapshots of file trees kept in memory, for the tests of every caller |
-| `contract` | the cases every implementation must pass (empty so far) |
+| `contract` | the cases every implementation must pass: `CASES` by name, `run_all`, and the `Fixture` an implementation is put behind |
 | `btrfs` | the implementation on btrfs (empty so far): `snapper` talks to snapper, `rollback` rolls the root back, `model` is a model of both for tests |
 
 ## The implementation in memory
@@ -31,6 +31,19 @@ Every changing call adds a line to `transcript()` (`create root pre`, `create ro
 root/1`, `delete root/1`, `rollback root/1`, `restore_files home/1: 2 files`). `fail_on(prefix)`
 makes the next changing call whose line starts with the prefix fail without effect, once: the
 caller was interrupted just before that call.
+
+## The contract
+
+`contract::CASES` are the cases of the trait: listing, pairs of pre and post, `meta` kept or
+refused whole, `diff`, `delete`, unknown ids and configurations (`snapshot.unknown`), `mount_ro`,
+`restore_files` in both branches of `caps`, `usage`, `settle` twice, and the rollback last. A
+`Fixture` gives a case the implementation, the configuration to snapshot, a directory of live
+files of its own, the rollback outcome this implementation is expected to give and a `reboot`
+for the outcome that needs one. A case does not assume an empty list, looks only at its own
+files and deletes its snapshots, so the same cases can run on an installed system.
+
+`tests/contract_mem.rs` runs them on `MemSnapshotFs`: without file restore, with every
+capability, on a second configuration, and all in a row on a system that already has a snapshot.
 
 ## Check
 
