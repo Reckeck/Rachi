@@ -224,9 +224,6 @@ impl<'a, H: Host> Transactions<'a, H> {
         self.host.borrow_mut().exists(&path).map_err(internal)
     }
 
-    /// The way into every operation that changes something: root, then the
-    /// lock of the system, kept by the caller until its last write. Two
-    /// programs that both saw "no transaction" would otherwise both open one.
     fn needs_root() -> AgentError {
         AgentError::new(ids::AUTH_REQUIRED, "changing the system needs root")
             .detail("action", "change the system")
@@ -239,6 +236,9 @@ impl<'a, H: Host> Transactions<'a, H> {
         )
     }
 
+    /// The way into every operation that changes something: root, then the
+    /// lock of the system, kept by the caller until its last write. Two
+    /// programs that both saw "no transaction" would otherwise both open one.
     fn enter(&self) -> Result<FileLock> {
         if self.host.borrow().effective_uid() != 0 {
             return Err(Self::needs_root());

@@ -5,27 +5,43 @@ only; the logic lives in the `rachi-*` crates so that other front ends share it.
 
 ## What is inside
 
-| Command | Does | State |
-|---|---|---|
-| `rachi state` | describes the system: versions, hardware, how it was installed, the root, failed units (`rachi-state`) | works; only reads, needs no privileges |
-| `rachi schema errors` | prints the exit codes and every error id with the fields of its `details` | works |
-| `rachi schema state` | prints the JSON Schema of `rachi state --json` | works |
-| `rachi doctor` | runs the checks of `rachi-doctor` and prints the findings, the worst first; exit code 4 when one is a warning or worse, 0 when there are none or only `info` | works; only reads |
-| `rachi doctor --fix` | also applies the repairs marked automatic (an interrupted rollback is settled, a decided commit is completed) and lists under `fixed` what is gone afterwards | works; needs root (`auth.required`, 3); `--fix --dry-run` repairs nothing and prints what `rachi doctor` prints: a finding's `fix.auto` says what would be repaired |
-| `rachi tx begin [--who user\|agent\|app] [--description <text>] [--home]` | opens a transaction: a pre snapshot of the root (and of the home directories), then the state file (`rachi-tx`) | works; needs root |
-| `rachi tx commit` | checks the configuration (`rachi config validate`: findings refuse with `config.invalid`, 4, and the transaction stays open), takes the post snapshots, closes the transaction | works; needs root |
-| `rachi tx rollback [<id>]` | takes back the open transaction, or a closed one by its id; prints `outcome`: `applied` or `needs_reboot` | works in the model; on btrfs the rollback of the root answers `module.deferred` (6) until it is written in `rachi-snap` |
-| `rachi tx list` | lists the transactions the snapshots remember and the open one | works; reads only, needs whatever reading the snapshots needs |
-| `rachi config get <key>` | prints a key, a table or a whole file as the layers give it (`rachi-config`) | works |
-| `rachi config set <key> <value>` | sets a key in the user's layer after checking the result | works; `--dry-run` writes nothing |
-| `rachi config reset [<key>]` | drops a key, a file or the whole user's layer | works; `--dry-run` writes nothing |
-| `rachi config validate` | checks the user's layer and the `schema` field of the machine's files; exit code 4 with findings | works |
-| `rachi config diff` | lists where the user's layer differs from the defaults; exit code 4 when it does | works |
-| `rachi schema config` | prints the schema of every configuration file and of each `config` command's output | works |
-| `rachi schema tx` | prints the schema of the state file and of each `tx` command's output | works |
-| `rachi schema doctor` | prints the JSON Schema of the doctor's report | works |
+| Command | Does | Exit codes | Root | Changes |
+|---|---|---|---|---|
+| `rachi state` | describes the system: versions, hardware, how it was installed, the root, failed units (`rachi-state`) | 0, 2 | no | nothing |
+| `rachi doctor [--fix] [--dry-run]` | runs the checks of `rachi-doctor` and prints the findings, the worst first; `--fix` also applies the repairs marked automatic and lists under `fixed` what is gone afterwards | 0, 2, 3, 4 | only `--fix` | nothing; `--fix` settles an interrupted rollback and completes a decided commit; `--fix --dry-run` repairs nothing |
+| `rachi tx begin [--who user\|agent\|app] [--description <text>] [--home] [--dry-run]` | opens a transaction (`rachi-tx`) | 0, 1, 2, 3, 5, 6 | yes | a pre snapshot of the root (and of the home directories), then the state file |
+| `rachi tx commit [--dry-run]` | checks the configuration as `rachi config validate` does, then keeps the open transaction | 0, 1, 2, 3, 4, 5 | yes | the post snapshots; removes the state file |
+| `rachi tx rollback [<id>] [--dry-run]` | takes back the open transaction, or a closed one by its id; prints `outcome`: `applied` or `needs_reboot` | 0, 1, 2, 3, 5 | yes | the root (and the home directories) return to the pre snapshot; removes the state file |
+| `rachi tx list` | lists the transactions the snapshots remember and the open one | 0, 1, 2 | no | nothing |
+| `rachi config get <key>` | prints a key, a table or a whole file as the layers give it (`rachi-config`) | 0, 1, 2, 4 | no | nothing |
+| `rachi config set <key> <value> [--dry-run]` | sets a key after checking the result | 0, 1, 2 | no | the user's layer |
+| `rachi config validate` | checks the user's layer and the `schema` field of the machine's files | 0, 1, 2, 4 | no | nothing |
+| `rachi config diff` | lists where the user's layer differs from the defaults | 0, 1, 2, 4 | no | nothing |
+| `rachi config reset [<key>] [--dry-run]` | drops a key, a file or the whole user's layer | 0, 1, 2 | no | the user's layer |
+| `rachi schema errors\|state\|doctor\|tx\|config` | prints a JSON Schema: the exit codes and every error id with the fields of its `details`, or what the command prints (for `tx` the state file too, for `config` every configuration file) | 0, 2 | no | nothing |
 
-All take `--json`; the changing ones take `--dry-run`.
+All take `--json`. Under `--dry-run` a command changes nothing and gives the same refusals.
+
+What stands behind a code:
+
+| Code | Command | Id, or what the data says |
+|---|---|---|
+| 1 | `tx begin` | `tx.busy`: a transaction is open; `tx.open`: one was left open by a crash or a reboot |
+| 1 | `tx commit`, `tx rollback` | `tx.none`: no transaction is open |
+| 1 | `tx begin`, `tx commit`, `tx rollback` | `system.busy`: another `rachi` is changing the system; `system.reboot_pending`: a rollback waits for its reboot |
+| 1 | any | `internal.error`: the snapshots cannot be read, the user's configuration has no place (neither `HOME` nor `XDG_CONFIG_HOME`) |
+| 2 | any | `input.invalid`: an unknown flag, a missing argument, a value outside the list, `--root` without `--fs mem` |
+| 2 | `config get`, `config set`, `config reset` | `config.unknown_key` |
+| 2 | `tx rollback` | `tx.unknown`: no transaction with this id; `input.invalid`: not an id at all |
+| 3 | `tx begin`, `tx commit`, `tx rollback`, `doctor --fix` | `auth.required`: not root |
+| 4 | `doctor` | no error: the report, with a finding that is a warning or worse |
+| 4 | `config validate`, `config diff` | no error: the issues, the differences |
+| 4 | `config get`, `config diff`, `tx commit` | `config.invalid`: the user's file cannot be trusted; the transaction stays open |
+| 5 | `tx begin`, `tx commit`, `tx rollback` | `system.snapshot_boot`: the system is booted from a snapshot |
+| 6 | `tx begin --home` | `module.unsupported`: the home directories are not snapshotted on this system |
+
+On btrfs the rollback of the root may still answer `module.deferred` (6) while it is being
+written in `rachi-snap`; the table above lists what `tests/contract.rs` proves.
 
 ## The contract
 
@@ -50,7 +66,12 @@ All take `--json`; the changing ones take `--dry-run`.
   empty list) where the result would be.
 - `tx commit` validates the configuration layer of the user who runs it, which under `sudo` is
   root's, and the machine's files.
-- Arguments that clap itself refuses still exit with 2 and no envelope.
+- A command line the parser refuses (an unknown flag, a missing argument, a value outside the
+  list, no subcommand) is invalid input like any other: `input.invalid` (2) in the envelope
+  under `--json`, the parser's text and usage on stderr without it. `--help` and `--version`
+  are code 0. This is `rachi_agent::parse`.
+- Code 2 is a name or a value nobody knows; code 6 is a known one this system cannot give:
+  `tx begin --who nobody` against `tx begin --home` where the homes are not snapshotted.
 
 ## Tests
 
@@ -70,7 +91,10 @@ build, `--fs mem` (`src/sandbox.rs`), and refuse with `input.invalid` without it
 - `<root>/sandbox/boot-id`, when present, is the id of the boot (a test "reboots" by writing it);
 - `--euid <uid>` (needs `--fs`) is the uid the permission checks see.
 
-`tests/common` builds such a system; `tests/tx.rs` runs the full circle on it, the refusals,
+`tests/common` builds such a system. `tests/contract.rs` is the table of exit codes: a row for
+every code every subcommand can give in such a system, each refusal one `error` object with
+an id of the catalogue. The subcommands are read from the binary's help, so a new one without
+rows fails the test, and so does a row of the table above whose codes differ. `tests/tx.rs` runs the full circle on it, the refusals,
 `--dry-run`, and eight `tx begin` at once of which exactly one may win; `tests/doctor.rs` the
 clean system, a transaction left open by another boot, and the two repairs of `--fix`.
 

@@ -11,6 +11,7 @@ mod error;
 mod exit;
 mod flags;
 mod output;
+mod parse;
 mod schema;
 pub mod testing;
 
@@ -19,4 +20,5 @@ pub use error::{AgentError, ErrorEnvelope};
 pub use exit::ExitCode;
 pub use flags::{DryRunFlag, OutputFlags};
 pub use output::{Report, emit, emit_to};
+pub use parse::parse;
 pub use schema::{errors_schema, output_schema};

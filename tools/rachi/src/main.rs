@@ -170,7 +170,10 @@ fn schema(name: SchemaName) -> Result<Report<Value>, AgentError> {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match rachi_agent::parse::<Cli>() {
+        Ok(cli) => cli,
+        Err(code) => return code.into(),
+    };
     let json = cli.output.json;
     let environment = cli.environment();
     let code = match &cli.command {
