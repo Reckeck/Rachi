@@ -17,4 +17,4 @@ tests = ["vm:vmtest_selfcheck_bios", "vm:vmtest_selfcheck_uefi"]
 
 [[map]]
 paths = ["scripts/vmtest-core.sh"]
-tests = ["vm:doctor_clean", "vm:tx_rollback_root", "vm:fs_contract_btrfs", "vm:tx_rollback_power_cut"]
+tests = ["vm:doctor_clean", "vm:tx_rollback_root", "vm:fs_contract_btrfs", "vm:tx_rollback_power_cut", "vm:tx_rollback_secure_boot"]

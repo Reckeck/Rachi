@@ -17,7 +17,8 @@ use rachi_vmtest::{Agent, ExecRequest};
 use serde_json::Value;
 
 use common::{
-    Scenario, ask, boot, installed_machine, power_off, required_path, restore_installed, shell,
+    Scenario, ask, boot, firmware_flag, installed_machine, power_off, required_path,
+    restore_installed, shell,
 };
 
 const RACHI: &str = "/usr/local/bin/rachi";
@@ -606,4 +607,123 @@ fn tx_rollback_power_cut() {
         "timing: tx_rollback_power_cut took {} s",
         began.elapsed().as_secs()
     );
+}
+
+/// What a refused rollback must leave as it was: the subvolumes, the
+/// kernel images byte for byte, the snapshots.
+fn disk_picture(agent: &mut Agent) -> String {
+    ask(
+        agent,
+        &format!(
+            "btrfs subvolume list / | awk '{{ print $2, $NF }}'; sha256sum {IMAGES}/*; \
+             snapper --no-dbus --csvout -c root list --columns number,type,pre-number; \
+             findmnt -rn -o TARGET | grep '^/run/rachi'; ls /run/rachi; true"
+        ),
+    )
+}
+
+/// The rollback on a machine whose firmware starts signed images only: the
+/// image of the new root is signed with the machine's key before the roots
+/// change names, and a snapshot that does not hold that key is refused.
+/// What does not hold is collected and told at the end, so that one run
+/// shows everything.
+#[test]
+#[ignore = "needs a test image, QEMU, a Secure Boot build of OVMF and rachi: scripts/vmtest-core.sh runs it"]
+fn tx_rollback_secure_boot() {
+    let began = Instant::now();
+    let code = required_path("VMTEST_OVMF_SECBOOT_CODE");
+    // The empty variable store of a Secure Boot build means Setup Mode: the
+    // installer enrols the machine's keys.
+    let mut scenario = installed_machine(
+        "core-secureboot",
+        |spec| {
+            spec.qemu.firmware_code = code;
+            spec.qemu.secure_boot = true;
+        },
+        |live, report| {
+            let step = report
+                .lines()
+                .find(|line| line.split_whitespace().nth(1) == Some("secureboot"))
+                .expect("a line for step secureboot");
+            assert!(
+                step.starts_with("done"),
+                "Secure Boot was not set up: {step}"
+            );
+            assert_eq!(firmware_flag(live, "SetupMode"), "0");
+        },
+    );
+    let mut agent = ready(&mut scenario);
+    assert_eq!(firmware_flag(&mut agent, "SecureBoot"), "1");
+    let mut wrong: Vec<String> = Vec::new();
+
+    ask(&mut agent, BEFORE);
+    let id = begin(&mut agent);
+    ask(&mut agent, CHANGES);
+    let reply = rachi(&mut agent, &["tx", "rollback", "--json"]);
+    println!("{reply}");
+    let signatures = "sbctl verify 2>&1; true";
+    println!(
+        "== before the reboot\n{}\n{}",
+        ask(&mut agent, &format!("ls -l {IMAGES}")),
+        ask(&mut agent, signatures)
+    );
+    let taken = reply.data();
+    assert_eq!(taken["outcome"], "needs_reboot", "{taken}");
+    assert_eq!(kernel_images(&mut agent), [IMAGE]);
+
+    // The firmware starts the image the rollback built, or there is no prompt.
+    power_off(&mut scenario, agent);
+    let mut agent = ready(&mut scenario);
+    assert_eq!(firmware_flag(&mut agent, "SecureBoot"), "1");
+    assert_eq!(running_root(&mut agent), "/@");
+    assert_old_content(&mut agent);
+    assert_nothing_half_way(&mut agent);
+    assert_eq!(transaction_state(&mut agent, &id), "rolled_back");
+    println!("== after the reboot\n{}", ask(&mut agent, signatures));
+    // The image still carries the signed measurements a disk key is bound to.
+    let sections = ask(&mut agent, &format!("objdump -h {IMAGES}/{IMAGE}"));
+    for section in [".pcrsig", ".pcrpkey", ".cmdline"] {
+        if !sections.contains(section) {
+            wrong.push(format!("no {section} in the image the rollback built"));
+        }
+    }
+    let known = ask(&mut agent, "sbctl list-files");
+    if !known.contains(&format!("{IMAGES}/{IMAGE}")) {
+        wrong.push(format!("the image is not in the signing list:\n{known}"));
+    }
+    if known.contains(".rollback-") {
+        wrong.push(format!(
+            "the side image stayed in the signing list:\n{known}"
+        ));
+    }
+    let failed = ask(&mut agent, "systemctl --failed --no-legend");
+    if !failed.is_empty() {
+        wrong.push(format!("failed units:\n{failed}"));
+    }
+    doctor_findings(&mut agent, &[]);
+
+    // A snapshot taken while the signing keys were away does not hold them.
+    let keys = "var/lib/sbctl/keys";
+    ask(&mut agent, &format!("mv /{keys} /{keys}.aside"));
+    let keyless = begin(&mut agent);
+    ask(&mut agent, &format!("mv /{keys}.aside /{keys}"));
+    rachi(&mut agent, &["tx", "commit", "--json"]).data();
+    let before = disk_picture(&mut agent);
+    let reply = rachi(&mut agent, &["tx", "rollback", &keyless, "--json"]);
+    println!("{reply}");
+    let refused = reply.refused(1);
+    assert_eq!(refused["id"], "rollback.refused", "{refused}");
+    assert_eq!(refused["details"]["reason"], "secure_boot", "{refused}");
+    assert_eq!(
+        disk_picture(&mut agent),
+        before,
+        "a refused rollback changed something"
+    );
+    // Nothing is pending either: the system goes on changing.
+    let state = rachi(&mut agent, &["state", "--json"]).data();
+    assert_eq!(state["root"]["reboot_pending"], false);
+    assert_commit_leaves_a_pair(&mut agent);
+
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    finish("tx_rollback_secure_boot", began, scenario, agent);
 }

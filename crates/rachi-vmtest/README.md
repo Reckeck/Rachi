@@ -36,6 +36,7 @@ A new hypervisor is a new adapter and one more arm in the factory; scenarios do 
 | `tests/core.rs` `tx_rollback_root` | a transaction creates, changes and deletes files in the root and writes to `/home` and `/var/log`; `rachi tx rollback` asks for a reboot and refuses changes until then; after the reboot the root is `@` with the old content, the files outside it are kept, the replaced root is a `@backup-*` with the changes, nothing is left half-way; then a committed transaction leaves a pre/post pair |
 | `tests/core.rs` `fs_contract_btrfs` | the contract tests of the snapshot trait (`rachi-snap`, `contract_btrfs`) pass as root on the guest's own snapper and btrfs, and leave no snapshot behind |
 | `tests/core.rs` `tx_rollback_power_cut` | the power is cut while a rollback stands after one of four steps (the copy, the built image, the exchange of the roots, the renamed image; `VMTEST_CUT_POINTS` picks some): the system starts from `@`, `rachi doctor --fix` leaves wholly the old root (the transaction open, taken back again) or wholly the new one, and no second root, image or mount |
+| `tests/core.rs` `tx_rollback_secure_boot` | installed in Setup Mode as `install_secure_boot`: after a rollback the machine starts with Secure Boot on and the old content, its image signed and with the signed measurements; a rollback to a snapshot without the machine's signing keys is refused and changes nothing |
 
 All are ignored by default: they need QEMU, firmware images and a guest. `scripts/vmtest.sh`
 runs the self-check, `scripts/vmtest-live.sh <image.iso>` the live image and the
@@ -49,7 +50,8 @@ The scenarios of `tests/core.rs` do not install each for itself. The first one t
 machine installs it, plants the agent and saves the state as `installed`; the others go back
 to that state (`tests/common`, `installed_machine`). `vmtest-core.sh` keeps the machines for
 one run; with `VMTEST_INSTALLED=<directory>` they stay there, and a later run with the same
-image starts from the saved state at once. `rachi` is no package yet, so
+image starts from the saved state at once. There are two machines: `core`, and
+`core-secureboot` with the keys enrolled in its firmware. `rachi` is no package yet, so
 `vmtest-core.sh` builds it (release) and a scenario puts it into the started system, as it
 puts the contract test binary of `rachi-snap` there; `rachi` runs with `HOME=/root`, as under
 `sudo`.
