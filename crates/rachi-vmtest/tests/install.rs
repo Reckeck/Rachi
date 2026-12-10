@@ -13,10 +13,12 @@ use std::time::{Duration, Instant};
 
 use rachi_vmtest::disk_prompt::{self, Answer, PROMPT};
 use rachi_vmtest::{Agent, FirmwareKind};
+use serde_json::Value;
 
 use common::{
-    INSTALL_LIMIT, QUESTIONS, USER, agent_of, ask, console_tail, firmware_flag, install_command,
-    live_machine, live_machine_of, on_firmware, plant_agent, power_off, reboot_to_prompt, shell,
+    INSTALL_LIMIT, INSTALLED_ROOT, QUESTIONS, Scenario, USER, agent_of, ask, console_tail,
+    firmware_flag, in_installed_root, install_command, live_machine, live_machine_of,
+    live_machine_on, on_firmware, plant_agent, power_off, reboot_to_prompt, required_path, shell,
     start_to_prompt, unlock,
 };
 
@@ -56,6 +58,235 @@ else
     exit 1
 fi
 "#;
+
+/// Starts the installation and kills the installer, and the builder it runs,
+/// once the step `initramfs` has started and the builder is at work: the
+/// initramfs is half built and the boot loader's menu is not written.
+const INTERRUPT_INITRAMFS: &str = r#"
+step_logged() {
+    grep "\"event\":\"$1\"" /var/log/rachi-install.jsonl 2>/dev/null \
+        | grep -q '"step":"initramfs"'
+}
+# The builder is a script: its process has the interpreter's name.
+builder='^bash /usr/bin/mkinitcpio'
+setsid @install@ >/tmp/first.log 2>&1 &
+installer=$!
+caught=
+for attempt in $(seq 15000); do
+    if step_logged started && pgrep -f "$builder" >/dev/null; then
+        caught=1
+        break
+    fi
+    kill -0 "$installer" 2>/dev/null || break
+    sleep 0.1
+done
+sleep 1
+pkill -KILL -x rachi-install; pkill -KILL -x arch-chroot; pkill -KILL -x unshare
+pkill -KILL -f "$builder"
+sleep 1
+if [ -n "$caught" ] && ! step_logged finished; then
+    echo "killed inside the step initramfs"
+    ls -l /run/rachi-install/target/boot
+else
+    echo "the installer was not caught inside the step initramfs"
+    cat /tmp/first.log
+    exit 1
+fi
+"#;
+
+/// Where a BIOS machine has its boot partition, and the files on it by the
+/// names the loader knows them by: the menu and its spare, which the loader
+/// takes when the first is gone, the kernel, its initramfs, the loader's
+/// last stage.
+const BOOT: &str = "/boot";
+const MENU: &str = "limine/limine.conf";
+const SPARE_MENU: &str = "limine.conf";
+const KERNEL: &str = "vmlinuz-linux";
+const INITRAMFS: &str = "initramfs-linux.img";
+const LOADER_STAGE: &str = "limine-bios.sys";
+const RACHI: &str = "/usr/local/bin/rachi";
+
+/// The table the installer makes for a BIOS machine: the loader's own
+/// partition, the boot partition, the root.
+fn assert_bios_table(live: &mut Agent, disk: &str) {
+    let table = ask(live, &format!("sfdisk --dump {disk}"));
+    println!("== the table\n{table}");
+    let partitions: Vec<&str> = table
+        .lines()
+        .filter(|line| line.contains("start="))
+        .collect();
+    assert_eq!(partitions.len(), 3, "not three partitions:\n{table}");
+    for (partition, expected) in partitions.iter().zip([
+        ["type=21686148-6449-6E6F-744E-656564454649", "RACHI_BIOS"],
+        ["size=     2097152", "RACHI_BOOT"],
+        ["type=0FC63DAF-8483-4772-8E79-3D69D8477DE4", "RACHI_ROOT"],
+    ]) {
+        for part in expected {
+            assert!(partition.contains(part), "no {part} in: {partition}");
+        }
+    }
+    // The first sector carries the loader's code, and nothing of the
+    // system is readable but the boot partition.
+    let code = ask(live, &format!("head -c 440 {disk} | tr -d '\\0' | wc -c"));
+    assert_ne!(code, "0", "no boot code in the first sector");
+    let kinds = ask(live, &format!("lsblk -rno FSTYPE {disk} | sort -u | xargs"));
+    assert_eq!(kinds, "crypto_LUKS vfat", "unexpected file systems");
+}
+
+/// The line of the report for a step: `done`, `skip` or `fail` first.
+fn report_line<'report>(report: &'report str, step: &str) -> &'report str {
+    report
+        .lines()
+        .find(|line| line.split_whitespace().nth(1) == Some(step))
+        .unwrap_or_else(|| panic!("no line for step {step}"))
+}
+
+/// What a system the installer put on a BIOS machine has to be, asked of
+/// the system itself once it has started from its disk.
+fn assert_bios_system(agent: &mut Agent) {
+    ask(agent, "test ! -e /sys/firmware/efi");
+    assert_eq!(ask(agent, "cat /etc/hostname"), "rachios-test");
+    assert_eq!(
+        ask(agent, "findmnt -no SOURCE /"),
+        "/dev/mapper/rachi-root[/@]",
+        "the root is not the @ subvolume"
+    );
+    assert_eq!(
+        ask(agent, &format!("findmnt -no FSTYPE,PARTLABEL {BOOT}")),
+        "vfat RACHI_BOOT"
+    );
+    // The kernel and its initramfs are files on the boot partition, where
+    // the loader reads them and the package manager's hook writes them.
+    for file in [KERNEL, INITRAMFS, LOADER_STAGE] {
+        ask(agent, &format!("test -s {BOOT}/{file}"));
+    }
+    ask(agent, &format!("test ! -e /efi && test ! -e {BOOT}/EFI"));
+
+    // The machine was started with the command line of the menu's entry,
+    // and the spare menu is the same file.
+    let menu = ask(agent, &format!("cat {BOOT}/{MENU}"));
+    println!("== {BOOT}/{MENU}\n{menu}");
+    ask(agent, &format!("cmp {BOOT}/{MENU} {BOOT}/{SPARE_MENU}"));
+    for (option, value) in [
+        ("protocol", "linux".to_owned()),
+        ("path", format!("boot():/{KERNEL}")),
+        ("module_path", format!("boot():/{INITRAMFS}")),
+    ] {
+        assert_eq!(menu_option(&menu, option), value, "the entry's {option}");
+    }
+    let command_line = ask(agent, "cat /proc/cmdline");
+    assert_eq!(
+        command_line,
+        menu_option(&menu, "cmdline"),
+        "the kernel was not given the entry's command line"
+    );
+
+    // It resumes from the swap file that is there.
+    let offset = ask(
+        agent,
+        "btrfs inspect-internal map-swapfile -r /swap/swapfile",
+    );
+    let holder = ask(agent, "findmnt -no UUID /");
+    for argument in [
+        "rootflags=subvol=@".to_owned(),
+        format!("resume=UUID={holder}"),
+        format!("resume_offset={offset}"),
+    ] {
+        assert!(
+            command_line
+                .split_whitespace()
+                .any(|given| given == argument),
+            "no {argument} in the command line: {command_line}"
+        );
+    }
+    assert_eq!(ask(agent, "cat /sys/power/resume_offset"), offset);
+
+    ask(
+        agent,
+        "grep -qx 'firmware = \"bios\"' /etc/rachi/install.toml",
+    );
+    let snapshots = ask(agent, "snapper --no-dbus -c root list");
+    assert!(
+        snapshots.contains("fresh installation"),
+        "no first snapshot:\n{snapshots}"
+    );
+    // Nothing of the UEFI path came along.
+    ask(
+        agent,
+        "! pacman -Qq sbctl systemd-ukify 2>/dev/null | grep .",
+    );
+}
+
+/// The value of an option of the menu's only entry.
+fn menu_option<'menu>(menu: &'menu str, option: &str) -> &'menu str {
+    let prefix = format!("{option}:");
+    menu.lines()
+        .filter_map(|line| line.trim_start().strip_prefix(prefix.as_str()))
+        .map(str::trim)
+        .next()
+        .unwrap_or_else(|| panic!("the menu has no `{option}`:\n{menu}"))
+}
+
+/// `rachi` from the working copy looks at the system: it knows how the
+/// machine boots and finds nothing wrong with it.
+fn assert_rachi_agrees(agent: &mut Agent) {
+    let binary =
+        std::fs::read(required_path("VMTEST_RACHI")).expect("the rachi binary is readable");
+    agent
+        .write_file(RACHI, &binary, 0o755)
+        .expect("rachi is put into the installed system");
+    let running = ask(
+        agent,
+        "timeout 240 systemctl is-system-running --wait; true",
+    );
+    println!("the system is {running}");
+
+    let state: Value = serde_json::from_str(&ask(agent, &format!("{RACHI} state --json")))
+        .expect("rachi state prints one JSON document");
+    println!("state: {state}");
+    assert_eq!(state["boot"]["scheme"], "bios", "rachi state on the boot");
+    assert_eq!(state["install"]["mode"], "disk");
+    assert_eq!(state["root"]["subvolume"], "@");
+
+    let (code, printed) = shell(
+        agent,
+        &format!("{RACHI} doctor --json"),
+        Duration::from_secs(300),
+    );
+    println!("doctor ({code:?}): {printed}");
+    assert!(matches!(code, Some(0 | 4)), "rachi doctor failed");
+    let report: Value = serde_json::from_str(printed.lines().next().unwrap_or_default())
+        .expect("rachi doctor prints one JSON document");
+    for finding in report["findings"].as_array().expect("a list of findings") {
+        assert!(
+            finding["severity"] != "critical",
+            "a critical finding on a fresh system: {finding}"
+        );
+    }
+}
+
+fn assert_session_and_units(agent: &mut Agent) {
+    let probe = format!("pgrep -u {USER} -x niri | head -n 1");
+    let started = Instant::now();
+    while ask(agent, &format!("{probe}; true")).is_empty() {
+        assert!(
+            started.elapsed() < Duration::from_secs(120),
+            "niri did not start"
+        );
+        sleep(Duration::from_secs(2));
+    }
+    let failed = ask(agent, "systemctl --failed --no-legend");
+    println!("== failed units\n{failed}");
+    assert!(failed.is_empty(), "failed units:\n{failed}");
+}
+
+/// Switches the installed system off and starts it again from its disk.
+fn restart(scenario: &mut Scenario, agent: Agent) -> Agent {
+    power_off(scenario, agent);
+    start_to_prompt(scenario);
+    unlock(scenario.vm.as_mut(), QUESTIONS);
+    agent_of(scenario.vm.as_mut(), "the installed system")
+}
 
 /// How many passphrases the system that is running now has refused.
 fn refusals(agent: &mut Agent) -> usize {
@@ -153,6 +384,110 @@ fn install_erase_uefi() {
     let failed = ask(&mut agent, "systemctl --failed --no-legend");
     println!("== failed units\n{failed}");
     assert!(failed.is_empty(), "failed units:\n{failed}");
+    power_off(&mut scenario, agent);
+}
+
+/// A machine started by SeaBIOS, whatever firmware the run is on. The
+/// loader lives in its own partition and in the first sector, the kernel
+/// and the initramfs are files on the boot partition, the menu carries the
+/// command line.
+#[test]
+#[ignore = "needs a test image that starts on BIOS, QEMU and rachi: scripts/vmtest-live.sh runs it"]
+fn install_erase_bios() {
+    let (mut scenario, mut live) = live_machine_on("erase-bios", FirmwareKind::Bios);
+    ask(&mut live, "test ! -e /sys/firmware/efi");
+    let disk = scenario.vm.guest_disk();
+    let (code, report) = shell(
+        &mut live,
+        &install_command(scenario.vm.as_ref()),
+        INSTALL_LIMIT,
+    );
+    println!("{report}");
+    assert_eq!(code, Some(0), "the installation failed");
+    assert!(
+        report.contains("Installed on"),
+        "no closing line in the report"
+    );
+    for step in ["bootloader", "initramfs"] {
+        let line = report_line(&report, step);
+        assert!(line.starts_with("done"), "step {step}: {line}");
+    }
+    assert_bios_table(&mut live, disk);
+
+    plant_agent(&mut live);
+    // The image is taken out: what starts now is the disk.
+    reboot_to_prompt(&mut scenario, live);
+    unlock(scenario.vm.as_mut(), QUESTIONS);
+    let mut agent = agent_of(scenario.vm.as_mut(), "the installed system");
+
+    assert_bios_system(&mut agent);
+    assert_session_and_units(&mut agent);
+    assert_rachi_agrees(&mut agent);
+    power_off(&mut scenario, agent);
+}
+
+/// The installer is killed while the initramfs is being built, `--resume`
+/// finishes the installation, and the system that boots takes a new kernel
+/// package the way it will take every update: the package manager's hook
+/// writes the kernel and the initramfs onto the boot partition, the menu
+/// stays as it is, and the machine starts again.
+#[test]
+#[ignore = "needs a test image that starts on BIOS, QEMU and rachi: scripts/vmtest-live.sh runs it"]
+fn install_resume_bios_initramfs() {
+    let (mut scenario, mut live) = live_machine_on("resume-bios", FirmwareKind::Bios);
+    let interrupted =
+        INTERRUPT_INITRAMFS.replace("@install@", &install_command(scenario.vm.as_ref()));
+    let (code, printed) = shell(&mut live, &interrupted, INSTALL_LIMIT);
+    println!("{printed}");
+    assert_eq!(code, Some(0), "the installer was not caught in the step");
+
+    let (code, report) = shell(&mut live, "rachi-install --resume --yes", INSTALL_LIMIT);
+    println!("{report}");
+    assert_eq!(code, Some(0), "the resumed installation failed");
+    for step in ["partition", "format", "unpack", "bootloader", "swapfile"] {
+        let line = report_line(&report, step);
+        assert!(line.starts_with("skip"), "step {step} was repeated: {line}");
+    }
+    let line = report_line(&report, "initramfs");
+    assert!(line.starts_with("done"), "step initramfs: {line}");
+    assert!(
+        report.contains("Installed on"),
+        "no closing line in the report"
+    );
+
+    plant_agent(&mut live);
+    // The kernel package of the image, for the system to install again.
+    in_installed_root(
+        &mut live,
+        &format!(
+            "cp /usr/share/rachios/repo/linux-[0-9]*-x86_64.pkg.tar.zst {INSTALLED_ROOT}/var/tmp/"
+        ),
+    );
+    reboot_to_prompt(&mut scenario, live);
+    unlock(scenario.vm.as_mut(), QUESTIONS);
+    let mut agent = agent_of(scenario.vm.as_mut(), "the installed system");
+    assert_bios_system(&mut agent);
+
+    let sums = format!("cd {BOOT} && sha256sum {MENU} {SPARE_MENU}");
+    let stamps = format!("cd {BOOT} && stat -c %Y {KERNEL} {INITRAMFS} | xargs");
+    let (menus, written) = (ask(&mut agent, &sums), ask(&mut agent, &stamps));
+    let (code, printed) = shell(
+        &mut agent,
+        "sleep 2; pacman -U --noconfirm /var/tmp/linux-[0-9]*-x86_64.pkg.tar.zst; sync",
+        Duration::from_secs(600),
+    );
+    println!("{printed}");
+    assert_eq!(code, Some(0), "the kernel package was not installed again");
+    assert_eq!(ask(&mut agent, &sums), menus, "the menu was touched");
+    let rewritten = ask(&mut agent, &stamps);
+    for (before, after) in written.split(' ').zip(rewritten.split(' ')) {
+        assert_ne!(before, after, "a file of the pair was not written again");
+    }
+
+    let mut agent = restart(&mut scenario, agent);
+    assert_bios_system(&mut agent);
+    assert_session_and_units(&mut agent);
+    assert_rachi_agrees(&mut agent);
     power_off(&mut scenario, agent);
 }
 

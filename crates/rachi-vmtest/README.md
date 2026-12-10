@@ -28,6 +28,8 @@ A new hypervisor is a new adapter and one more arm in the factory; scenarios do 
 | `tests/selfcheck.rs` | the harness itself: a kernel and an initramfs with the agent, on BIOS and UEFI |
 | `tests/live.rs` | the live image boots to a niri session with a picture on the screen, on the firmware it was started with |
 | `tests/install.rs` `install_erase_uefi` | the installer puts a system on an empty disk from the test answers; it boots from the disk to a niri session, on the planned subvolumes, with no failed unit |
+| `tests/install.rs` `install_erase_bios` | on SeaBIOS, whatever the run is on: the table is the loader's partition, `RACHI_BOOT` and the root; with the image taken out the machine starts from its disk through Limine; the kernel and the initramfs are files on the vfat `/boot`; `/proc/cmdline` is the menu entry's line, the spare menu is the same file, `resume_offset` is the swap file's; the record says `firmware = "bios"`; `rachi state` (built from the working copy, `VMTEST_RACHI`) says the scheme is `bios` and `rachi doctor` has no critical finding |
+| `tests/install.rs` `install_resume_bios_initramfs` | on SeaBIOS: the installer is killed while the initramfs is built, `--resume` skips what was done and finishes; the installed system installs the kernel package again (the hook writes both files on `/boot`, the menus are untouched) and starts again from its disk |
 | `tests/install.rs` `install_hibernate_resume` | the swap file is as large as the memory and in use, the kernel was told to resume from where it starts; the machine hibernates, and after the passphrase it is the same boot with a process from before and the same session; on a machine without the 3D card (see Notes) |
 | `tests/install.rs` `install_secure_boot` | on a Secure Boot build of OVMF in Setup Mode (`VMTEST_OVMF_SECBOOT_CODE`) the installer enrols the machine's keys; the installed system starts with Secure Boot on, its image carries the signed measurements, and an image changed after signing is not started |
 | `tests/install.rs` `install_luks` | nothing but the boot partition is readable on the disk; a wrong passphrase does not open it, the right one does; the system's own journal records as many refusals as questions came again |
@@ -43,8 +45,8 @@ The firmware is an axis, not a second set of scenarios: `VMTEST_FIRMWARE` (`uefi
 `bios`, `uefi-secure-boot`) names what the machines of a run get (`tests/common`, `firmware`),
 and a scenario that is about one firmware names it itself (`on_firmware`). `vmtest-live.sh`
 starts the live image once per firmware of `VMTEST_FIRMWARES` (`uefi bios` by default; the
-BIOS picture is `live_boots_rachios_bios.png`) and runs the installations on UEFI: the
-installer does not know the BIOS yet.
+BIOS picture is `live_boots_rachios_bios.png`) and runs the installations on UEFI, but the
+two BIOS ones, which ask for SeaBIOS themselves (`live_machine_on`).
 
 All are ignored by default: they need QEMU, firmware images and a guest. `scripts/vmtest.sh`
 runs the self-check, `scripts/vmtest-live.sh <image.iso>` the live image and the

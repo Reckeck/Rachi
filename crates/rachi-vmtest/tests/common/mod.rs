@@ -113,6 +113,12 @@ pub fn live_machine_of(name: &str, differ: impl FnOnce(&mut MachineSpec)) -> (Sc
     (scenario, agent)
 }
 
+/// The same, on the given firmware whatever the run is on: for a scenario
+/// that is about one firmware.
+pub fn live_machine_on(name: &str, firmware: FirmwareKind) -> (Scenario, Agent) {
+    live_machine_of(name, |spec| on_firmware(spec, firmware))
+}
+
 /// The name of the saved state of a machine right after its installation.
 pub const INSTALLED: &str = "installed";
 
@@ -246,21 +252,35 @@ pub fn install_command(vm: &dyn Machine) -> String {
     format!("rachi-test-install {} --yes", vm.guest_disk())
 }
 
-/// The installed system gets the guest agent, so that it can be asked what
-/// happened after it boots. A fixture of the scenarios: the installer knows
-/// nothing of it, and it is done after the installer has finished.
-pub fn plant_agent(agent: &mut Agent) {
+/// Runs a snippet in the live system with the root of what was installed
+/// mounted at [`INSTALLED_ROOT`]. For fixtures of the scenarios: the
+/// installer knows nothing of them, and they come after it has finished.
+pub fn in_installed_root(agent: &mut Agent, script: &str) {
     ask(
         agent,
         &format!(
             "set -e; \
              printf '{PASSPHRASE}' | cryptsetup open --key-file - /dev/disk/by-label/RACHI_ROOT fixture; \
-             mkdir -p /mnt/fixture; mount -o subvol=@ /dev/mapper/fixture /mnt/fixture; \
-             install -D -m 0755 /usr/local/bin/rachi-testagent /mnt/fixture/usr/local/bin/rachi-testagent; \
-             cp /etc/systemd/system/rachi-testagent.service /mnt/fixture/etc/systemd/system/; \
+             mkdir -p {INSTALLED_ROOT}; mount -o subvol=@ /dev/mapper/fixture {INSTALLED_ROOT}; \
+             {script}; \
+             umount {INSTALLED_ROOT}; cryptsetup close fixture"
+        ),
+    );
+}
+
+/// Where [`in_installed_root`] mounts the installed system.
+pub const INSTALLED_ROOT: &str = "/mnt/fixture";
+
+/// The installed system gets the guest agent, so that it can be asked what
+/// happened after it boots.
+pub fn plant_agent(agent: &mut Agent) {
+    in_installed_root(
+        agent,
+        &format!(
+            "install -D -m 0755 /usr/local/bin/rachi-testagent {INSTALLED_ROOT}/usr/local/bin/rachi-testagent; \
+             cp /etc/systemd/system/rachi-testagent.service {INSTALLED_ROOT}/etc/systemd/system/; \
              ln -sf ../rachi-testagent.service \
-                 /mnt/fixture/etc/systemd/system/multi-user.target.wants/rachi-testagent.service; \
-             umount /mnt/fixture; cryptsetup close fixture"
+                 {INSTALLED_ROOT}/etc/systemd/system/multi-user.target.wants/rachi-testagent.service"
         ),
     );
 }
