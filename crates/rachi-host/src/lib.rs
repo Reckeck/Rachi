@@ -22,6 +22,7 @@ pub type Result<T> = std::result::Result<T, HostError>;
 pub struct HostError {
     operation: String,
     cause: String,
+    denied: bool,
 }
 
 impl HostError {
@@ -29,7 +30,20 @@ impl HostError {
         Self {
             operation: operation.into(),
             cause: cause.to_string(),
+            denied: false,
         }
+    }
+
+    /// The system refused because of who asked: root would get an answer.
+    pub fn denied(operation: impl Into<String>, cause: impl fmt::Display) -> Self {
+        Self {
+            denied: true,
+            ..Self::new(operation, cause)
+        }
+    }
+
+    pub fn is_denied(&self) -> bool {
+        self.denied
     }
 
     /// What was being asked, in the words of the transcript.

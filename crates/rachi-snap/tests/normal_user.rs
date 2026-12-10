@@ -38,6 +38,8 @@ fn what_snapper_hides_from_a_normal_user_is_a_matter_of_rights() {
     );
     assert_needs_root("rollback", fs.rollback(&first));
     assert_needs_root("settle", fs.settle());
+    assert_needs_root("litter", fs.litter());
+    assert_needs_root("sweep", fs.sweep());
     assert!(!fs.unsettled().unwrap());
     let changing: Vec<String> = machine.host().transcript()[quiet..]
         .iter()

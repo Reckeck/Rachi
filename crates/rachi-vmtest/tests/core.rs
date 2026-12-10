@@ -201,6 +201,11 @@ fn doctor_clean() {
             finding["severity"] != "critical",
             "a critical finding for a normal user on a fresh system: {finding}"
         );
+        let evidence = finding["evidence"].as_str().unwrap_or_default();
+        assert!(
+            !evidence.contains("internal.error"),
+            "a refusal for want of rights is told as a defect: {finding}"
+        );
     }
     finish("doctor_clean", began, scenario, agent);
 }

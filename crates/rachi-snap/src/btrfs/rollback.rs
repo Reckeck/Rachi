@@ -992,7 +992,14 @@ impl<H: Host> Btrfs<H> {
             return Ok(Vec::new());
         };
         let side_prefix = format!("{image_name}{SIDE_IMAGE_INFIX}");
-        let listed = self.host.borrow_mut().list(directory).map_err(internal)?;
+        let listed = self.host.borrow_mut().list(directory).map_err(|error| {
+            if error.is_denied() {
+                AgentError::new(ids::AUTH_REQUIRED, "reading the boot partition needs root")
+                    .detail("action", "read the boot partition")
+            } else {
+                internal(error)
+            }
+        })?;
         let mut stray: Vec<PathBuf> = listed
             .unwrap_or_default()
             .iter()

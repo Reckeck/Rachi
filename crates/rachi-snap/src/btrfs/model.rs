@@ -699,6 +699,8 @@ impl Machine {
             boots: 1,
             normal_user: false,
         }));
+        // The boot partition is mounted for root alone.
+        host.set_root_only(root.join("efi"));
         host.tree_mut(|tree| {
             tree.put_file(root.join("etc/mkinitcpio.d/linux.preset"), PRESET, 0o644);
             tree.put_file(root.join("etc/kernel/cmdline"), COMMAND_LINE, 0o644);

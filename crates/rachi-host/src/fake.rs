@@ -163,6 +163,7 @@ struct Machine {
     uid: u32,
     boot_id: String,
     locked: BTreeSet<PathBuf>,
+    root_only: BTreeSet<PathBuf>,
 }
 
 struct HeldLock {
@@ -242,6 +243,7 @@ impl FakeHost {
                 uid: 0,
                 boot_id: "boot-0001".to_owned(),
                 locked: BTreeSet::new(),
+                root_only: BTreeSet::new(),
             })),
         }
     }
@@ -283,6 +285,11 @@ impl FakeHost {
 
     pub fn set_effective_uid(&self, uid: u32) {
         self.machine.borrow_mut().uid = uid;
+    }
+
+    /// Only root may list this directory and what is under it.
+    pub fn set_root_only(&self, path: impl Into<PathBuf>) {
+        self.machine.borrow_mut().root_only.insert(path.into());
     }
 
     /// A reboot, as far as the boot id tells.
@@ -352,6 +359,12 @@ impl Host for FakeHost {
 
     fn list(&mut self, path: &Path) -> Result<Option<Vec<String>>> {
         let machine = self.machine.borrow();
+        if machine.uid != 0 && machine.root_only.iter().any(|kept| path.starts_with(kept)) {
+            return Err(HostError::denied(
+                format!("list: {}", path.display()),
+                "permission denied",
+            ));
+        }
         if machine.tree.file(path).is_some() {
             return Err(HostError::new(
                 format!("list: {}", path.display()),
@@ -528,6 +541,15 @@ mod tests {
                 "remove: /state/tx/old.json",
             ]
         );
+    }
+
+    #[test]
+    fn a_root_only_directory_is_denied_to_a_normal_user() {
+        let mut host = FakeHost::new().with_file("/top/image", "");
+        host.set_root_only("/top");
+        assert!(host.list(path("/top")).is_ok());
+        host.set_effective_uid(1000);
+        assert!(host.list(path("/top")).unwrap_err().is_denied());
     }
 
     #[test]

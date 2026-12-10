@@ -127,6 +127,12 @@ impl Host for RealHost {
         let entries = match fs::read_dir(path) {
             Ok(entries) => entries,
             Err(cause) if cause.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(cause) if cause.kind() == io::ErrorKind::PermissionDenied => {
+                return Err(HostError::denied(
+                    format!("list: {}", path.display()),
+                    cause,
+                ));
+            }
             Err(cause) => return Err(failed("list", path, cause)),
         };
         let mut names = Vec::new();
