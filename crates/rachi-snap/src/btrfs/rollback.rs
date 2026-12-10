@@ -43,6 +43,9 @@ pub mod errors {
 }
 
 const RECORD_SCHEMA: u32 = 1;
+/// Between the name of the kernel image and the id of the rollback, in the
+/// name of the image a rollback builds beside it.
+const SIDE_IMAGE_INFIX: &str = ".rollback-";
 const BACKUP_PREFIX: &str = "@backup-";
 const CHROOT_DIRECTORY: &str = "next-root";
 const PRESET: &str = "etc/mkinitcpio.d/linux.preset";
@@ -116,7 +119,7 @@ impl RollbackRecord {
     }
 
     fn side_image(&self) -> String {
-        format!("{}.rollback-{}", self.image, self.id)
+        format!("{}{SIDE_IMAGE_INFIX}{}", self.image, self.id)
     }
 }
 
@@ -959,6 +962,61 @@ impl<H: Host> Btrfs<H> {
             return Ok(false);
         }
         Ok(self.top_level()?.has(NEXT_SUBVOLUME))
+    }
+
+    /// The side images on the boot partition that no rollback owns. While
+    /// the side subvolume exists a rollback is half done and its image is
+    /// `settle`'s to rename or delete: nothing is litter then. Once it is
+    /// gone nothing ever looks at a side image again: a rollback that
+    /// finished has renamed its own, one that was discarded has deleted
+    /// its own, a new one makes a new name. What is left was written by an
+    /// image builder that outlived its rachi, or belongs to a rollback
+    /// whose record nobody could read.
+    ///
+    /// Without root the side subvolume is not seen (`rollback_unsettled`),
+    /// so a normal user may be told of an image a rollback still builds;
+    /// `remove_stray_images` needs root and looks again.
+    pub(super) fn stray_images(&self) -> Result<Vec<PathBuf>> {
+        if self.rollback_unsettled()? {
+            return Ok(Vec::new());
+        }
+        let preset = self.read(&self.in_root(PRESET))?.unwrap_or_default();
+        let Some(image_inside) = preset_value(&preset, "default_uki") else {
+            return Ok(Vec::new());
+        };
+        let image = self.in_root(&image_inside);
+        let (Some(directory), Some(image_name)) = (
+            image.parent(),
+            image.file_name().and_then(|name| name.to_str()),
+        ) else {
+            return Ok(Vec::new());
+        };
+        let side_prefix = format!("{image_name}{SIDE_IMAGE_INFIX}");
+        let listed = self.host.borrow_mut().list(directory).map_err(internal)?;
+        let mut stray: Vec<PathBuf> = listed
+            .unwrap_or_default()
+            .iter()
+            .filter(|name| {
+                name.strip_prefix(&side_prefix).is_some_and(|id| {
+                    !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+            })
+            .map(|name| directory.join(name))
+            .collect();
+        stray.sort();
+        Ok(stray)
+    }
+
+    pub(super) fn remove_stray_images(&self) -> Result<Vec<PathBuf>> {
+        self.require_root("removing a stray kernel image")?;
+        let stray = self.stray_images()?;
+        for image in &stray {
+            self.host.borrow_mut().remove(image).map_err(internal)?;
+        }
+        if let Some(directory) = stray.first().and_then(|image| image.parent()) {
+            self.sync(directory)?;
+        }
+        Ok(stray)
     }
 
     pub(super) fn settle_rollback(&self) -> Result<Settled> {

@@ -1027,3 +1027,95 @@ fn only_a_newer_marked_copy_of_a_readable_root_is_ever_deleted() {
         "the unused copy goes"
     );
 }
+
+fn put_beside_the_image(machine: &Machine, name: &str) -> PathBuf {
+    let file = machine.image().with_file_name(name);
+    machine
+        .host()
+        .tree_mut(|tree| tree.put_file(&file, "left behind", 0o700));
+    file
+}
+
+/// An image builder outlived the rachi that started it and wrote its side
+/// image after everything else of that rollback had been cleaned up.
+#[test]
+fn a_side_image_no_rollback_owns_is_litter_and_only_it_is_swept() {
+    let machine = Machine::installed();
+    let stray = put_beside_the_image(&machine, "rachios.efi.rollback-6b1aed43");
+    for other in [
+        "rachios.efi.rollback-",
+        "rachios.efi.rollback-not-hex",
+        "rachios.efi.bak",
+        "other.efi.rollback-6b1aed43",
+    ] {
+        put_beside_the_image(&machine, other);
+    }
+    let before = machine.images();
+    let fs = machine.btrfs();
+
+    let expected = vec![stray];
+    assert_eq!(fs.litter().unwrap(), expected);
+    assert_eq!(machine.images(), before, "looking removes nothing");
+    assert_eq!(fs.sweep().unwrap(), expected);
+    assert_eq!(machine.images().len(), before.len() - 1);
+    assert!(machine.images().contains(&"rachios.efi".to_owned()));
+    assert_eq!(fs.litter().unwrap(), Vec::<PathBuf>::new());
+    assert_eq!(fs.sweep().unwrap(), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn the_side_image_of_a_rollback_half_done_is_not_litter_and_is_never_swept() {
+    let (machine, id) = scenario();
+    let calls = changing_calls(scenario);
+    let build = calls
+        .iter()
+        .position(|line| line.contains("mkinitcpio"))
+        .unwrap();
+    cut_rollback(&machine, &id, build + 1);
+    machine.reboot().unwrap();
+    let before = machine.images();
+    assert_eq!(before.len(), 2, "{before:?}");
+    let fs = machine.btrfs();
+
+    assert_eq!(fs.litter().unwrap(), Vec::<PathBuf>::new());
+    assert_eq!(fs.sweep().unwrap(), Vec::<PathBuf>::new());
+    assert_eq!(machine.images(), before);
+
+    let (machine, id) = second_scenario();
+    cut_after_the_exchange(&machine, &id);
+    let before = machine.images();
+    assert_eq!(before.len(), 2, "the new root's image waits for its name");
+    let fs = machine.btrfs();
+    assert_eq!(fs.sweep().unwrap(), Vec::<PathBuf>::new());
+    assert_eq!(machine.images(), before);
+    assert_eq!(fs.settle().unwrap(), Settled::Finished);
+    assert_eq!(fs.litter().unwrap(), Vec::<PathBuf>::new());
+    assert_eq!(machine.images(), ["rachios.efi"]);
+}
+
+#[test]
+fn after_a_record_nobody_could_read_the_side_image_is_litter() {
+    let (machine, id) = second_scenario();
+    cut_after_the_exchange(&machine, &id);
+    machine.write(Path::new("/var/lib/rachi/rollback.json"), b"{ torn");
+    put_on_disk(&machine, "@", Some("{ torn"));
+    let fs = machine.btrfs();
+    assert_eq!(fs.settle().unwrap(), Settled::Discarded);
+    assert_eq!(machine.images().len(), 2);
+
+    let litter = fs.litter().unwrap();
+    assert_eq!(litter.len(), 1, "{litter:?}");
+    assert_eq!(fs.sweep().unwrap(), litter);
+    assert_eq!(machine.images(), ["rachios.efi"]);
+    machine.reboot().unwrap();
+}
+
+#[test]
+fn sweeping_needs_root() {
+    let machine = Machine::installed();
+    put_beside_the_image(&machine, "rachios.efi.rollback-6b1aed43");
+    machine.set_normal_user(true);
+    let error = machine.btrfs().sweep().unwrap_err();
+    assert_eq!(error.id(), "auth.required");
+    assert_eq!(machine.images().len(), 2);
+}

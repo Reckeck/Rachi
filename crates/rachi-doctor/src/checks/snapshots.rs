@@ -7,6 +7,7 @@ pub const NO_CONFIG: &str = "snapshots.no_config";
 pub const SNAPSHOT_SPACE_LOW: &str = "snapshots.space_low";
 pub const ROLLBACK_INTERRUPTED: &str = "rollback.interrupted";
 pub const ROLLBACK_DONE: &str = "rollback.done";
+pub const ROLLBACK_STRAY_IMAGE: &str = "rollback.stray_image";
 
 const WARNING_FROM_PERCENT: u128 = 90;
 const GIB: f64 = (1u64 << 30) as f64;
@@ -75,6 +76,46 @@ impl Check for SnapshotSpace {
                 auto: false,
             }),
         }])
+    }
+}
+
+/// What a rollback left on the boot partition and no rollback owns.
+///
+/// The repair is automatic. Nothing reads such a file again (the snapshot
+/// layer names it only when no rollback is half done), it is this tool's
+/// own by its name, and it takes room on a small partition: the next
+/// rollback needs that room for its own image and is refused without it.
+/// The repair runs as root under the lock of the system, where the
+/// snapshot layer looks again before it removes anything.
+pub struct StrayImage;
+
+impl Check for StrayImage {
+    fn id(&self) -> &'static str {
+        "rollback.leftovers"
+    }
+
+    fn run(&self, context: &mut Context) -> Result<Vec<Finding>, CheckError> {
+        let litter = context.fs.litter()?;
+        let findings = litter.iter().map(|file| Finding {
+            id: ROLLBACK_STRAY_IMAGE,
+            severity: Severity::Warning,
+            evidence: format!(
+                "{} is a kernel image an interrupted rollback left behind; no rollback uses it and it takes room the next one needs",
+                file.display()
+            ),
+            fix: Some(Fix {
+                hint: "Remove it: the image the system starts from is another file"
+                    .to_owned(),
+                command: Some("rachi doctor --fix".to_owned()),
+                auto: true,
+            }),
+        });
+        Ok(findings.collect())
+    }
+
+    fn fix(&self, context: &mut Context, _finding: &Finding) -> Result<(), CheckError> {
+        context.transactions().sweep()?;
+        Ok(())
     }
 }
 

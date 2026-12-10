@@ -8,8 +8,8 @@ mod units;
 
 pub use journal::{JOURNAL_ERRORS, Journal};
 pub use snapshots::{
-    NO_CONFIG, ROLLBACK_DONE, ROLLBACK_INTERRUPTED, RootRollback, SNAPSHOT_SPACE_LOW,
-    SnapshotConfig, SnapshotSpace,
+    NO_CONFIG, ROLLBACK_DONE, ROLLBACK_INTERRUPTED, ROLLBACK_STRAY_IMAGE, RootRollback,
+    SNAPSHOT_SPACE_LOW, SnapshotConfig, SnapshotSpace, StrayImage,
 };
 pub use space::{ROOT_LOW, RootSpace};
 pub use tx::{
@@ -22,12 +22,14 @@ use crate::Check;
 
 /// Every check, in the order `rachi doctor` runs them. The rollback comes
 /// before the transaction: a rollback that is settled first may leave no
-/// transaction to complain about.
+/// transaction to complain about. What a rollback left behind comes after
+/// the rollback: only a settled one has leftovers nobody owns.
 pub fn all() -> Vec<Box<dyn Check>> {
     vec![
         Box::new(SystemFlags),
         Box::new(SnapshotConfig),
         Box::new(RootRollback),
+        Box::new(StrayImage),
         Box::new(Transaction),
         Box::new(SnapshotSpace),
         Box::new(Units),

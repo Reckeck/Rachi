@@ -4,8 +4,8 @@ use std::cell::Cell;
 use std::path::PathBuf;
 
 use rachi_doctor::checks::{
-    Journal, RootRollback, RootSpace, SnapshotConfig, SnapshotSpace, SystemFlags, Transaction,
-    Units,
+    Journal, RootRollback, RootSpace, SnapshotConfig, SnapshotSpace, StrayImage, SystemFlags,
+    Transaction, Units,
 };
 use rachi_doctor::{Check, CheckError, Context, Finding, Fix, Severity, run};
 use rachi_host::{FakeHost, Output};
@@ -769,4 +769,81 @@ fn errors_in_the_journal_of_this_boot_are_one_warning_that_names_their_sources()
 
     system.host.reply("journalctl", Output::ok(""));
     assert_eq!(system.look(&Journal), []);
+}
+
+struct OnBtrfs {
+    machine: rachi_snap::btrfs::model::Machine,
+    fs: rachi_snap::btrfs::Btrfs<FakeHost>,
+}
+
+impl OnBtrfs {
+    fn with_a_stray_image() -> (Self, PathBuf) {
+        let machine = rachi_snap::btrfs::model::Machine::installed();
+        let stray = machine
+            .image()
+            .with_file_name("rachios.efi.rollback-6b1aed43");
+        machine
+            .host()
+            .tree_mut(|tree| tree.put_file(&stray, "built too late", 0o700));
+        let fs = machine.btrfs();
+        (Self { machine, fs }, stray)
+    }
+
+    fn doctor(&self, fix: bool) -> rachi_doctor::DoctorReport {
+        let mut host = self.machine.host();
+        let mut context = Context::new(&mut host, self.machine.paths(), &self.fs);
+        let checks: Vec<Box<dyn Check>> = vec![Box::new(StrayImage)];
+        run(&checks, &mut context, fix)
+    }
+}
+
+#[test]
+fn a_side_image_no_rollback_owns_is_a_warning_that_fix_removes() {
+    let (system, stray) = OnBtrfs::with_a_stray_image();
+    let report = system.doctor(false);
+    let finding = only(report.findings.clone());
+    assert_eq!(finding.id, "rollback.stray_image");
+    assert_eq!(finding.severity, Severity::Warning);
+    assert!(finding.evidence.contains("rachios.efi.rollback-6b1aed43"));
+    assert!(finding.fix.as_ref().unwrap().auto);
+    assert!(system.machine.host().tree().exists(&stray));
+
+    let report = system.doctor(true);
+    assert_eq!(report.findings, []);
+    assert_eq!(report.fixed, [finding]);
+    assert_eq!(system.machine.images(), ["rachios.efi"]);
+}
+
+#[test]
+fn the_stray_image_stays_while_another_rachi_changes_the_system_and_for_a_normal_user() {
+    use rachi_host::Host;
+    let (system, stray) = OnBtrfs::with_a_stray_image();
+    let held = system
+        .machine
+        .host()
+        .lock(&system.machine.paths().lock_file())
+        .unwrap()
+        .expect("nobody holds the lock yet");
+    let report = system.doctor(true);
+    assert_eq!(report.fixed, []);
+    let ids: Vec<&str> = report.findings.iter().map(|finding| finding.id).collect();
+    assert_eq!(ids, ["rollback.stray_image", "doctor.fix_failed"]);
+    assert!(report.findings[1].evidence.contains("another rachi"));
+    assert!(system.machine.host().tree().exists(&stray));
+    drop(held);
+
+    system.machine.set_normal_user(true);
+    let report = system.doctor(true);
+    assert_eq!(report.fixed, []);
+    assert!(system.machine.host().tree().exists(&stray));
+}
+
+#[test]
+fn a_healthy_boot_partition_has_no_stray_image() {
+    let machine = rachi_snap::btrfs::model::Machine::installed();
+    let fs = machine.btrfs();
+    let mut host = machine.host();
+    let mut context = Context::new(&mut host, machine.paths(), &fs);
+    assert_eq!(StrayImage.run(&mut context).unwrap(), []);
+    assert_eq!(System::new().look(&StrayImage), []);
 }

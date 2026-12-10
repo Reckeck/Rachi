@@ -377,6 +377,19 @@ impl<'a, H: Host> Transactions<'a, H> {
         Ok(Recovered { rollback, commit })
     }
 
+    /// Removes the files a rollback left behind that no rollback owns
+    /// (`SnapshotFs::litter`) and tells which: as root and under the lock
+    /// of the system, so no rollback is under way while it looks and
+    /// removes. It completes and decides nothing; a rollback that waits to
+    /// be settled keeps everything it left.
+    pub fn sweep(&self) -> Result<Vec<PathBuf>> {
+        let _lock = self.enter()?;
+        if self.flag(self.paths.snapboot_flag())? {
+            return Err(Self::booted_from_a_snapshot());
+        }
+        self.fs.sweep()
+    }
+
     fn left_open(state: &TxState) -> AgentError {
         AgentError::new(
             errors::TX_OPEN,

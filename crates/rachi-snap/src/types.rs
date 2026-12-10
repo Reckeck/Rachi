@@ -529,6 +529,21 @@ pub trait SnapshotFs {
     /// again changes nothing more.
     fn settle(&self) -> Result<Settled>;
 
+    /// Files a rollback left behind that no rollback will ever use, neither
+    /// one that waits for `settle` nor one that waits for its reboot. Reads
+    /// only. An implementation whose rollback leaves no file keeps this
+    /// answer.
+    fn litter(&self) -> Result<Vec<PathBuf>> {
+        Ok(Vec::new())
+    }
+
+    /// Removes what `litter` names and tells what it removed. It looks
+    /// again itself: the caller holds the lock of the system as for
+    /// `rollback`, so no rollback can be under way.
+    fn sweep(&self) -> Result<Vec<PathBuf>> {
+        Ok(Vec::new())
+    }
+
     /// Whether an interrupted rollback waits for `settle`. Reads only, so a
     /// health check can tell without changing anything. An implementation
     /// whose rollback cannot be interrupted keeps this answer.

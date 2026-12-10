@@ -324,6 +324,14 @@ impl<H: Host> SnapshotFs for Btrfs<H> {
     fn unsettled(&self) -> Result<bool> {
         self.rollback_unsettled()
     }
+
+    fn litter(&self) -> Result<Vec<PathBuf>> {
+        self.stray_images()
+    }
+
+    fn sweep(&self) -> Result<Vec<PathBuf>> {
+        self.remove_stray_images()
+    }
 }
 
 #[cfg(test)]

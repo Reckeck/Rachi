@@ -8,7 +8,7 @@ platform crate: system paths and tool names may appear here.
 
 | Part | For |
 |---|---|
-| `SnapshotFs` | the trait: `module` (`fs.<id>`), `caps`, `configs`, `create`, `list`, `diff`, `delete`, `mount_ro`, `rollback`, `restore_files`, `usage`, `descent`, `settle`, `unsettled` (whether an interrupted rollback waits for `settle`; reads only, `false` unless an implementation says otherwise) |
+| `SnapshotFs` | the trait: `module` (`fs.<id>`), `caps`, `configs`, `create`, `list`, `diff`, `delete`, `mount_ro`, `rollback`, `restore_files`, `usage`, `descent`, `settle`, `unsettled` (whether an interrupted rollback waits for `settle`; reads only, `false` unless an implementation says otherwise), `litter` and `sweep` (files a rollback left that no rollback owns: named, reading only, and removed; empty unless an implementation says otherwise) |
 | the lock | `rollback` and `settle` are called by `rachi-tx` while it holds the lock of the system (`SystemPaths::lock_file`); an implementation takes no lock of its own, a second one on the same file would be refused |
 | `ConfigId`, `SnapshotId` | what is snapshotted together (`root`, `home`) and one snapshot of it; an id is `<config>/<key>` in text and its key means something to the implementation only |
 | `SnapKind`, `Snapshot`, `Meta` | single, pre or post; a listed snapshot with the other half of its pair; the text pairs kept with it (keys and values without `,` and `=`, so any implementation can store them) |
@@ -131,6 +131,18 @@ kernel — and clears the field.
 `unsettled` answers whether `settle` has something to do, reading only (`findmnt`, `btrfs
 subvolume list`). Without root the subvolumes cannot be listed, so only a running root that
 still has the name `@.next` is seen.
+
+`litter` names the side images `<image>.rollback-<hexadecimal id>` beside the kernel image the
+preset of the running root names, and only while no side subvolume `@.next` exists. With
+`@.next` a rollback is half done and its image is `settle`'s to rename or delete; without it
+nothing looks at a side image again — a finished rollback renamed its own, a discarded one
+deleted its own, a new one takes a new name. What is left was written by an image builder that
+outlived a killed `rachi` (the copy was already discarded when it finished), or stayed when
+`settle` kept a copy whose record nobody could read. `sweep` needs root, looks again and removes
+exactly those files; the caller (`rachi-tx`) holds the lock, so no rollback runs meanwhile.
+Without root `@.next` cannot be seen: a normal user may be told of an image a running rollback
+still builds, and cannot remove it. On the model only; no builder was made to outlive its
+`rachi` on a real system.
 
 `rollback.json` (`RollbackRecord`): `schema`, `id`, `snapshot`, `previous`, `backup`, `image`,
 `created`, `modules_copy`, `after`, `earlier`. `Btrfs::last_rollback()` reads the one of the
