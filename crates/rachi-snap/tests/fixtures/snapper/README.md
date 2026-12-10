@@ -7,6 +7,7 @@ the guest's own (`root`); nothing comes from a real machine.
 | File | Command |
 |---|---|
 | `list-json.stdout` | `snapper --no-dbus --jsonout -c root list` with snapshots 1 (the installer's), 2 (pre), 3 (post of 2), 4 (single) |
+| `list-before-json.stdout` | `snapper --no-dbus --jsonout -c root list` right after the installation: snapshot 1 only |
 | `list-configs-json.stdout` | `snapper --no-dbus --jsonout list-configs` |
 | `status-pre-post.stdout` | `snapper --no-dbus -c root status 2..3` |
 | `create-pre.stdout` | `snapper --no-dbus -c root create --type pre --print-number …` |

@@ -1,1 +1,813 @@
-//! Rolling the root back.
+//! Rolling the root back: a writable copy of the snapshot is prepared under
+//! a side name with a kernel image of its own, then one exchange of two
+//! names makes it the root. What lies on the disk tells how far a rollback
+//! got, so an interrupted one is completed or discarded without a journal.
+
+use std::path::{Path, PathBuf};
+
+use rachi_agent::{AgentError, ids};
+use rachi_host::{Host, Output};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::{Btrfs, NEXT_SUBVOLUME, ROOT_SUBVOLUME, internal, signature};
+use crate::types::{ConfigId, Result, RollbackOutcome, Settled, SnapshotFs, SnapshotId, Timestamp};
+
+/// The error ids of the rollback, for the catalogue of the binary.
+pub mod errors {
+    use rachi_agent::{DetailField, ErrorSpec, ExitCode};
+
+    pub const ROLLBACK_REFUSED: ErrorSpec = ErrorSpec {
+        id: "rollback.refused",
+        code: ExitCode::Failure,
+        summary: "The root cannot be rolled back to this snapshot now; nothing was changed",
+        details: &[DetailField::required(
+            "reason",
+            "snapshot_boot, reboot_pending, image_unknown, boot_space, secure_boot or measurement_keys",
+        )],
+    };
+
+    pub const ROLLBACK_INTERRUPTED: ErrorSpec = ErrorSpec {
+        id: "rollback.interrupted",
+        code: ExitCode::Failure,
+        summary: "A rollback of the root stopped half-way; the next changing command completes or discards it",
+        details: &[],
+    };
+
+    pub const ALL: &[ErrorSpec] = &[ROLLBACK_REFUSED, ROLLBACK_INTERRUPTED];
+}
+
+const RECORD_SCHEMA: u32 = 1;
+const BACKUP_PREFIX: &str = "@backup-";
+const CHROOT_DIRECTORY: &str = "next-root";
+const PRESET: &str = "etc/mkinitcpio.d/linux.preset";
+const SIGNING_CERTIFICATE: &str = "var/lib/sbctl/keys/db/db.pem";
+const MEASUREMENT_KEY: &str = "etc/systemd/tpm2-pcr-public-key.pem";
+const SECURE_BOOT_VARIABLE: &str =
+    "sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
+const VARIABLE_ATTRIBUTE_BYTES: usize = 4;
+const MODULES: &str = "usr/lib/modules";
+const MOUNT: [&str; 2] = ["mount", "--make-private"];
+
+/// What a rollback of the root did. It lies in the root that was rolled back
+/// to; while that root still has the side name, it is the mark that the copy
+/// is this tool's own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RollbackRecord {
+    pub schema: u32,
+    /// The id of this rollback.
+    pub id: String,
+    pub snapshot: SnapshotId,
+    /// The id in the record of the root that was replaced, if it had one.
+    pub previous: Option<String>,
+    /// The name the replaced root has at the top level of the file system.
+    pub backup: String,
+    /// The kernel image the boot loader starts, as the root names it.
+    pub image: String,
+    pub created: Timestamp,
+    /// A directory of kernel modules, relative to the root, that was copied
+    /// from the replaced root so that its kernel image can still start this
+    /// root; removed once another kernel runs.
+    pub modules_copy: Option<String>,
+}
+
+impl RollbackRecord {
+    fn parse(content: &[u8]) -> Option<Self> {
+        serde_json::from_slice::<Self>(content)
+            .ok()
+            .filter(|record| record.schema == RECORD_SCHEMA)
+    }
+
+    fn side_image(&self) -> String {
+        format!("{}.rollback-{}", self.image, self.id)
+    }
+}
+
+fn refused(reason: &str, message: impl Into<String>) -> AgentError {
+    AgentError::new(errors::ROLLBACK_REFUSED, message).detail("reason", reason)
+}
+
+fn compact(time: Timestamp) -> String {
+    let (year, month, day, hour, minute, second) = time.civil();
+    format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}Z")
+}
+
+fn preset_value(preset: &[u8], key: &str) -> Option<String> {
+    let text = String::from_utf8_lossy(preset);
+    text.lines().find_map(|line| {
+        let value = line.trim().strip_prefix(key)?.strip_prefix('=')?;
+        let value = value.trim().trim_matches(['"', '\'']);
+        (!value.is_empty()).then(|| value.to_owned())
+    })
+}
+
+/// The directory of one kernel's modules a record may name: directly under
+/// the modules directory, nothing else.
+fn modules_version(recorded: &str) -> Option<&str> {
+    let version = recorded.strip_prefix(MODULES)?.strip_prefix('/')?;
+    let plain = !version.is_empty()
+        && version != "."
+        && version != ".."
+        && !version.contains('/')
+        && !version.contains('\0');
+    plain.then_some(version)
+}
+
+struct RunningRoot {
+    device: String,
+    subvolume: String,
+    file_system: String,
+}
+
+/// Everything a rollback decides before it changes anything.
+struct Plan {
+    snapshot: SnapshotId,
+    source: PathBuf,
+    device: String,
+    running: String,
+    image_inside: String,
+    kernel_inside: String,
+    boot_mount: PathBuf,
+    boot_inside: String,
+    running_kernel: String,
+    certificate: Option<Vec<u8>>,
+    previous: Option<String>,
+    now: Timestamp,
+}
+
+#[derive(Default)]
+struct Progress {
+    copy_made: bool,
+    side_image: Option<PathBuf>,
+    exchanged: bool,
+}
+
+impl<H: Host> Btrfs<H> {
+    fn run(&self, argv: &[&str]) -> Result<Output> {
+        let output = self.host.borrow_mut().run(argv, None).map_err(internal)?;
+        output.checked(argv).map_err(internal)
+    }
+
+    fn ask_host(&self, argv: &[&str]) -> Result<String> {
+        let output = self.host.borrow_mut().query(argv).map_err(internal)?;
+        Ok(output.checked(argv).map_err(internal)?.stdout_text())
+    }
+
+    fn read(&self, path: &Path) -> Result<Option<Vec<u8>>> {
+        self.host.borrow_mut().read(path).map_err(internal)
+    }
+
+    fn exists(&self, path: &Path) -> Result<bool> {
+        self.host.borrow_mut().exists(path).map_err(internal)
+    }
+
+    fn sync(&self, path: &Path) -> Result<()> {
+        self.host.borrow_mut().sync(path).map_err(internal)
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> Result<()> {
+        self.host.borrow_mut().rename(from, to).map_err(internal)
+    }
+
+    fn ensure_directory(&self, path: &Path) -> Result<()> {
+        if self.exists(path)? {
+            return Ok(());
+        }
+        self.host.borrow_mut().create_dir(path).map_err(internal)
+    }
+
+    fn require_root(&self, action: &str) -> Result<()> {
+        if self.host.borrow().effective_uid() == 0 {
+            return Ok(());
+        }
+        Err(
+            AgentError::new(ids::AUTH_REQUIRED, format!("{action} needs root"))
+                .detail("action", action),
+        )
+    }
+
+    fn in_root(&self, inside: &str) -> PathBuf {
+        self.paths.root().join(inside.trim_start_matches('/'))
+    }
+
+    fn below_root(&self, path: &Path) -> PathBuf {
+        path.strip_prefix(self.paths.root())
+            .unwrap_or(path)
+            .to_path_buf()
+    }
+
+    fn top(&self) -> PathBuf {
+        self.paths.top_level_mount()
+    }
+
+    fn chroot(&self) -> PathBuf {
+        self.paths.runtime_dir().join(CHROOT_DIRECTORY)
+    }
+
+    fn record_in(&self, subvolume: &Path) -> PathBuf {
+        subvolume.join(self.below_root(&self.paths.rollback_record()))
+    }
+
+    fn record_of(&self, subvolume: &Path) -> Result<Option<RollbackRecord>> {
+        let content = self.read(&self.record_in(subvolume))?;
+        Ok(content.as_deref().and_then(RollbackRecord::parse))
+    }
+
+    /// The record of the rollback that made the running root, if one did.
+    pub fn last_rollback(&self) -> Result<Option<RollbackRecord>> {
+        self.record_of(self.paths.root())
+    }
+
+    fn write_record(&self, subvolume: &Path, record: &RollbackRecord) -> Result<()> {
+        let content = serde_json::to_vec(record).map_err(AgentError::internal)?;
+        let path = self.record_in(subvolume);
+        let mut host = self.host.borrow_mut();
+        host.write_atomic(&path, &content, 0o600).map_err(internal)
+    }
+
+    fn running_root(&self) -> Result<RunningRoot> {
+        let root = self.paths.root().to_string_lossy().into_owned();
+        let argv = ["findmnt", "-n", "-v", "-o", "SOURCE,FSROOT,FSTYPE", &root];
+        let printed = self.ask_host(&argv)?;
+        match printed.split_whitespace().collect::<Vec<_>>()[..] {
+            [device, subvolume, file_system] => Ok(RunningRoot {
+                device: device.to_owned(),
+                subvolume: subvolume.trim_start_matches('/').to_owned(),
+                file_system: file_system.to_owned(),
+            }),
+            _ => Err(AgentError::internal(format!(
+                "findmnt printed a root that cannot be read: `{}`",
+                printed.trim()
+            ))),
+        }
+    }
+
+    fn flag_reboot(&self) -> Result<()> {
+        let flag = self.paths.reboot_flag();
+        let mut host = self.host.borrow_mut();
+        host.write_atomic(&flag, b"", 0o644).map_err(internal)
+    }
+
+    fn mount_top(&self, device: &str) -> Result<()> {
+        let top = self.top();
+        self.ensure_directory(&top)?;
+        let top = top.to_string_lossy();
+        self.run(&[MOUNT[0], MOUNT[1], "-o", "subvolid=5", device, &top])?;
+        Ok(())
+    }
+
+    /// Unmounts whatever is mounted at or below the two mount points of a
+    /// rollback, the deepest first.
+    fn unmount_leftovers(&self) -> Result<()> {
+        let printed = self.ask_host(&["findmnt", "-rn", "-o", "TARGET"])?;
+        let (top, chroot) = (self.top(), self.chroot());
+        let mut ours: Vec<&str> = printed
+            .lines()
+            .filter(|target| {
+                let target = Path::new(target);
+                target.starts_with(&top) || target.starts_with(&chroot)
+            })
+            .collect();
+        ours.sort_by_key(|target| std::cmp::Reverse(target.len()));
+        for target in ours {
+            self.run(&["umount", target])?;
+        }
+        Ok(())
+    }
+
+    fn pending(&self) -> Result<bool> {
+        let root = self.paths.root().to_string_lossy().into_owned();
+        let printed = self.ask_host(&["btrfs", "subvolume", "list", &root])?;
+        let wanted = format!("top level 5 path {NEXT_SUBVOLUME}");
+        Ok(printed.lines().any(|line| line.ends_with(&wanted)))
+    }
+
+    fn plan(&self, id: &SnapshotId, running: RunningRoot) -> Result<Plan> {
+        let source = self.mount_ro(id)?.path().to_path_buf();
+        let unknown_image = |what: &str| refused("image_unknown", what.to_owned());
+        let preset = self.read(&self.in_root(PRESET))?.unwrap_or_default();
+        let image_inside = preset_value(&preset, "default_uki").ok_or_else(|| {
+            unknown_image("the kernel preset of the running system names no unified kernel image")
+        })?;
+        let kept_preset = self.read(&source.join(PRESET))?.unwrap_or_default();
+        let kernel_inside = preset_value(&kept_preset, "ALL_kver");
+        let (Some(kernel_inside), true) = (
+            kernel_inside,
+            preset_value(&kept_preset, "default_uki").as_ref() == Some(&image_inside),
+        ) else {
+            return Err(unknown_image(
+                "the snapshot builds its kernel image elsewhere than the running system; \
+                 the boot loader would not start it",
+            ));
+        };
+        let image = self.in_root(&image_inside);
+        let current_image = self.read(&image)?.ok_or_else(|| {
+            unknown_image("the kernel image the running system was started from is not there")
+        })?;
+
+        let image_text = image.to_string_lossy().into_owned();
+        let printed = self.ask_host(&["findmnt", "-n", "-o", "TARGET", "--target", &image_text])?;
+        let boot_mount = PathBuf::from(printed.trim());
+        if !image.starts_with(&boot_mount) || boot_mount == self.paths.root() {
+            return Err(unknown_image(
+                "the kernel image does not lie on a boot partition of its own",
+            ));
+        }
+        let boot_text = boot_mount.to_string_lossy().into_owned();
+        let printed = self.ask_host(&["df", "-B1", "--output=avail", &boot_text])?;
+        let free: u64 = printed
+            .lines()
+            .last()
+            .and_then(|line| line.trim().parse().ok())
+            .ok_or_else(|| AgentError::internal("df printed no free space"))?;
+        let needed = current_image.len() as u64 / 4 * 5;
+        if free < needed {
+            return Err(refused(
+                "boot_space",
+                format!(
+                    "the boot partition has {free} bytes free; a second kernel image needs {needed}"
+                ),
+            ));
+        }
+
+        let certificate = self.signing_certificate(&source, &current_image)?;
+        let measured = self.read(&self.in_root(MEASUREMENT_KEY))?;
+        if measured.is_some() && self.read(&source.join(MEASUREMENT_KEY))? != measured {
+            return Err(refused(
+                "measurement_keys",
+                "the snapshot holds other keys for the signed measurements of the kernel image \
+                 than this machine uses; a disk key bound to them would stop unlocking",
+            ));
+        }
+        let running_kernel = self.ask_host(&["uname", "-r"])?.trim().to_owned();
+        let previous = self.last_rollback()?.map(|record| record.id);
+        Ok(Plan {
+            snapshot: id.clone(),
+            source,
+            device: running.device,
+            running: running.subvolume,
+            boot_inside: format!("/{}", self.below_root(&boot_mount).display()),
+            image_inside,
+            kernel_inside,
+            boot_mount,
+            running_kernel,
+            certificate,
+            previous,
+            now: (self.clock)(),
+        })
+    }
+
+    /// The certificate the new image must be signed with; `None` on a
+    /// machine that is not set up for Secure Boot. The snapshot must hold
+    /// the same key: it signs every image the new root builds later.
+    fn signing_certificate(&self, source: &Path, current_image: &[u8]) -> Result<Option<Vec<u8>>> {
+        let own = self.read(&self.in_root(SIGNING_CERTIFICATE))?;
+        let own = own.as_deref().and_then(signature::certificate_bytes);
+        let variable = self.read(&self.in_root(SECURE_BOOT_VARIABLE))?;
+        let enforced =
+            variable.is_some_and(|value| value.get(VARIABLE_ATTRIBUTE_BYTES).copied() == Some(1));
+        let Some(own) = own else {
+            if enforced || signature::is_signed(current_image) {
+                return Err(refused(
+                    "secure_boot",
+                    "the machine starts signed kernel images but has no signing keys in \
+                     /var/lib/sbctl/keys: a new image could not be signed",
+                ));
+            }
+            return Ok(None);
+        };
+        let kept = self.read(&source.join(SIGNING_CERTIFICATE))?;
+        if kept
+            .as_deref()
+            .and_then(signature::certificate_bytes)
+            .as_ref()
+            != Some(&own)
+        {
+            return Err(refused(
+                "secure_boot",
+                "the snapshot does not hold this machine's Secure Boot signing keys: the images \
+                 it builds would not be signed with a key the firmware accepts",
+            ));
+        }
+        Ok(Some(own))
+    }
+
+    fn new_record(&self, plan: &Plan, modules_copy: Option<String>) -> Result<RollbackRecord> {
+        let mut seconds = plan.now.unix();
+        loop {
+            let id = format!("{seconds:x}");
+            let backup = format!("{BACKUP_PREFIX}{}-{id}", compact(plan.now));
+            if plan.previous.as_ref() != Some(&id) && !self.exists(&self.top().join(&backup))? {
+                return Ok(RollbackRecord {
+                    schema: RECORD_SCHEMA,
+                    id,
+                    snapshot: plan.snapshot.clone(),
+                    previous: plan.previous.clone(),
+                    backup,
+                    image: plan.image_inside.clone(),
+                    created: plan.now,
+                    modules_copy,
+                });
+            }
+            seconds += 1;
+        }
+    }
+
+    fn build_image(&self, plan: &Plan, next: &Path, side_inside: &str) -> Result<()> {
+        let chroot = self.chroot();
+        self.ensure_directory(&chroot)?;
+        let inside = |below: &str| {
+            let path = chroot.join(below.trim_start_matches('/'));
+            path.to_string_lossy().into_owned()
+        };
+        let chroot_text = chroot.to_string_lossy().into_owned();
+        let next_text = next.to_string_lossy().into_owned();
+        let boot_text = plan.boot_mount.to_string_lossy().into_owned();
+        let (process, system, devices, scratch, boot) = (
+            inside("proc"),
+            inside("sys"),
+            inside("dev"),
+            inside("tmp"),
+            inside(&plan.boot_inside),
+        );
+        let mounts: [&[&str]; 6] = [
+            &["--bind", &next_text, &chroot_text],
+            &["-t", "proc", "proc", &process],
+            &["-t", "sysfs", "-o", "ro", "sys", &system],
+            &["-t", "devtmpfs", "dev", &devices],
+            &["-t", "tmpfs", "tmp", &scratch],
+            &["--bind", &boot_text, &boot],
+        ];
+        for words in mounts {
+            let mut argv = MOUNT.to_vec();
+            argv.extend(words);
+            self.run(&argv)?;
+        }
+        self.run(&[
+            "chroot",
+            &chroot_text,
+            "mkinitcpio",
+            "-k",
+            &plan.kernel_inside,
+            "-U",
+            side_inside,
+        ])?;
+        for target in [&boot, &scratch, &devices, &system, &process, &chroot_text] {
+            self.run(&["umount", target])?;
+        }
+        Ok(())
+    }
+
+    /// With Secure Boot the image must carry a signature of the machine's
+    /// key before it may become the one the firmware is given.
+    fn ensure_signed(&self, plan: &Plan, side: &Path) -> Result<()> {
+        let missing = || AgentError::internal("the new kernel image was not written");
+        let Some(certificate) = &plan.certificate else {
+            self.read(side)?.ok_or_else(missing)?;
+            return Ok(());
+        };
+        let built = self.read(side)?.ok_or_else(missing)?;
+        if signature::signed_with(&built, certificate) {
+            return Ok(());
+        }
+        let side_text = side.to_string_lossy().into_owned();
+        self.run(&["sbctl", "sign", &side_text])?;
+        let signed = self.read(side)?.ok_or_else(missing)?;
+        if signature::signed_with(&signed, certificate) {
+            return Ok(());
+        }
+        Err(refused(
+            "secure_boot",
+            "the new kernel image could not be signed with this machine's Secure Boot key; \
+             the firmware would refuse it",
+        ))
+    }
+
+    fn carry_out(&self, plan: &Plan, progress: &mut Progress) -> Result<()> {
+        let top = self.top();
+        let (current, next) = (top.join(ROOT_SUBVOLUME), top.join(NEXT_SUBVOLUME));
+        self.mount_top(&plan.device)?;
+        if self.exists(&next)? {
+            return Err(AgentError::internal(format!(
+                "{} is in the way",
+                next.display()
+            )));
+        }
+        let (source_text, next_text) = (
+            plan.source.to_string_lossy().into_owned(),
+            next.to_string_lossy().into_owned(),
+        );
+        self.run(&["btrfs", "subvolume", "snapshot", &source_text, &next_text])?;
+        progress.copy_made = true;
+
+        let modules = format!("{MODULES}/{}", plan.running_kernel);
+        let running_modules = top.join(&plan.running).join(&modules);
+        let copy_modules = modules_version(&modules).is_some()
+            && !self.exists(&next.join(&modules))?
+            && self.exists(&running_modules)?;
+        let record = self.new_record(plan, copy_modules.then(|| modules.clone()))?;
+        self.write_record(&next, &record)?;
+        let open_transaction = next.join(self.below_root(&self.paths.tx_state_file()));
+        if self.exists(&open_transaction)? {
+            let mut host = self.host.borrow_mut();
+            host.remove(&open_transaction).map_err(internal)?;
+        }
+
+        let side = self.in_root(&record.side_image());
+        progress.side_image = Some(side.clone());
+        self.build_image(plan, &next, &record.side_image())?;
+        self.ensure_signed(plan, &side)?;
+        self.sync(&side)?;
+        if copy_modules {
+            let (from, to) = (
+                running_modules.to_string_lossy().into_owned(),
+                next.join(&modules).to_string_lossy().into_owned(),
+            );
+            self.run(&["cp", "-a", "--reflink=always", &from, &to])?;
+        }
+        self.sync(&next)?;
+
+        self.host
+            .borrow_mut()
+            .exchange(&current, &next)
+            .map_err(internal)?;
+        progress.exchanged = true;
+        self.sync(&current)?;
+        self.complete(&record)?;
+        let top_text = top.to_string_lossy().into_owned();
+        self.run(&["umount", &top_text])?;
+        self.flag_reboot()
+    }
+
+    /// The steps after the exchange: the new image gets the name the boot
+    /// loader starts, the replaced root its backup name.
+    fn complete(&self, record: &RollbackRecord) -> Result<()> {
+        let top = self.top();
+        let (side, image) = (
+            self.in_root(&record.side_image()),
+            self.in_root(&record.image),
+        );
+        if self.exists(&side)? {
+            self.rename(&side, &image)?;
+            self.sync(&image)?;
+        }
+        let (next, backup) = (top.join(NEXT_SUBVOLUME), top.join(&record.backup));
+        if self.exists(&next)? {
+            self.rename(&next, &backup)?;
+            self.sync(&backup)?;
+        }
+        Ok(())
+    }
+
+    fn delete_copy(&self, side: Option<&Path>) -> Result<()> {
+        if let Some(side) = side
+            && self.exists(side)?
+        {
+            self.host.borrow_mut().remove(side).map_err(internal)?;
+            if let Some(directory) = side.parent() {
+                self.sync(directory)?;
+            }
+        }
+        let top = self.top();
+        let next = top.join(NEXT_SUBVOLUME).to_string_lossy().into_owned();
+        self.run(&["btrfs", "subvolume", "delete", "--recursive", &next])?;
+        self.sync(&top)
+    }
+
+    /// After a failure before the exchange: the running system is put back
+    /// as it was. Each step is tried even when one before it failed; what
+    /// stays is found by `settle`.
+    fn abandon(&self, progress: &Progress) {
+        let _ = self.unmount_leftovers();
+        if progress.copy_made {
+            if self.mount_top_again().is_ok() {
+                let _ = self.delete_copy(progress.side_image.as_deref());
+            }
+            let _ = self.unmount_leftovers();
+        }
+    }
+
+    fn mount_top_again(&self) -> Result<()> {
+        let running = self.running_root()?;
+        self.mount_top(&running.device)
+    }
+
+    pub(super) fn roll_back(&self, id: &SnapshotId) -> Result<RollbackOutcome> {
+        self.require_root("rolling the root back")?;
+        if id.config() != &ConfigId::root() {
+            return Err(AgentError::invalid_input(format!(
+                "{id} is not a snapshot of the root: only the root is rolled back whole"
+            )));
+        }
+        self.mount_ro(id)?;
+        if self.exists(&self.paths.snapboot_flag())? {
+            return Err(refused(
+                "snapshot_boot",
+                "the system is booted from a snapshot",
+            ));
+        }
+        self.settle_rollback()?;
+        if self.exists(&self.paths.reboot_flag())? {
+            return Err(refused(
+                "reboot_pending",
+                "the root was rolled back already; restart the system first",
+            ));
+        }
+        let running = self.running_root()?;
+        if running.file_system != "btrfs" || running.subvolume != ROOT_SUBVOLUME {
+            return Err(refused(
+                "snapshot_boot",
+                format!(
+                    "the running root is `{}` on {}, not the subvolume {ROOT_SUBVOLUME}",
+                    running.subvolume, running.file_system
+                ),
+            ));
+        }
+        let plan = self.plan(id, running)?;
+        let mut progress = Progress::default();
+        match self.carry_out(&plan, &mut progress) {
+            Ok(()) => Ok(RollbackOutcome::NeedsReboot),
+            Err(error) if !progress.exchanged => {
+                self.abandon(&progress);
+                Err(error)
+            }
+            Err(error) => {
+                let _ = self.unmount_leftovers();
+                Err(AgentError::new(
+                    errors::ROLLBACK_INTERRUPTED,
+                    format!(
+                        "the snapshot is the root for the next start, but the rollback did not \
+                         finish: {}; the next changing command completes it",
+                        error.message()
+                    ),
+                ))
+            }
+        }
+    }
+
+    /// Looks at the two names on the disk and tells which rollback they are
+    /// the middle of. The copy is deleted only when its own record says it
+    /// was made to replace exactly the root that is there, and it is not the
+    /// root that runs; anything unclear is kept under a backup name.
+    fn resolve(&self, running: &RunningRoot) -> Result<Settled> {
+        let top = self.top();
+        let (current, next) = (top.join(ROOT_SUBVOLUME), top.join(NEXT_SUBVOLUME));
+        if !self.exists(&next)? {
+            return Ok(Settled::Nothing);
+        }
+        let (of_current, of_next) = (self.record_of(&current)?, self.record_of(&next)?);
+        let id_of = |record: &Option<RollbackRecord>| record.as_ref().map(|found| found.id.clone());
+        let next_runs = running.subvolume == NEXT_SUBVOLUME;
+
+        if let Some(record) = &of_current
+            && record.previous == id_of(&of_next)
+            && !self.exists(&top.join(&record.backup))?
+        {
+            self.complete(record)?;
+            if id_of(&self.last_rollback()?) != Some(record.id.clone()) {
+                self.flag_reboot()?;
+            }
+            return Ok(Settled::Finished);
+        }
+        if let Some(record) = &of_next
+            && record.previous == id_of(&of_current)
+            && !next_runs
+        {
+            let side = self.in_root(&record.side_image());
+            self.delete_copy(Some(&side))?;
+            return Ok(Settled::Discarded);
+        }
+        if next_runs {
+            return Err(AgentError::new(
+                errors::ROLLBACK_INTERRUPTED,
+                format!(
+                    "the running root is named {NEXT_SUBVOLUME} and no record tells why; \
+                     nothing was touched"
+                ),
+            ));
+        }
+        let mut name = format!("{BACKUP_PREFIX}unknown-{}", compact((self.clock)()));
+        while self.exists(&top.join(&name))? {
+            name.push('x');
+        }
+        let kept = top.join(name);
+        self.rename(&next, &kept)?;
+        self.sync(&kept)?;
+        Ok(Settled::Discarded)
+    }
+
+    /// With no rollback half done: asks for the restart a finished rollback
+    /// still waits for, and removes the modules a rollback carried over once
+    /// their kernel no longer runs.
+    fn tidy(&self, running: &RunningRoot) -> Result<()> {
+        let flagged = self.exists(&self.paths.reboot_flag())?;
+        if running.subvolume.starts_with(BACKUP_PREFIX) && !flagged {
+            return self.flag_reboot();
+        }
+        if flagged || running.subvolume != ROOT_SUBVOLUME {
+            return Ok(());
+        }
+        let Some(mut record) = self.last_rollback()? else {
+            return Ok(());
+        };
+        let Some(recorded) = record.modules_copy.clone() else {
+            return Ok(());
+        };
+        let Some(version) = modules_version(&recorded) else {
+            return Ok(());
+        };
+        if version == self.ask_host(&["uname", "-r"])?.trim() {
+            return Ok(());
+        }
+        let directory = self.in_root(&recorded);
+        if self.exists(&directory)? {
+            let directory = directory.to_string_lossy().into_owned();
+            self.run(&["rm", "-rf", "--one-file-system", &directory])?;
+        }
+        record.modules_copy = None;
+        self.write_record(self.paths.root(), &record)
+    }
+
+    pub(super) fn settle_rollback(&self) -> Result<Settled> {
+        self.require_root("settling an interrupted rollback")?;
+        self.unmount_leftovers()?;
+        let running = self.running_root()?;
+        if running.file_system != "btrfs" {
+            return Ok(Settled::Nothing);
+        }
+        if !self.pending()? {
+            self.tidy(&running)?;
+            return Ok(Settled::Nothing);
+        }
+        self.mount_top(&running.device)?;
+        let settled = self.resolve(&running);
+        let unmounted = self.unmount_leftovers();
+        let settled = settled?;
+        unmounted?;
+        Ok(settled)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_preset_names_the_image_and_the_kernel() {
+        let preset = b"# comment\nALL_kver=\"/boot/vmlinuz-linux\"\nPRESETS=('default')\n\
+            default_uki='/efi/EFI/Linux/rachios.efi'\n";
+        assert_eq!(
+            preset_value(preset, "default_uki").as_deref(),
+            Some("/efi/EFI/Linux/rachios.efi")
+        );
+        assert_eq!(
+            preset_value(preset, "ALL_kver").as_deref(),
+            Some("/boot/vmlinuz-linux")
+        );
+        assert_eq!(preset_value(preset, "fallback_uki"), None);
+        assert_eq!(preset_value(b"default_uki=\"\"\n", "default_uki"), None);
+    }
+
+    #[test]
+    fn only_one_kernels_directory_passes_for_a_modules_copy() {
+        assert_eq!(
+            modules_version("usr/lib/modules/7.3.7-arch1-1"),
+            Some("7.3.7-arch1-1")
+        );
+        for hostile in [
+            "usr/lib/modules",
+            "usr/lib/modules/",
+            "usr/lib/modules/..",
+            "usr/lib/modules/a/b",
+            "usr/lib/modules/../../etc",
+            "/usr/lib/modules/x",
+            "etc",
+            "",
+        ] {
+            assert_eq!(modules_version(hostile), None, "{hostile}");
+        }
+    }
+
+    #[test]
+    fn a_record_of_another_schema_is_no_mark() {
+        let record = RollbackRecord {
+            schema: RECORD_SCHEMA,
+            id: "6b1a2f3b".to_owned(),
+            snapshot: "root/2".parse().unwrap(),
+            previous: None,
+            backup: "@backup-20261210T052931Z-6b1a2f3b".to_owned(),
+            image: "/efi/EFI/Linux/rachios.efi".to_owned(),
+            created: Timestamp::from_unix(1_796_880_571),
+            modules_copy: None,
+        };
+        let text = serde_json::to_string(&record).unwrap();
+        assert_eq!(RollbackRecord::parse(text.as_bytes()), Some(record.clone()));
+        assert_eq!(
+            record.side_image(),
+            "/efi/EFI/Linux/rachios.efi.rollback-6b1a2f3b"
+        );
+        let newer = text.replace("\"schema\":1", "\"schema\":2");
+        assert_eq!(RollbackRecord::parse(newer.as_bytes()), None);
+        assert_eq!(RollbackRecord::parse(b"{}"), None);
+    }
+}

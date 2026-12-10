@@ -1,0 +1,32 @@
+{
+  "root": [
+    {
+      "subvolume": "/",
+      "number": 0,
+      "default": false,
+      "active": false,
+      "type": "single",
+      "pre-number": null,
+      "date": "",
+      "user": "root",
+      "used-space": null,
+      "cleanup": "",
+      "description": "current",
+      "userdata": null
+    },
+    {
+      "subvolume": "/",
+      "number": 1,
+      "default": false,
+      "active": false,
+      "type": "single",
+      "pre-number": null,
+      "date": "2026-12-10 04:29:31",
+      "user": "root",
+      "used-space": null,
+      "cleanup": "",
+      "description": "fresh installation",
+      "userdata": null
+    }
+  ]
+}

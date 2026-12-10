@@ -1,36 +1,42 @@
 //! Snapshots on btrfs, kept by snapper.
 
-mod model;
+pub mod model;
 mod rollback;
+mod signature;
 mod snapper;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-use rachi_agent::{AgentError, ids};
+use rachi_agent::AgentError;
 use rachi_caps::{CapSet, fs as caps};
 use rachi_host::{Host, HostError};
 use rachi_paths::SystemPaths;
 
+pub use self::rollback::{RollbackRecord, errors};
 use self::snapper::{GLOBAL, Refusal, accepted, number_of};
 use crate::types::{
     Change, ConfigId, Meta, MountPoint, Result, RollbackOutcome, Settled, SnapKind, Snapshot,
-    SnapshotFs, SnapshotId, Usage, check_meta, unknown_config, unknown_snapshot,
+    SnapshotFs, SnapshotId, Timestamp, Usage, check_meta, unknown_config, unknown_snapshot,
 };
 
 const MODULE: &str = "fs.btrfs";
 const SNAPSHOTS_DIRECTORY: &str = ".snapshots";
 const META_TX: &str = "rachi-tx";
+/// The name of the root at the top level of the file system: what the kernel
+/// command line asks for.
+const ROOT_SUBVOLUME: &str = "@";
+/// The name a copy of a snapshot has until one exchange makes it the root,
+/// and the replaced root has from then until it gets its backup name.
+const NEXT_SUBVOLUME: &str = "@.next";
 
-/// Snapshots of a btrfs system through the snapper command.
-///
-/// Rolling the root back is not here yet: `rollback` answers
-/// `module.deferred` and `settle` finds nothing, because no rollback of this
-/// implementation can have been interrupted.
+/// Snapshots of a btrfs system through the snapper command, and the
+/// rollback of its root by an exchange of two subvolume names.
 pub struct Btrfs<H: Host> {
     host: RefCell<H>,
     paths: SystemPaths,
     caps: CapSet,
+    clock: fn() -> Timestamp,
 }
 
 fn internal(error: HostError) -> AgentError {
@@ -43,7 +49,15 @@ impl<H: Host> Btrfs<H> {
             host: RefCell::new(host),
             paths: paths.clone(),
             caps: CapSet::of(&caps::ALL),
+            clock: Timestamp::now,
         }
+    }
+
+    /// Takes the time from `clock`: the id of a rollback and the name of its
+    /// backup are made of it.
+    pub fn with_clock(mut self, clock: fn() -> Timestamp) -> Self {
+        self.clock = clock;
+        self
     }
 
     fn command<'words>(
@@ -207,12 +221,10 @@ impl<H: Host> SnapshotFs for Btrfs<H> {
         }
     }
 
-    fn rollback(&self, _id: &SnapshotId) -> Result<RollbackOutcome> {
-        Err(AgentError::new(
-            ids::MODULE_DEFERRED,
-            "rolling the root back on btrfs is not implemented yet",
-        )
-        .detail("module", MODULE))
+    /// Prepares the snapshot as the root of the next start; see the crate's
+    /// README for the steps and for what an interruption leaves.
+    fn rollback(&self, id: &SnapshotId) -> Result<RollbackOutcome> {
+        self.roll_back(id)
     }
 
     /// Undoes the changes of the named files between the snapshot and the
@@ -254,7 +266,7 @@ impl<H: Host> SnapshotFs for Btrfs<H> {
     }
 
     fn settle(&self) -> Result<Settled> {
-        Ok(Settled::Nothing)
+        self.settle_rollback()
     }
 }
 
@@ -585,16 +597,5 @@ mod tests {
                 "run: snapper --no-dbus --utc -c root undochange 999..0 /srv/one /srv/two words",
             ]
         );
-    }
-
-    #[test]
-    fn the_rollback_of_the_root_is_deferred() {
-        let host = machine();
-        let fs = btrfs(&host);
-        let error = fs.rollback(&root_id("2")).unwrap_err();
-        assert_eq!(error.id(), "module.deferred");
-        assert_eq!(error.details()["module"], "fs.btrfs");
-        assert_eq!(fs.settle().unwrap(), Settled::Nothing);
-        assert!(host.transcript().is_empty());
     }
 }

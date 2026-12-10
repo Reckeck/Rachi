@@ -19,7 +19,9 @@ platform crate: system paths and tool names may appear here.
 | `errors` | the error ids of the crate (`snapshot.unknown`, exit code 2) for the catalogue of a binary |
 | `MemSnapshotFs` | snapshots of file trees kept in memory, for the tests of every caller |
 | `contract` | the cases every implementation must pass: `CASES` by name, `run_all`, and the `Fixture` an implementation is put behind |
-| `btrfs::Btrfs` | the implementation on btrfs through the snapper command behind a `Host`; rolling the root back is not written yet (`rollback` and `model` are empty) |
+| `btrfs::Btrfs` | the implementation on btrfs: snapshots through the snapper command behind a `Host`, the rollback of the root by an exchange of two subvolume names |
+| `btrfs::RollbackRecord`, `btrfs::errors` | the record a rollback leaves in the new root (`rollback.json`); the ids `rollback.refused` and `rollback.interrupted` (both exit code 1) for the catalogue of a binary |
+| `btrfs::model::Machine` | a model of an installed machine on a `FakeHost` (snapper, subvolumes, mounts, kernel image, signing, restart) for the tests of `Btrfs` |
 
 ## The implementation in memory
 
@@ -66,7 +68,7 @@ ones through `Host::run`, so they are in the transcript of a `FakeHost`.
 | `restore_files` | `-c <config> undochange N..0 <files>`; with no file named nothing is run, snapper would undo every change |
 | `usage` | sizes from `list`, `SPACE_LIMIT` from `--jsonout -c <config> get-config`, size and free space from `df -B1 --output=size,used,avail` of the snapshots directory |
 | `mount_ro` | no command: the path `<subvolume>/.snapshots/N/snapshot`, read-only as snapper made it |
-| `rollback`, `settle` | not written: `module.deferred` (6), and nothing to settle |
+| `rollback`, `settle` | see "Rolling the root back" |
 
 A refusal of snapper is told by its one line on stderr: `Config '…' not found.` and `Snapshot
 '…' not found.` become `snapshot.unknown`, anything else `internal.error` with the command.
@@ -74,8 +76,98 @@ The key of a `SnapshotId` here is snapper's number.
 
 `tests/fixtures/snapper` holds what snapper 0.13.2 printed in a test machine; its README says
 which file is which, and which one is written by hand. Not checked on a real system yet:
-`--utc`, `undochange`, the `df` call, and the paths `status` prints for a configuration other
+`--utc`, `undochange`, the `df` calls, and the paths `status` prints for a configuration other
 than `root`.
+
+## Rolling the root back
+
+`rollback` works for the configuration `root` only and answers `NeedsReboot`. `T` is the top
+level of the file system, mounted privately at `/run/rachi/top-level`; `X` is the id of the
+rollback (the time in hexadecimal). The caller holds the lock; none is taken here.
+
+| # | Step | A power cut after it leaves | `settle` then |
+|---|---|---|---|
+| 0 | root only; the snapshot exists; not booted from a snapshot; `settle`; no reboot pending; the running root is `@`; the checks below. Only reads | nothing | — |
+| 1 | mount `T` | nothing | — |
+| 2 | `btrfs subvolume snapshot /.snapshots/N/snapshot T/@.next` | a copy without a record | renames it to `@backup-unknown-<time>`; never deletes it |
+| 3 | write `var/lib/rachi/rollback.json` into the copy; remove the open transaction's file from it | a copy with its record | deletes the copy (`btrfs subvolume delete --recursive`) |
+| 4 | bind the copy to `/run/rachi/next-root` with `/proc`, `/sys` (ro), `/dev`, `/tmp`, the boot partition; `chroot … mkinitcpio -k <kernel of the preset> -U <image>.rollback-X`; unmount; with Secure Boot make sure the image is signed; flush the image | the copy and a side image | removes the image, then the copy |
+| 5 | copy the running kernel's modules into the copy if it lacks them (`cp -a --reflink=always`); flush | the same | the same |
+| 6 | **exchange `T/@` and `T/@.next`**, then flush (two calls) | before the flush: as after 5. After it: the snapshot is the root, started by the old image | completes: steps 7 and 8 |
+| 7 | rename the side image to the image the boot loader starts, then flush (two calls) | new root, new image, the old root still named `@.next` | step 8 |
+| 8 | rename `T/@.next` to `T/@backup-<UTC>-X`, flush | everything in place | — |
+| 9 | unmount `T`, write `/run/rachi/reboot-pending` | — | writes the flag when the running root is a backup |
+
+A failure before the exchange undoes what was done (mounts, side image, copy) and returns the
+error; the running system is as before. A failure after it returns `rollback.interrupted` and the
+next `settle` completes the rollback. `rollback.refused` (detail `reason`: `snapshot_boot`,
+`reboot_pending`, `image_unknown`, `boot_space`, `secure_boot`, `measurement_keys`) means a check
+of step 0 did not hold and nothing was changed.
+
+`settle` needs root. It unmounts what a killed run left mounted, asks `btrfs subvolume list`
+whether a top-level `@.next` exists, and only then mounts `T`. It tells the two halves of a
+rollback apart by the records: the record of a rollback names the id found in the root it
+replaces (`previous`). `@` whose record names `@.next`'s id and whose backup does not exist yet
+is a rollback past the exchange: it is completed (`Finished`). `@.next` whose record names
+`@`'s id, and which is not the running root, is a prepared copy: it is deleted (`Discarded`).
+Anything else is never deleted: it is renamed to `@backup-unknown-<time>`, or, when it is the
+running root, left alone with `rollback.interrupted`. With nothing half done, `settle` removes
+the modules directory a rollback copied — exactly the directory the record of the running root
+names, and only when it is one directory under `usr/lib/modules` and not that of the running
+kernel — and clears the field.
+
+`rollback.json` (`RollbackRecord`): `schema`, `id`, `snapshot`, `previous`, `backup`, `image`,
+`created`, `modules_copy`. `Btrfs::last_rollback()` reads the one of the running root.
+
+### Secure Boot
+
+The machine counts as set up for Secure Boot when the running root has a signing certificate
+(`/var/lib/sbctl/keys/db/db.pem`), or the firmware enforces Secure Boot, or the running image
+carries a signature. Then, before anything is copied: the running root must have the
+certificate, and the snapshot must hold the same one (its hooks sign every image the new root
+builds later). `/etc/systemd/tpm2-pcr-public-key.pem` of the snapshot must equal the running
+one when the running system has it. After the image is built it must carry a signature that
+names the machine's certificate: the hook of sbctl signs it during the build when the copy has
+the keys; if it did not, `sbctl sign <side image>` is run on the running system and the image
+is read again. Without the signature the rollback stops before the exchange and cleans up.
+The check reads the certificate table of the EFI program (`sbctl verify` exits 0 for an
+unsigned file); it shows whose signature is there, not that the firmware accepts it.
+
+### What was run for real
+
+Nothing of the rollback ran on a real system: the tests run on `btrfs::model::Machine`. The
+commands and their order follow an experiment done by hand in a test machine; these parts were
+never run there and wait for a VM: `mount --make-private` combined with a mount in one
+command, the unmounting of leftovers found by `findmnt -rn -o TARGET`, `btrfs subvolume list`
+as the probe of `settle`, `btrfs subvolume delete --recursive`, the completion by `settle`
+after a restart, everything about Secure Boot (the hook inside the chroot, `sbctl sign` of the
+side image, a start under an enforcing firmware), a real pair of kernel versions.
+
+## The model and the contract on btrfs
+
+`btrfs::model::Machine::installed()` is a machine as the installer leaves it. Its snapper
+answers the commands of `Btrfs` with the output of the real one (the unit tests of the model
+compare it with the fixtures: the list of a fresh installation byte for byte, the lines of
+`status`, every refusal with its exit code). Its `reboot()` fails with the reason when the
+machine would not come up: no subvolume `@`, no image, an image the firmware refuses, a root
+without the modules of the image's kernel.
+
+`tests/rollback.rs`: the transcript of a clean rollback (snapshot file); a power cut before
+every changing call, then restart, `settle`, a repeated rollback — the machine starts, no
+subvolume that was there is lost, the result equals a clean rollback — on a fresh root, on a
+root rolled back before, with another kernel version, with Secure Boot; one failed call at a
+time; the Secure Boot refusals; the modules copy and its removal.
+
+`tests/contract_btrfs.rs` runs the contract on the model. The same file has an ignored test
+for a real system; it takes and deletes snapshots of the root and writes under
+`/var/lib/rachi-contract`, so run it in a test machine only, as root:
+
+```
+RACHI_SNAP_CONTRACT_REAL=1 cargo test -p rachi-snap --test contract_btrfs -- --ignored
+```
+
+It runs every case but the rollback, which needs a restart between the call and the look at
+its result.
 
 ## Check
 
