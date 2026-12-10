@@ -2,6 +2,7 @@
 //! machine over QMP and talks to the guest agent.
 
 pub mod agent;
+pub mod disk_prompt;
 pub mod error;
 pub mod keys;
 pub mod machine;

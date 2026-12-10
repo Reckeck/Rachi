@@ -10,11 +10,14 @@ use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use rachi_vmtest::disk_prompt::{self, Answer, PROMPT};
 use rachi_vmtest::{Agent, ExecRequest, Hypervisor, Machine, MachineSpec, machine};
 
 /// The disk passphrase of the test answers; public on purpose.
 const PASSPHRASE: &str = "rachi-test";
-const PROMPT: &str = "Please enter passphrase";
+/// The installed system asks three times and then gives the start up.
+const QUESTIONS: usize = 3;
+const REFUSAL: &str = "Failed to activate with specified passphrase";
 const USER: &str = "rachi";
 const INSTALL_LIMIT: Duration = Duration::from_secs(1500);
 
@@ -170,9 +173,23 @@ fn wait_for_console(vm: &dyn Machine, what: &str, limit: Duration, seen: impl Fn
     }
 }
 
-fn enter(vm: &mut dyn Machine, text: &str) {
-    vm.type_text(text).expect("the text is typed");
-    vm.press(&["ret"]).expect("Enter is pressed");
+/// Opens the disk at the prompt; returns how many times the passphrase
+/// was refused on the way.
+fn unlock(vm: &mut dyn Machine, tries: usize) -> usize {
+    match disk_prompt::unlock(vm, PASSPHRASE, tries) {
+        Ok(refused) => refused,
+        Err(error) => panic!("{error}; console tail:\n{}", console_tail(vm)),
+    }
+}
+
+/// How many passphrases the system that is running now has refused.
+fn refusals(agent: &mut Agent) -> usize {
+    ask(
+        agent,
+        &format!("journalctl -b -t systemd-cryptsetup --no-pager | grep -c '{REFUSAL}'; true"),
+    )
+    .parse()
+    .expect("a number of refusals")
 }
 
 /// Powers the live system off, takes the medium out and starts the disk, up
@@ -228,7 +245,7 @@ fn install_erase_uefi() {
 
     plant_agent(&mut live);
     reboot_to_prompt(&mut scenario, live);
-    enter(scenario.vm.as_mut(), PASSPHRASE);
+    unlock(scenario.vm.as_mut(), QUESTIONS);
     let mut agent = agent_of(scenario.vm.as_mut(), "the installed system");
 
     assert_eq!(ask(&mut agent, "cat /etc/hostname"), "rachios-test");
@@ -320,7 +337,7 @@ fn install_hibernate_resume() {
 
     plant_agent(&mut live);
     reboot_to_prompt(&mut scenario, live);
-    enter(scenario.vm.as_mut(), PASSPHRASE);
+    unlock(scenario.vm.as_mut(), QUESTIONS);
     let mut agent = agent_of(scenario.vm.as_mut(), "the installed system");
 
     // The swap file holds the memory the installer saw, in whole mebibytes,
@@ -391,7 +408,7 @@ fn install_hibernate_resume() {
         .expect("the machine powers off once the memory is on the disk");
 
     start_to_prompt(&mut scenario);
-    enter(scenario.vm.as_mut(), PASSPHRASE);
+    unlock(scenario.vm.as_mut(), QUESTIONS);
     let mut agent = agent_of(scenario.vm.as_mut(), "the resumed system");
     assert_eq!(
         ask(&mut agent, witness),
@@ -467,7 +484,7 @@ fn install_secure_boot() {
 
     plant_agent(&mut live);
     reboot_to_prompt(&mut scenario, live);
-    enter(scenario.vm.as_mut(), PASSPHRASE);
+    unlock(scenario.vm.as_mut(), QUESTIONS);
     let mut agent = agent_of(scenario.vm.as_mut(), "the installed system");
 
     assert_eq!(firmware_flag(&mut agent, "SecureBoot"), "1");
@@ -547,23 +564,37 @@ fn install_luks() {
 
     plant_agent(&mut live);
     reboot_to_prompt(&mut scenario, live);
-    let prompts = |console: &str| console.matches(PROMPT).count();
 
-    // A wrong passphrase does not open the disk: the question comes again.
-    enter(scenario.vm.as_mut(), "not-the-passphrase");
-    wait_for_console(
-        scenario.vm.as_ref(),
-        "the prompt again after a wrong passphrase",
-        Duration::from_secs(60),
-        |console| prompts(console) >= 2,
-    );
-    assert!(
-        !scenario.vm.console().contains("login:"),
-        "the system booted with a wrong passphrase"
+    // A wrong passphrase does not open the disk: it is refused, and the
+    // question comes again.
+    let vm = scenario.vm.as_mut();
+    let mut refused = 0;
+    for attempt in 1..=2 {
+        match disk_prompt::type_answer(vm, "not-the-passphrase").expect("the keys are pressed") {
+            Some(Answer::Opened) => panic!("a wrong passphrase opened the disk"),
+            Some(Answer::Refused) => {
+                refused = 1;
+                break;
+            }
+            None => println!("repeat: no answer to the wrong passphrase at try {attempt} of 2"),
+        }
+    }
+    assert_eq!(
+        refused,
+        1,
+        "the wrong passphrase was never answered; console tail:\n{}",
+        console_tail(vm)
     );
 
-    enter(scenario.vm.as_mut(), PASSPHRASE);
+    refused += unlock(vm, QUESTIONS - refused);
     let mut agent = agent_of(scenario.vm.as_mut(), "the installed system");
+    // Each question that came again was a refusal by the system itself, by
+    // its own record, and not a prompt drawn twice.
+    assert_eq!(
+        refusals(&mut agent),
+        refused,
+        "the refusals the system recorded are not the prompts that came again"
+    );
     assert_eq!(
         ask(&mut agent, "lsblk -no TYPE /dev/mapper/rachi-root"),
         "crypt"
@@ -611,7 +642,7 @@ fn install_resume_after_failure() {
 
     plant_agent(&mut live);
     reboot_to_prompt(&mut scenario, live);
-    enter(scenario.vm.as_mut(), PASSPHRASE);
+    unlock(scenario.vm.as_mut(), QUESTIONS);
     let mut agent = agent_of(scenario.vm.as_mut(), "the installed system");
     // Every package of the plan is whole: the interrupted one too.
     let broken = ask(&mut agent, "pacman -Qkq 2>/dev/null | head -n 20; true");

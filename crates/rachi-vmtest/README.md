@@ -14,6 +14,7 @@ guest what happened; `tools/rachi-vm` is the same interface as a command.
 | `qemu_machine::QemuMachine` | adapter: a QEMU process driven over QMP, found again through its socket |
 | `virtualbox::VirtualBoxMachine` | adapter: `VBoxManage` commands, behind the `Tool` trait so tests record them; the agent's channel is the second serial port, a socket `agent.sock` in the machine's folder |
 | `keys` | key names shared by both, and their scancodes |
+| `disk_prompt` | the disk passphrase prompt as the serial console shows it: `type_answer` types a passphrase and reads what became of it (`Opened`, `Refused`), `unlock` repeats a lost one within the tries the system gives and prints every repeat |
 | `AgentClient` | the guest side: `ping`, `exec`, `read_file`, `write_file`, `poweroff` |
 | `MachineConfig`, `Vm`, `Qmp` | the QEMU layer underneath: command line, process, protocol; the self-check boots a bare kernel with it |
 | `protocol` | the JSON-lines protocol shared with `rachi-testagent`, and the names of the two ports it travels over |
@@ -29,7 +30,7 @@ A new hypervisor is a new adapter and one more arm in the factory; scenarios do 
 | `tests/install.rs` `install_erase_uefi` | the installer puts a system on an empty disk from the test answers; it boots from the disk to a niri session, on the planned subvolumes, with no failed unit |
 | `tests/install.rs` `install_hibernate_resume` | the swap file is as large as the memory and in use, the kernel was told to resume from where it starts; the machine hibernates, and after the passphrase it is the same boot with a process from before and the same session; on a machine without the 3D card (see Notes) |
 | `tests/install.rs` `install_secure_boot` | on a Secure Boot build of OVMF in Setup Mode (`VMTEST_OVMF_SECBOOT_CODE`) the installer enrols the machine's keys; the installed system starts with Secure Boot on, its image carries the signed measurements, and an image changed after signing is not started |
-| `tests/install.rs` `install_luks` | nothing but the boot partition is readable on the disk; a wrong passphrase does not open it, the right one does |
+| `tests/install.rs` `install_luks` | nothing but the boot partition is readable on the disk; a wrong passphrase does not open it, the right one does; the system's own journal records as many refusals as questions came again |
 | `tests/install.rs` `install_resume_after_failure` | the package manager is killed in the middle of a package (after `VMTEST_KILL_AFTER` recorded ones, 30 by default); `--resume` finishes without partitioning or formatting again, and the system boots with every package whole |
 
 All are ignored by default: they need QEMU, firmware images and a guest. `scripts/vmtest.sh`
@@ -54,6 +55,18 @@ Two things of QEMU stand in the way of hibernation, and neither is the installed
   and feeds it, a kernel restored from hibernation feeds it too late, and the machine is reset
   a moment after "hibernation exit" (QMP event `WATCHDOG`, action `reset`). Every QEMU machine
   here is therefore started with `-global ICH9-LPC.noreboot=on`: the watchdog cannot reset it.
+
+The passphrase prompt on the serial console is not the keyboard's prompt. The installed system
+asks on every console (`console=tty0 console=ttyS0`), each through a process of its own; a
+scenario reads the serial one and types on the keyboard. Keys pressed before the keyboard's
+side has taken its terminal are dropped, and what is left, with Enter, is refused as a wrong
+passphrase: the journal says `Failed to activate with specified passphrase` and the question
+comes again. The prompt is printed once for a question and never drawn again, so a second one
+is always a refusal. `disk_prompt::unlock` therefore reads what became of what it typed and
+types it again when it was refused or not answered, at most as often as the system asks
+(three times), and prints a line starting with `repeat:` each time. Typing at
+`Starting Cryptography Setup`, before any prompt, loses the passphrase every time; typing at
+the prompt lost it once in a run of the `iso` workflow and in none of 34 local boots.
 
 Waiting for the agent makes a new connection for every ping. A connection made before the
 guest was ready may never be answered: one opened while the boot kernel was still loading a
