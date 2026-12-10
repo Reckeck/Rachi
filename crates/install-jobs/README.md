@@ -6,7 +6,7 @@ The steps of an installation.
 
 | Part | For |
 |---|---|
-| `Job` | one step: `check` says whether its result is in place, `run` does the work, `cleanup` releases what it holds |
+| `Job` | one step: `check` says whether its result is in place, `run` does the work, `cleanup` releases what it holds, `note` is what the user has to be told at the end |
 | `Context` | what a step works with: the system, the secrets, where the target is mounted |
 | `Secrets` | the disk passphrase and the password hashes, read once and never written |
 | `jobs(plan)` | the steps that carry out a plan of `install-plan`, in its order |
@@ -29,7 +29,8 @@ steps whose `check` says "not done".
 | `bootloader` | the loader is on the boot file system and its configuration has exactly the planned content |
 | `hwdrivers` | nothing to install, or its marker |
 | `swapfile` | a finished swap file of the planned size is at its path |
-| `initramfs` | its marker, and the command line file has exactly the content the step would write now |
+| `initramfs` | its marker, the command line file and the image settings have exactly the content the step would write now, and the public key of the measurement policy is whole |
+| `secureboot` | the signing keys are there, the loader carries the checksum of its configuration and a signature, the image carries a signature, and the firmware's platform key is this machine's; on firmware that was not in Setup Mode there is nothing to do |
 | `unpack`, `locale`, `users`, `services`, `snapper` | a marker in the target holding the step's parameters, written after the programs ran |
 
 An interrupted `unpack` is run again as a whole. When the package manager's lock is still in the
@@ -55,6 +56,25 @@ image. Nothing remembers the offset between the two: a file made again starts el
 command line on the disk no longer matches, and `initramfs` is not done until the image is
 built again. So an installation interrupted anywhere ends with the offset of the file that is
 on the disk.
+
+`initramfs` makes the key pair of the measurement policy (PCR 11) before it builds the image
+and names it in `/etc/kernel/uki.conf`, so every image built on the machine, now and after a
+kernel update, carries its signed measurements. The private key is
+`/etc/systemd/tpm2-pcr-private-key.pem`, readable by root only. A pair whose public key is whole
+is never made again: a disk key may be bound to it.
+
+`secureboot`, on firmware that was in Setup Mode when the plan was made, goes in this order:
+the machine's keys (`sbctl create-keys`, unless they are there or already in the firmware); the
+loader — the checksum of its configuration first, then the signature, from a fresh copy when the
+loader on the disk is signed for another configuration; the signature of the kernel image; and
+last the keys into the firmware (`sbctl enroll-keys --microsoft`). The firmware checks
+signatures from the next start after that, so at whatever call the step is interrupted, either
+nothing is checked yet or everything is signed. Its `check` keeps no marker. An image built
+again (another swap file, so another command line) has no signature, and the step signs it
+without touching the keys; keys the firmware holds are never made again. If the firmware has
+left Setup Mode with keys that are not this installation's, the step fails and says so instead
+of enrolling. The TPM is not bound here: that is for the first start under Secure Boot. On
+firmware that was not in Setup Mode the step does nothing and leaves a note for the summary.
 
 `mount` is the one step that holds something: its `cleanup` unmounts the target and closes the
 container.

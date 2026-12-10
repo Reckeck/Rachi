@@ -17,6 +17,6 @@ pub use paths::{LivePaths, TargetPaths};
 pub use real::Real;
 pub use secret::Secret;
 pub use traits::{
-    BlockInfo, Bootloader, Chroot, Crypt, Disks, Files, FirmwareKind, Fs, LuksParams, Mount,
-    Packages, Probe, Result, Swapfile, SysError, System,
+    BlockInfo, Bootloader, Chroot, Crypt, Disks, Files, FirmwareKeys, FirmwareKind, Fs, LuksParams,
+    Mount, Packages, Probe, Result, SecureBoot, Swapfile, SysError, System,
 };

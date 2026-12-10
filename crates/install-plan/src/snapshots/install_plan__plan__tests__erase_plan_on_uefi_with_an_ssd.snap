@@ -108,6 +108,9 @@ expression: "plan(&config(), &facts()).unwrap()"
           "polkit",
           "networkmanager",
           "limine",
+          "sbctl",
+          "systemd-ukify",
+          "openssl",
           "niri",
           "xwayland-satellite",
           "greetd",
@@ -300,7 +303,12 @@ expression: "plan(&config(), &facts()).unwrap()"
       }
     },
     {
-      "id": "secureboot"
+      "id": "secureboot",
+      "params": {
+        "firmware": "setup-mode",
+        "boot": "efi",
+        "image": "/efi/EFI/Linux/rachios.efi"
+      }
     },
     {
       "id": "snapper",

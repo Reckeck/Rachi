@@ -56,6 +56,9 @@ pub struct QemuHost {
     /// UEFI firmware code and the template of its variable store.
     pub firmware_code: PathBuf,
     pub firmware_vars: PathBuf,
+    /// `firmware_code` is a Secure Boot build. With an empty variable store
+    /// it starts in Setup Mode.
+    pub secure_boot: bool,
     /// Emulate instead of using KVM: slow, for hosts without it.
     pub no_kvm: bool,
 }

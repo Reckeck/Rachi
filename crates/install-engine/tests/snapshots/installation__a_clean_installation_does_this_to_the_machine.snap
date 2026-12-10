@@ -25,8 +25,8 @@ mount /dev/mapper/rachi-root /mnt/var/cache subvol=@var_cache,noatime,compress=z
 mount /dev/mapper/rachi-root /mnt/var/lib/containers subvol=@containers,noatime,compress=zstd:1,discard=async
 mount /dev/mapper/rachi-root /mnt/swap subvol=@swap,noatime,compress=zstd:1,discard=async
 mount /dev/disk/by-id/virtio-target-part1 /mnt/efi umask=0077
-packages /mnt from /live/repo: base linux linux-firmware mkinitcpio btrfs-progs cryptsetup snapper dosfstools sudo polkit networkmanager limine niri xwayland-satellite greetd greetd-tuigreet waybar fuzzel mako swaybg swaylock swayidle alacritty xdg-desktop-portal-gtk mesa pipewire wireplumber noto-fonts otf-font-awesome
-write /mnt/var/lib/rachi/install/steps/unpack mode=644 bytes=414
+packages /mnt from /live/repo: base linux linux-firmware mkinitcpio btrfs-progs cryptsetup snapper dosfstools sudo polkit networkmanager limine sbctl systemd-ukify openssl niri xwayland-satellite greetd greetd-tuigreet waybar fuzzel mako swaybg swaylock swayidle alacritty xdg-desktop-portal-gtk mesa pipewire wireplumber noto-fonts otf-font-awesome
+write /mnt/var/lib/rachi/install/steps/unpack mode=644 bytes=448
 write /mnt/etc/fstab mode=644 bytes=732
 write /mnt/etc/crypttab.initramfs mode=600 bytes=79
 write /mnt/etc/locale.gen mode=644 bytes=36
@@ -47,12 +47,19 @@ write /mnt/etc/greetd/config.toml mode=644 bytes=152
 bootloader /mnt/efi
 write /mnt/efi/limine.conf mode=644 bytes=79
 swapfile /mnt/swap/swapfile bytes=8589934592
+policy-keys /mnt: /etc/systemd/tpm2-pcr-private-key.pem /etc/systemd/tpm2-pcr-public-key.pem
+write /mnt/etc/kernel/uki.conf mode=644 bytes=125
 write /mnt/etc/mkinitcpio.conf.d/rachios.conf mode=644 bytes=94
 write /mnt/etc/kernel/cmdline mode=644 bytes=159
 write /mnt/etc/mkinitcpio.d/linux.preset mode=644 bytes=134
 chroot /mnt: install --directory /efi/EFI/Linux
 chroot /mnt: mkinitcpio --allpresets
 write /mnt/var/lib/rachi/install/steps/initramfs mode=644 bytes=429
+signing-keys /mnt
+loader-config-checksum /mnt/efi
+sign /mnt: /efi/EFI/BOOT/BOOTX64.EFI
+sign /mnt: /efi/EFI/Linux/rachios.efi
+enroll-keys /mnt
 write /mnt/etc/snapper/configs/root mode=640 bytes=547
 write /mnt/etc/conf.d/snapper mode=644 bytes=23
 chroot /mnt: chmod 750 /.snapshots

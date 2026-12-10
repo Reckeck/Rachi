@@ -8,8 +8,8 @@ use install_jobs::{Context, Secrets, jobs};
 use install_model::InstallConfig;
 use install_plan::{Facts, InstallPlan, plan};
 use install_sys::{
-    CpuVendor, Crypt, Fake, FakeDisk, Files, FirmwareKind, Fs, GpuVendor, Hardware, LuksParams,
-    Probe, Secret, Swapfile,
+    Bootloader, CpuVendor, Crypt, Fake, FakeDisk, Files, FirmwareKeys, FirmwareKind, Fs, GpuVendor,
+    Hardware, LuksParams, Probe, Secret, SecureBoot, Swapfile,
 };
 
 const DISK: &str = "/dev/disk/by-id/virtio-target";
@@ -19,6 +19,20 @@ const MEMORY: u64 = 8 * GIB;
 /// How the transcript starts the packages of every machine, and those of this one's hardware.
 const SYSTEM_PACKAGES: &str = "packages /mnt from /live/repo: base ";
 const HARDWARE_PACKAGES: &str = "packages /mnt from /live/repo: intel-ucode ";
+const LOADER: &str = "/efi/EFI/BOOT/BOOTX64.EFI";
+const IMAGE: &str = "/efi/EFI/Linux/rachios.efi";
+const SIGN_LOADER: &str = "sign /mnt: /efi/EFI/BOOT/BOOTX64.EFI";
+const SIGN_IMAGE: &str = "sign /mnt: /efi/EFI/Linux/rachios.efi";
+/// Firmware without a platform key: it takes the keys it is given.
+const SETUP_MODE: FirmwareKeys = FirmwareKeys {
+    setup_mode: true,
+    secure_boot: false,
+};
+/// Firmware that holds somebody's keys and checks nothing.
+const CLOSED: FirmwareKeys = FirmwareKeys {
+    setup_mode: false,
+    secure_boot: false,
+};
 
 const ANSWERS: &str = r#"
 schema = 1
@@ -52,21 +66,33 @@ fn the_plan() -> InstallPlan {
 }
 
 fn plan_for_memory(memory_bytes: u64) -> InstallPlan {
+    plan_for(memory_bytes, SETUP_MODE, hardware())
+}
+
+fn plan_for(memory_bytes: u64, firmware_keys: FirmwareKeys, hardware: Hardware) -> InstallPlan {
     let config = InstallConfig::from_toml(ANSWERS).unwrap();
     let facts = Facts {
         disk_bytes: 64 * GIB,
         rotational: false,
         memory_bytes,
         uefi: true,
+        setup_mode: firmware_keys.setup_mode,
+        secure_boot: firmware_keys.secure_boot,
         repository: "/live/repo".to_owned(),
         kernel_args: Vec::new(),
-        hardware: hardware(),
+        hardware,
     };
     plan(&config, &facts).unwrap()
 }
 
 fn machine() -> Fake {
-    Fake::new(FirmwareKind::Uefi, MEMORY).with_disk(DISK, FakeDisk::new(64 * GIB))
+    machine_with(SETUP_MODE)
+}
+
+fn machine_with(firmware_keys: FirmwareKeys) -> Fake {
+    Fake::new(FirmwareKind::Uefi, MEMORY)
+        .with_firmware_keys(firmware_keys)
+        .with_disk(DISK, FakeDisk::new(64 * GIB))
 }
 
 fn secrets() -> Secrets {
@@ -109,7 +135,10 @@ struct Hibernation {
     expected: String,
 }
 
-fn hibernation_of(fake: &mut Fake) -> Hibernation {
+/// Looks at the disk of an installation that was released: opens and mounts
+/// it, asks, and releases it again. Leaves no line in the transcript.
+fn on_the_disk<T>(fake: &mut Fake, ask: impl FnOnce(&mut Fake, &str) -> T) -> T {
+    let before = fake.transcript().to_vec();
     let params = LuksParams {
         pbkdf: "argon2id".to_owned(),
         allow_discards: true,
@@ -124,6 +153,47 @@ fn hibernation_of(fake: &mut Fake) -> Hibernation {
         .unwrap();
     fake.mount(&mapped, TARGET, "subvol=@").unwrap();
     fake.mount(&mapped, "/mnt/swap", "subvol=@swap").unwrap();
+    fake.mount(&format!("{DISK}-part1"), "/mnt/efi", "umask=0077")
+        .unwrap();
+    let answer = ask(fake, &mapped);
+    fake.unmount_under(TARGET).unwrap();
+    fake.luks_close("rachi-root").unwrap();
+    assert!(fake.transcript().starts_with(&before));
+    let asked = fake.transcript().len() - before.len();
+    assert_eq!(asked, 8, "only the opening and the releasing are recorded");
+    answer
+}
+
+/// What starting under Secure Boot depends on.
+#[derive(Debug, PartialEq, Eq)]
+struct BootChain {
+    loader_bound_to_its_config: bool,
+    loader_signed: bool,
+    image_signed: bool,
+    keys_in_firmware: bool,
+}
+
+const WHOLE_CHAIN: BootChain = BootChain {
+    loader_bound_to_its_config: true,
+    loader_signed: true,
+    image_signed: true,
+    keys_in_firmware: true,
+};
+
+fn boot_chain_of(fake: &mut Fake) -> BootChain {
+    on_the_disk(fake, |fake, _| BootChain {
+        loader_bound_to_its_config: fake.loader_config_pinned("/mnt/efi").unwrap(),
+        loader_signed: fake.signed(TARGET, LOADER).unwrap(),
+        image_signed: fake.signed(TARGET, IMAGE).unwrap(),
+        keys_in_firmware: fake.keys_enrolled(TARGET).unwrap(),
+    })
+}
+
+fn hibernation_of(fake: &mut Fake) -> Hibernation {
+    on_the_disk(fake, hibernation_on)
+}
+
+fn hibernation_on(fake: &mut Fake, mapped: &str) -> Hibernation {
     let command_line = fake
         .read("/mnt/etc/kernel/cmdline")
         .unwrap()
@@ -132,9 +202,7 @@ fn hibernation_of(fake: &mut Fake) -> Hibernation {
         .swapfile("/mnt/swap/swapfile")
         .unwrap()
         .expect("the swap file is there");
-    let holder = fake.block_info(&mapped).unwrap().uuid.unwrap();
-    fake.unmount_under(TARGET).unwrap();
-    fake.luks_close("rachi-root").unwrap();
+    let holder = fake.block_info(mapped).unwrap().uuid.unwrap();
     Hibernation {
         command_line: String::from_utf8(command_line).unwrap(),
         swapfile,
@@ -158,14 +226,169 @@ fn a_clean_installation_does_this_to_the_machine() {
     assert_eq!(
         walk(&mut fake),
         Ok(Summary {
-            ran: 17,
-            skipped: 3
+            ran: 18,
+            skipped: 2
         })
     );
     let transcript = fake.transcript().join("\n");
     assert!(!transcript.contains("correct horse"));
     assert!(!transcript.contains("$y$j9T"));
+    assert!(!transcript.contains("not a key"));
     insta::assert_snapshot!(transcript);
+    assert_eq!(boot_chain_of(&mut fake), WHOLE_CHAIN);
+    assert_eq!(fake.firmware_keys().unwrap(), CLOSED);
+}
+
+#[test]
+fn firmware_that_is_not_in_setup_mode_gets_a_system_without_secure_boot() {
+    let mut fake = machine_with(CLOSED);
+    let closed = plan_for(MEMORY, CLOSED, hardware());
+    assert_eq!(
+        walk_plan(&mut fake, &closed),
+        Ok(Summary {
+            ran: 17,
+            skipped: 3
+        })
+    );
+    insta::assert_snapshot!(fake.transcript().join("\n"));
+    for call in [
+        "signing-keys ",
+        "sign ",
+        "enroll-keys ",
+        "loader-config-checksum ",
+    ] {
+        assert_eq!(count(&fake, call), 0, "`{call}` on closed firmware");
+    }
+    // The image still signs its measurements: that does not need the firmware.
+    assert_eq!(count(&fake, "policy-keys "), 1);
+    let said: Vec<String> = jobs(&closed).iter().filter_map(|job| job.note()).collect();
+    assert_eq!(said.len(), 1);
+    assert!(said[0].contains("Setup Mode"), "{}", said[0]);
+    let open: Vec<String> = jobs(&the_plan())
+        .iter()
+        .filter_map(|job| job.note())
+        .collect();
+    assert!(open.is_empty());
+}
+
+#[test]
+fn the_firmware_gets_the_keys_after_everything_is_signed() {
+    let mut fake = machine();
+    walk(&mut fake).unwrap();
+    let position = |prefix: &str| {
+        fake.transcript()
+            .iter()
+            .position(|line| line.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no `{prefix}` in the transcript"))
+    };
+    let policy_keys = position("policy-keys /mnt: /etc/systemd/tpm2-pcr-private-key.pem ");
+    let image_settings = position("write /mnt/etc/kernel/uki.conf ");
+    let built = position("chroot /mnt: mkinitcpio ");
+    assert!(policy_keys < built && image_settings < built);
+    let keys = position("signing-keys /mnt");
+    let bound = position("loader-config-checksum /mnt/efi");
+    let loader = position(SIGN_LOADER);
+    let image = position(SIGN_IMAGE);
+    let enrolled = position("enroll-keys /mnt");
+    assert!(built < keys && keys < bound && bound < loader);
+    assert!(loader < enrolled && image < enrolled);
+    assert_eq!(
+        enrolled,
+        position("write /mnt/etc/snapper/configs/root ") - 1
+    );
+}
+
+#[test]
+fn an_image_built_again_is_signed_again_with_the_keys_the_firmware_holds() {
+    let mut fake = machine();
+    walk(&mut fake).unwrap();
+
+    // More memory: another swap file, so another command line and another image.
+    fake.clear_transcript();
+    walk_plan(&mut fake, &plan_for_memory(2 * MEMORY)).unwrap();
+    assert_eq!(count(&fake, "chroot /mnt: mkinitcpio "), 1);
+    assert_eq!(count(&fake, SIGN_IMAGE), 1);
+    for call in [
+        "signing-keys ",
+        "policy-keys ",
+        "enroll-keys ",
+        "loader-config-checksum ",
+        "bootloader ",
+        SIGN_LOADER,
+    ] {
+        assert_eq!(count(&fake, call), 0, "`{call}` repeated");
+    }
+    assert_eq!(boot_chain_of(&mut fake), WHOLE_CHAIN);
+}
+
+#[test]
+fn resuming_after_the_keys_went_into_the_firmware_does_not_touch_them() {
+    let mut fake = machine();
+    fake.fail_on("write /mnt/etc/snapper/configs/root ");
+    assert!(walk(&mut fake).is_err());
+    assert_eq!(count(&fake, "enroll-keys "), 1);
+    // The firmware has left Setup Mode; the plan is the one made before.
+    assert_eq!(fake.firmware_keys().unwrap(), CLOSED);
+
+    fake.clear_transcript();
+    walk(&mut fake).unwrap();
+    for call in ["signing-keys ", "policy-keys ", "enroll-keys ", "sign "] {
+        assert_eq!(count(&fake, call), 0, "`{call}` repeated");
+    }
+    assert_eq!(boot_chain_of(&mut fake), WHOLE_CHAIN);
+}
+
+#[test]
+fn firmware_that_took_other_keys_meanwhile_stops_the_step() {
+    let mut fake = machine();
+    fake.fail_on("enroll-keys ");
+    assert!(walk(&mut fake).is_err());
+    fake.set_firmware_keys(CLOSED);
+    fake.clear_transcript();
+    let Err(EngineError::Step { id, error }) = walk(&mut fake) else {
+        panic!("the installation went on under keys of others")
+    };
+    assert_eq!(id, "secureboot");
+    assert!(error.message.contains("Setup Mode"), "{error}");
+    assert_eq!(count(&fake, "enroll-keys "), 0);
+    assert_eq!(count(&fake, "signing-keys "), 0);
+
+    fake.set_firmware_keys(SETUP_MODE);
+    fake.clear_transcript();
+    walk(&mut fake).unwrap();
+    assert_eq!(count(&fake, "signing-keys "), 0);
+    assert_eq!(count(&fake, "enroll-keys "), 1);
+    assert_eq!(boot_chain_of(&mut fake), WHOLE_CHAIN);
+}
+
+#[test]
+fn a_loader_written_again_is_bound_to_its_configuration_and_signed_again() {
+    let mut fake = machine();
+    walk(&mut fake).unwrap();
+    // A plan with another configuration: beside the loader that carries the
+    // checksum of the old one it would make a pair that refuses to start.
+    let mut other = the_plan();
+    for step in &mut other.jobs {
+        if let install_plan::Step::Bootloader { config, .. } = step {
+            config.push_str("# another\n");
+        }
+    }
+    fake.clear_transcript();
+    walk_plan(&mut fake, &other).unwrap();
+    let position = |prefix: &str| {
+        fake.transcript()
+            .iter()
+            .position(|line| line.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no `{prefix}` in the transcript"))
+    };
+    let copied = position("bootloader /mnt/efi");
+    let written = position("write /mnt/efi/limine.conf ");
+    let bound = position("loader-config-checksum /mnt/efi");
+    let signed = position(SIGN_LOADER);
+    assert!(copied < written && written < bound && bound < signed);
+    assert_eq!(count(&fake, "enroll-keys "), 0);
+    assert_eq!(count(&fake, "signing-keys "), 0);
+    assert_eq!(boot_chain_of(&mut fake), WHOLE_CHAIN);
 }
 
 #[test]
@@ -368,34 +591,16 @@ fn hardware_packages_interrupted_half_way_leave_nothing_of_the_target_trusted() 
 
 #[test]
 fn a_machine_without_known_hardware_installs_no_hardware_packages() {
-    let config = InstallConfig::from_toml(ANSWERS).unwrap();
-    let facts = Facts {
-        disk_bytes: 64 * GIB,
-        rotational: false,
-        memory_bytes: MEMORY,
-        uefi: true,
-        repository: "/live/repo".to_owned(),
-        kernel_args: Vec::new(),
-        hardware: Hardware::default(),
-    };
-    let secrets = secrets();
     let mut fake = machine();
-    let mut context = Context {
-        system: &mut fake,
-        secrets: &secrets,
-        target: TARGET,
-    };
-    let summary = run(
-        &jobs(&plan(&config, &facts).unwrap()),
-        &mut context,
-        &AtomicBool::new(false),
-        &mut |_| {},
+    let summary = walk_plan(
+        &mut fake,
+        &plan_for(MEMORY, SETUP_MODE, Hardware::default()),
     );
     assert_eq!(
         summary,
         Ok(Summary {
-            ran: 16,
-            skipped: 4
+            ran: 17,
+            skipped: 3
         })
     );
     assert_eq!(count(&fake, "packages "), 1);
@@ -419,6 +624,8 @@ fn an_installation_interrupted_at_any_call_can_be_resumed() {
             .transcript()
             .iter()
             .any(|line| line.contains("/steps/unpack "));
+        let once_at_most = ["signing-keys ", "policy-keys ", "enroll-keys "];
+        let before = once_at_most.map(|made| count(&fake, made));
         fake.clear_transcript();
         let resumed = walk(&mut fake);
         assert!(
@@ -431,6 +638,14 @@ fn an_installation_interrupted_at_any_call_can_be_resumed() {
             assert!(
                 count(&fake, destructive) <= 1,
                 "call {index} `{call}`: `{destructive}` repeated"
+            );
+        }
+        // Keys are made once and given to the firmware once, over both runs.
+        for (made, before) in once_at_most.into_iter().zip(before) {
+            assert!(
+                before + count(&fake, made) == 1,
+                "call {index} `{call}`: `{made}` ran {before} + {} times",
+                count(&fake, made)
             );
         }
         // The system's packages are installed again only when the first run did not get to
@@ -463,6 +678,12 @@ fn an_installation_interrupted_at_any_call_can_be_resumed() {
             "call {index} `{call}`: `{}` does not end with `{}`",
             found.command_line,
             found.expected
+        );
+        // And what it starts is signed with the keys the firmware holds.
+        assert_eq!(
+            boot_chain_of(&mut fake),
+            WHOLE_CHAIN,
+            "after call {index} `{call}`"
         );
     }
 }

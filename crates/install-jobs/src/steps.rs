@@ -1,5 +1,7 @@
 use install_model::DiskLayout;
-use install_plan::{FstabEntry, FstabSource, InstallPlan, Luks, MountSpec, PlannedUser, Step};
+use install_plan::{
+    FirmwareAccess, FstabEntry, FstabSource, InstallPlan, Luks, MountSpec, PlannedUser, Step,
+};
 use install_sys::{LivePaths, LuksParams, Result, Secret, SysError, TargetPaths};
 
 use crate::job::{Context, Job};
@@ -10,6 +12,14 @@ const GREETER_USER: &str = "greeter";
 /// What the snapshot tool gives the directory of snapshots it makes itself.
 const SNAPSHOTS_MODE: &str = "750";
 const MIB: u64 = 1 << 20;
+/// How a finished public key file ends.
+const PUBLIC_KEY_END: &str = "-----END PUBLIC KEY-----";
+const SECURE_BOOT_SKIPPED: &str =
+    "Secure Boot is not set up: the firmware holds a platform key, so it is not in Setup Mode";
+const SECURE_BOOT_HINT: &str = "Secure Boot was not set up: the firmware is not in Setup Mode, so it takes no new keys. \
+     To set it up, open the firmware setup, find the Secure Boot keys and delete them (\"reset to \
+     Setup Mode\", \"clear all Secure Boot keys\" or \"delete the platform key\", depending on the \
+     maker), then install again. The system installed now starts without Secure Boot.";
 
 /// Turns a plan into the steps that carry it out, in the plan's order.
 pub fn jobs(plan: &InstallPlan) -> Vec<Box<dyn Job>> {
@@ -182,6 +192,15 @@ fn command_line_text(context: &mut Context<'_>, step: &Step) -> Result<Option<St
     Ok(Some(line))
 }
 
+/// The public key is written last, so a whole one means the pair is there.
+fn policy_keys_ready(context: &mut Context<'_>) -> Result<bool> {
+    let public = TargetPaths::new(context.target).at(TargetPaths::POLICY_PUBLIC_KEY);
+    Ok(context
+        .system
+        .read(&public)?
+        .is_some_and(|found| String::from_utf8_lossy(&found).contains(PUBLIC_KEY_END)))
+}
+
 fn keyboard_files(paths: &TargetPaths, layouts: &[String]) -> [(String, String); 2] {
     let console = layouts.first().map_or("us", String::as_str);
     [
@@ -228,6 +247,48 @@ impl StepJob {
     fn mark(&self, context: &mut Context<'_>) -> Result<()> {
         let path = self.marker_path(context);
         context.system.write(&path, self.marker().as_bytes(), 0o644)
+    }
+
+    /// Signs what the machine boots with its own keys and gives the keys to
+    /// the firmware. The firmware gets them last: from then on it refuses
+    /// what is not signed, so everything is signed by then.
+    fn set_up_secure_boot(&self, context: &mut Context<'_>, boot: &str, image: &str) -> Result<()> {
+        let paths = TargetPaths::new(context.target);
+        let (target, boot_at) = (context.target, paths.at(boot));
+        let enrolled = context.system.keys_enrolled(target)?;
+        // Keys the firmware holds are never made again: nothing else it
+        // would accept could be signed.
+        if !enrolled && !context.system.signing_keys_exist(target)? {
+            context.system.create_signing_keys(target)?;
+        }
+
+        // The loader and its configuration are one unit: the checksum goes
+        // into a loader without a signature, the signature comes after it.
+        let loader = TargetPaths::loader_file(boot);
+        let loader_done = context.system.loader_config_pinned(&boot_at)?
+            && context.system.signed(target, &loader)?;
+        if !loader_done {
+            if context.system.signed(target, &loader)? {
+                context.system.install_uefi(&boot_at)?;
+            }
+            context.system.pin_loader_config(&boot_at)?;
+            context.system.sign(target, &loader)?;
+        }
+        if !context.system.signed(target, image)? {
+            context.system.sign(target, image)?;
+        }
+
+        if enrolled {
+            return Ok(());
+        }
+        if !context.system.firmware_keys()?.setup_mode {
+            return Err(failure(
+                &self.step,
+                "the firmware left Setup Mode with keys that are not this installation's; \
+                 put it back into Setup Mode in the firmware setup and resume",
+            ));
+        }
+        context.system.enroll_keys(target)
     }
 
     fn create_users(&self, context: &mut Context<'_>, users: &[PlannedUser]) -> Result<()> {
@@ -321,9 +382,17 @@ impl Job for StepJob {
                     bytes.div_ceil(MIB)
                 )
             }
-            Step::Secureboot | Step::Persist | Step::Browser => {
-                "nothing to do in this version".to_owned()
-            }
+            Step::Secureboot {
+                firmware: FirmwareAccess::SetupMode,
+                ..
+            } => "create the machine's Secure Boot keys, sign the boot loader and the kernel \
+                  image, enrol the keys in the firmware"
+                .to_owned(),
+            Step::Secureboot {
+                firmware: FirmwareAccess::Closed,
+                ..
+            } => SECURE_BOOT_SKIPPED.to_owned(),
+            Step::Persist | Step::Browser => "nothing to do in this version".to_owned(),
         }
     }
 
@@ -407,8 +476,33 @@ impl Job for StepJob {
                 let Some(line) = command_line_text(context, &self.step)? else {
                     return Ok(false);
                 };
-                Ok(self.marked(context)? && file_is(context, &paths.kernel_command_line(), &line)?)
+                Ok(self.marked(context)?
+                    && file_is(context, &paths.kernel_command_line(), &line)?
+                    && file_is(
+                        context,
+                        &paths.image_config(),
+                        &TargetPaths::image_config_text(),
+                    )?
+                    && policy_keys_ready(context)?)
             }
+            // Asked of the disk and the firmware, not of a record: an image
+            // built again has lost its signature, whatever was done before.
+            Step::Secureboot {
+                firmware: FirmwareAccess::SetupMode,
+                boot,
+                image,
+            } => {
+                let loader = TargetPaths::loader_file(boot);
+                Ok(context.system.signing_keys_exist(context.target)?
+                    && context.system.loader_config_pinned(&paths.at(boot))?
+                    && context.system.signed(context.target, &loader)?
+                    && context.system.signed(context.target, image)?
+                    && context.system.keys_enrolled(context.target)?)
+            }
+            Step::Secureboot {
+                firmware: FirmwareAccess::Closed,
+                ..
+            } => Ok(true),
             Step::Snapper { .. } => self.marked(context),
             // A lock nobody holds means a package manager was killed in the
             // target, in this step or in a later one that installs packages:
@@ -422,7 +516,7 @@ impl Job for StepJob {
                 self.marked(context)
             }
             Step::Hwdrivers { packages, .. } => Ok(packages.is_empty() || self.marked(context)?),
-            Step::Secureboot | Step::Persist | Step::Browser => Ok(true),
+            Step::Persist | Step::Browser => Ok(true),
         }
     }
 
@@ -591,6 +685,19 @@ impl Job for StepJob {
                 let line = command_line_text(context, &self.step)?.ok_or_else(|| {
                     failure(&self.step, "the swap file to resume from is not there")
                 })?;
+                // A pair that is there stays: a disk key may be bound to it.
+                if !policy_keys_ready(context)? {
+                    context.system.create_policy_keys(
+                        context.target,
+                        TargetPaths::POLICY_PRIVATE_KEY,
+                        TargetPaths::POLICY_PUBLIC_KEY,
+                    )?;
+                }
+                context.system.write(
+                    &paths.image_config(),
+                    TargetPaths::image_config_text().as_bytes(),
+                    0o644,
+                )?;
                 let hooks = format!("HOOKS=({})\n", hooks.join(" "));
                 context
                     .system
@@ -673,8 +780,29 @@ impl Job for StepJob {
                     .install(context.target, repository, packages)?;
                 self.mark(context)
             }
-            Step::Secureboot | Step::Persist | Step::Browser => Ok(()),
+            Step::Secureboot {
+                firmware: FirmwareAccess::SetupMode,
+                boot,
+                image,
+            } => self.set_up_secure_boot(context, boot, image),
+            Step::Secureboot {
+                firmware: FirmwareAccess::Closed,
+                ..
+            }
+            | Step::Persist
+            | Step::Browser => Ok(()),
         }
+    }
+
+    fn note(&self) -> Option<String> {
+        matches!(
+            self.step,
+            Step::Secureboot {
+                firmware: FirmwareAccess::Closed,
+                ..
+            }
+        )
+        .then(|| SECURE_BOOT_HINT.to_owned())
     }
 
     fn cleanup(&self, context: &mut Context<'_>) -> Result<()> {

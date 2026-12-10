@@ -135,6 +135,12 @@ expression: "schema(SchemaName::Errors)"
       "summary": "A file with a passphrase or a password hash named by the answer file is missing or empty"
     },
     {
+      "code": 6,
+      "details": [],
+      "id": "install.secure_boot_foreign_keys",
+      "summary": "Secure Boot is on with keys that are not the machine's own; nothing was written. Turn it off or enter Setup Mode in the firmware setup"
+    },
+    {
       "code": 2,
       "details": [
         {

@@ -8,11 +8,12 @@ platform crate: system paths and tool names live here, not in the steps.
 
 | Part | For |
 |---|---|
-| `Probe`, `Disks`, `Crypt`, `Fs`, `Packages`, `Chroot`, `Files`, `Bootloader` | the traits, one per kind of request |
+| `Probe`, `Disks`, `Crypt`, `Fs`, `Packages`, `Chroot`, `Files`, `Bootloader`, `SecureBoot` | the traits, one per kind of request |
 | `System` | all of them at once: what a step is given |
-| `Real` | the system's own tools: `sfdisk`, `cryptsetup`, `mkfs`, `btrfs`, `mount`, `pacstrap`, `arch-chroot`; what they print and what the kernel's files hold is read by `hwprobe` |
+| `Real` | the system's own tools: `sfdisk`, `cryptsetup`, `mkfs`, `btrfs`, `mount`, `pacstrap`, `arch-chroot`, `limine`, `b2sum`, and in the target `sbctl` and `openssl`; what they print and what the kernel's files hold is read by `hwprobe` |
 | `Fake` | a model of a machine that records each changing call as a transcript line |
 | `Swapfile` | a finished swap file as it lies on the disk: its size and where it starts, which is what the kernel resumes from; a file made again starts elsewhere, on `Fake` too |
+| `FirmwareKeys` | what the firmware says about Secure Boot: Setup Mode, and whether it checked signatures at this start |
 | `TargetPaths` | where things are in the system being installed |
 | `Secret` | a passphrase or hash that never reaches a log, a transcript or debug output |
 
@@ -23,6 +24,26 @@ them, a closed encrypted container hides what is inside. `fail_on` makes one cho
 which is how an interrupted installation is tested. A failed package installation leaves the
 package manager's lock in the target, as a killed one does. `with_hardware` gives the machine a
 processor and display adapters; without it there are none to install packages for.
+
+## Secure Boot
+
+`Probe::firmware_keys` reads the firmware's `SetupMode` and `SecureBoot` variables. `SecureBoot`
+is the machine's own keys (made by `sbctl` in the target, under `/var/lib/sbctl`) and what is
+done with them; `Bootloader::pin_loader_config` writes the checksum of the configuration into
+the boot loader (`limine enroll-config`). The questions are answered from the disk and the
+firmware, not from what a tool prints for people:
+
+| Question | Answered by |
+|---|---|
+| `signed(file)` | the signing certificate is in the certificate table of the EFI program. A program built again has no table; this is not a cryptographic check, the firmware does that |
+| `keys_enrolled` | the firmware's platform key variable holds the certificate of the platform key in the target |
+| `loader_config_pinned` | the loader holds the checksum of the configuration that lies beside it now |
+
+No method returns or logs key material: the keys are written by the tools into files, and only
+certificates and the public key are ever read. On `Fake`, building the kernel image
+(`mkinitcpio` in the target) puts a new, unsigned image where the preset says; signing marks a
+file with the keys it was signed with; enrolling needs Setup Mode and ends it, as on a real
+machine. `with_firmware_keys` sets what the firmware reports.
 
 ## Check
 

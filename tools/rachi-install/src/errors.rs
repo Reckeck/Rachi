@@ -36,6 +36,13 @@ pub const FIRMWARE_UNSUPPORTED: ErrorSpec = ErrorSpec {
     details: &[],
 };
 
+pub const SECURE_BOOT_FOREIGN_KEYS: ErrorSpec = ErrorSpec {
+    id: "install.secure_boot_foreign_keys",
+    code: ExitCode::Unsupported,
+    summary: "Secure Boot is on with keys that are not the machine's own; nothing was written. Turn it off or enter Setup Mode in the firmware setup",
+    details: &[],
+};
+
 pub const SECRET_MISSING: ErrorSpec = ErrorSpec {
     id: "install.secret_missing",
     code: ExitCode::InvalidInput,
@@ -97,6 +104,7 @@ pub fn catalog() -> ErrorCatalog {
         CONFIRMATION_REQUIRED,
         PLAN_REFUSED,
         FIRMWARE_UNSUPPORTED,
+        SECURE_BOOT_FOREIGN_KEYS,
         SECRET_MISSING,
         STATE_MISSING,
         STATE_MISMATCH,

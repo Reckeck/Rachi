@@ -5,11 +5,21 @@ use hwprobe::Hardware;
 use crate::paths::TargetPaths;
 use crate::secret::Secret;
 use crate::traits::{
-    BlockInfo, Bootloader, Chroot, Crypt, Disks, Files, FirmwareKind, Fs, LuksParams, Mount,
-    Packages, Probe, Result, Swapfile, SysError,
+    BlockInfo, Bootloader, Chroot, Crypt, Disks, Files, FirmwareKeys, FirmwareKind, Fs, LuksParams,
+    Mount, Packages, Probe, Result, SecureBoot, Swapfile, SysError,
 };
 
-const LOADER_FILE: &str = "EFI/BOOT/BOOTX64.EFI";
+const LOADER_FILE: &str = TargetPaths::LOADER_FILE;
+const FRESH_LOADER: &str = "loader";
+const SIGNING_CERTIFICATE: &str = "var/lib/sbctl/keys/db/db.pem";
+const SIGNED_BY: &str = "\nsigned by ";
+const IMAGE_BUILDER: &str = "mkinitcpio";
+const IMAGE_PRESET: &str = "etc/mkinitcpio.d/linux.preset";
+const IMAGE_SETTING: &str = "default_uki=";
+/// What stands in for key material: the fake machine has none.
+const PRIVATE_KEY_STAND_IN: &[u8] = b"not a key";
+const PUBLIC_KEY_STAND_IN: &[u8] =
+    b"-----BEGIN PUBLIC KEY-----\nnot a key\n-----END PUBLIC KEY-----\n";
 const SWAP_OFFSET: u64 = 533_760;
 const SWAP_MARK: &str = "swap";
 /// What a swap file is before it is finished: space without a signature.
@@ -56,6 +66,9 @@ type ChrootHook = fn(&mut Fake, &str, &[&str]) -> Result<String>;
 /// the transcript; calls that only look are not.
 pub struct Fake {
     firmware: FirmwareKind,
+    firmware_keys: FirmwareKeys,
+    /// The signing keys whose platform key the firmware holds.
+    platform_key: Option<String>,
     memory: u64,
     hardware: Hardware,
     disks: BTreeMap<String, FakeDisk>,
@@ -90,6 +103,8 @@ impl Fake {
     pub fn new(firmware: FirmwareKind, memory: u64) -> Self {
         Self {
             firmware,
+            firmware_keys: FirmwareKeys::default(),
+            platform_key: None,
             memory,
             hardware: Hardware::default(),
             disks: BTreeMap::new(),
@@ -113,6 +128,18 @@ impl Fake {
     pub fn with_hardware(mut self, hardware: Hardware) -> Self {
         self.hardware = hardware;
         self
+    }
+
+    /// The Secure Boot state the firmware reports. Keys it holds from the
+    /// start are somebody else's.
+    pub fn with_firmware_keys(mut self, keys: FirmwareKeys) -> Self {
+        self.set_firmware_keys(keys);
+        self
+    }
+
+    pub fn set_firmware_keys(&mut self, keys: FirmwareKeys) {
+        self.firmware_keys = keys;
+        self.platform_key = (!keys.setup_mode).then(|| "a vendor's".to_owned());
     }
 
     /// Every change made so far, in order.
@@ -227,6 +254,49 @@ impl Fake {
             .filter(|entry| entry.storage == self.storage_of(path))
     }
 
+    /// Which signing keys the system at `root` holds.
+    fn signing_keys(&self, root: &str) -> Option<String> {
+        let certificate = TargetPaths::new(root).at(SIGNING_CERTIFICATE);
+        self.entry(&certificate)
+            .map(|entry| String::from_utf8_lossy(&entry.content).into_owned())
+    }
+
+    fn signature(&self, root: &str) -> Option<String> {
+        self.signing_keys(root)
+            .map(|keys| format!("{SIGNED_BY}{keys}"))
+    }
+
+    /// What the loader carries once it is bound to the configuration beside it.
+    fn pinned_loader(&self, boot: &str) -> Option<String> {
+        let config = self.entry(&format!("{boot}/limine.conf"))?;
+        Some(format!(
+            "{FRESH_LOADER} for {}",
+            String::from_utf8_lossy(&config.content)
+        ))
+    }
+
+    /// A new kernel image where the preset of the system at `root` wants
+    /// it: another file than before, without a signature.
+    fn build_image(&mut self, root: &str) {
+        let paths = TargetPaths::new(root);
+        let Some(preset) = self.entry(&paths.at(IMAGE_PRESET)) else {
+            return;
+        };
+        let preset = String::from_utf8_lossy(&preset.content).into_owned();
+        let Some(image) = preset
+            .lines()
+            .find_map(|line| line.strip_prefix(IMAGE_SETTING))
+        else {
+            return;
+        };
+        let content = self.next_id("image");
+        self.put(
+            &paths.at(image.trim_matches('"')),
+            content.as_bytes(),
+            false,
+        );
+    }
+
     fn put(&mut self, path: &str, content: &[u8], link: bool) {
         let storage = self.storage_of(path);
         self.files.insert(
@@ -243,6 +313,10 @@ impl Fake {
 impl Probe for Fake {
     fn firmware(&mut self) -> Result<FirmwareKind> {
         Ok(self.firmware)
+    }
+
+    fn firmware_keys(&mut self) -> Result<FirmwareKeys> {
+        Ok(self.firmware_keys)
     }
 
     fn memory_bytes(&mut self) -> Result<u64> {
@@ -544,6 +618,9 @@ impl Packages for Fake {
 impl Chroot for Fake {
     fn run_in(&mut self, root: &str, argv: &[&str], _stdin: Option<&Secret>) -> Result<String> {
         self.record(format!("chroot {root}: {}", argv.join(" ")))?;
+        if argv.first() == Some(&IMAGE_BUILDER) {
+            self.build_image(root);
+        }
         match self.chroot_hook {
             Some(hook) => hook(self, root, argv),
             None => Ok(String::new()),
@@ -585,12 +662,114 @@ impl Files for Fake {
 impl Bootloader for Fake {
     fn install_uefi(&mut self, boot: &str) -> Result<()> {
         self.record(format!("bootloader {boot}"))?;
-        self.put(&format!("{boot}/{LOADER_FILE}"), b"loader", false);
+        self.put(
+            &format!("{boot}/{LOADER_FILE}"),
+            FRESH_LOADER.as_bytes(),
+            false,
+        );
         Ok(())
     }
 
     fn uefi_installed(&mut self, boot: &str) -> Result<bool> {
         Ok(self.entry(&format!("{boot}/{LOADER_FILE}")).is_some())
+    }
+
+    fn pin_loader_config(&mut self, boot: &str) -> Result<()> {
+        let operation = format!("loader-config-checksum {boot}");
+        let loader = format!("{boot}/{LOADER_FILE}");
+        let (Some(pinned), Some(_)) = (self.pinned_loader(boot), self.entry(&loader)) else {
+            return Err(SysError::new(
+                operation,
+                "no boot loader or no configuration",
+            ));
+        };
+        self.record(operation)?;
+        self.put(&loader, pinned.as_bytes(), false);
+        Ok(())
+    }
+
+    fn loader_config_pinned(&mut self, boot: &str) -> Result<bool> {
+        let Some(pinned) = self.pinned_loader(boot) else {
+            return Ok(false);
+        };
+        Ok(self
+            .entry(&format!("{boot}/{LOADER_FILE}"))
+            .is_some_and(|loader| loader.content.starts_with(pinned.as_bytes())))
+    }
+}
+
+impl SecureBoot for Fake {
+    fn signing_keys_exist(&mut self, root: &str) -> Result<bool> {
+        Ok(self.signing_keys(root).is_some())
+    }
+
+    fn create_signing_keys(&mut self, root: &str) -> Result<()> {
+        self.record(format!("signing-keys {root}"))?;
+        if self.signing_keys(root).is_none() {
+            let keys = self.next_id("keys");
+            self.put(
+                &TargetPaths::new(root).at(SIGNING_CERTIFICATE),
+                keys.as_bytes(),
+                false,
+            );
+        }
+        Ok(())
+    }
+
+    fn sign(&mut self, root: &str, file: &str) -> Result<()> {
+        let operation = format!("sign {root}: {file}");
+        let path = TargetPaths::new(root).at(file);
+        let (Some(signature), Some(entry)) = (self.signature(root), self.entry(&path)) else {
+            return Err(SysError::new(operation, "no signing keys or no such file"));
+        };
+        let mut content = entry.content.clone();
+        self.record(operation)?;
+        if !content.ends_with(signature.as_bytes()) {
+            content.extend_from_slice(signature.as_bytes());
+            self.put(&path, &content, false);
+        }
+        Ok(())
+    }
+
+    fn signed(&mut self, root: &str, file: &str) -> Result<bool> {
+        let Some(signature) = self.signature(root) else {
+            return Ok(false);
+        };
+        Ok(self
+            .entry(&TargetPaths::new(root).at(file))
+            .is_some_and(|entry| entry.content.ends_with(signature.as_bytes())))
+    }
+
+    fn enroll_keys(&mut self, root: &str) -> Result<()> {
+        let operation = format!("enroll-keys {root}");
+        let Some(keys) = self.signing_keys(root) else {
+            return Err(SysError::new(operation, "no signing keys"));
+        };
+        if !self.firmware_keys.setup_mode {
+            return Err(SysError::new(
+                operation,
+                "the firmware is not in Setup Mode",
+            ));
+        }
+        self.record(operation)?;
+        // Signatures are checked from the next start on.
+        self.firmware_keys.setup_mode = false;
+        self.platform_key = Some(keys);
+        Ok(())
+    }
+
+    fn keys_enrolled(&mut self, root: &str) -> Result<bool> {
+        let keys = self.signing_keys(root);
+        Ok(keys.is_some() && keys == self.platform_key)
+    }
+
+    fn create_policy_keys(&mut self, root: &str, private: &str, public: &str) -> Result<()> {
+        let paths = TargetPaths::new(root);
+        self.put(&paths.at(private), b"", false);
+        self.record(format!("policy-keys {root}: {private} {public}"))?;
+        self.put(&paths.at(private), PRIVATE_KEY_STAND_IN, false);
+        self.put(&paths.at(public), PUBLIC_KEY_STAND_IN, false);
+        Ok(())
     }
 }
 

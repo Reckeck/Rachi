@@ -68,7 +68,18 @@ pub struct Swapfile {
     pub resume_offset: u64,
 }
 
+/// What the firmware says about its Secure Boot keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FirmwareKeys {
+    /// No platform key: the firmware takes whatever keys it is given.
+    pub setup_mode: bool,
+    /// The firmware started this system checking signatures.
+    pub secure_boot: bool,
+}
+
 pub trait Probe {
+    /// The Secure Boot state; all off on firmware that has none.
+    fn firmware_keys(&mut self) -> Result<FirmwareKeys>;
     fn firmware(&mut self) -> Result<FirmwareKind>;
     fn memory_bytes(&mut self) -> Result<u64>;
     fn is_rotational(&mut self, disk: &str) -> Result<bool>;
@@ -151,9 +162,43 @@ pub trait Bootloader {
     /// Puts the boot loader's own files on the boot partition mounted at `boot`.
     fn install_uefi(&mut self, boot: &str) -> Result<()>;
     fn uefi_installed(&mut self, boot: &str) -> Result<bool>;
+    /// Writes the checksum of the configuration that lies at `boot` into
+    /// the boot loader there. The loader then refuses any other
+    /// configuration, and a signature it carried is no longer valid.
+    fn pin_loader_config(&mut self, boot: &str) -> Result<()>;
+    /// Whether the boot loader at `boot` carries the checksum of the
+    /// configuration that lies beside it now.
+    fn loader_config_pinned(&mut self, boot: &str) -> Result<bool>;
+}
+
+/// The machine's own Secure Boot keys, kept in the system mounted at `root`,
+/// and the signatures made with them. `file` is a path inside that system.
+pub trait SecureBoot {
+    fn signing_keys_exist(&mut self, root: &str) -> Result<bool>;
+    /// Makes the keys that are missing; keys that exist stay as they are.
+    fn create_signing_keys(&mut self, root: &str) -> Result<()>;
+    fn sign(&mut self, root: &str, file: &str) -> Result<()>;
+    /// Whether the EFI program at `file` carries a signature of these keys.
+    fn signed(&mut self, root: &str, file: &str) -> Result<bool>;
+    /// Gives the keys to the firmware, with the vendor keys option ROMs and
+    /// other systems are signed with. The firmware takes them in Setup Mode
+    /// only, and checks signatures from the next start on.
+    fn enroll_keys(&mut self, root: &str) -> Result<()>;
+    /// Whether the firmware's platform key is the one of these keys.
+    fn keys_enrolled(&mut self, root: &str) -> Result<bool>;
+    /// Makes the key pair the measurements of a kernel image are signed
+    /// with, at these paths inside the system; the private key is readable
+    /// by root only. The public key is written last.
+    fn create_policy_keys(&mut self, root: &str, private: &str, public: &str) -> Result<()>;
 }
 
 /// Everything at once: what a step of the installation gets.
-pub trait System: Probe + Disks + Crypt + Fs + Packages + Chroot + Files + Bootloader {}
+pub trait System:
+    Probe + Disks + Crypt + Fs + Packages + Chroot + Files + Bootloader + SecureBoot
+{
+}
 
-impl<T: Probe + Disks + Crypt + Fs + Packages + Chroot + Files + Bootloader> System for T {}
+impl<T: Probe + Disks + Crypt + Fs + Packages + Chroot + Files + Bootloader + SecureBoot> System
+    for T
+{
+}

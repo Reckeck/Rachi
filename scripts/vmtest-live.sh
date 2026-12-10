@@ -20,6 +20,8 @@ mkdir -p "$screenshots"
 ovmf_dir="${VMTEST_OVMF_DIR:-/usr/share/edk2/x64}"
 export VMTEST_ISO="$iso" VMTEST_SCREENSHOT_DIR="$screenshots"
 export VMTEST_OVMF_CODE="$ovmf_dir/OVMF_CODE.4m.fd" VMTEST_OVMF_VARS="$ovmf_dir/OVMF_VARS.4m.fd"
+# The Secure Boot build; with the empty variable store it starts in Setup Mode.
+export VMTEST_OVMF_SECBOOT_CODE="$ovmf_dir/OVMF_CODE.secboot.4m.fd"
 if [ -n "${VMTEST_INSTALLER-}" ]; then
     cargo build -q --release -p rachi-install
     export VMTEST_INSTALLER="${CARGO_TARGET_DIR:-target}/release/rachi-install"

@@ -1,0 +1,14 @@
+---
+source: crates/install-plan/src/plan.rs
+expression: touched
+---
+[
+  {
+    "id": "secureboot",
+    "params": {
+      "firmware": "closed",
+      "boot": "efi",
+      "image": "/efi/EFI/Linux/rachios.efi"
+    }
+  }
+]

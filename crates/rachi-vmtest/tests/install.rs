@@ -412,6 +412,119 @@ fn install_hibernate_resume() {
     power_off(&mut scenario, agent);
 }
 
+/// A firmware variable that is one byte, as the system reads it.
+fn firmware_flag(agent: &mut Agent, name: &str) -> String {
+    ask(
+        agent,
+        &format!(
+            "od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/{name}-8be4df61-93ca-11d2-aa0d-00e098032b8c | xargs"
+        ),
+    )
+}
+
+/// No TPM here either: binding the disk key to it is for the first start
+/// of the installed system, not for the installer.
+#[test]
+#[ignore = "needs a test image, QEMU and a Secure Boot build of OVMF: the iso workflow runs it"]
+fn install_secure_boot() {
+    let code = required_path("VMTEST_OVMF_SECBOOT_CODE");
+    // The empty variable store of a Secure Boot build means Setup Mode.
+    let (mut scenario, mut live) = live_machine_of("secureboot", |spec| {
+        spec.qemu.firmware_code = code;
+        spec.qemu.secure_boot = true;
+    });
+    assert_eq!(firmware_flag(&mut live, "SetupMode"), "1");
+    assert_eq!(firmware_flag(&mut live, "SecureBoot"), "0");
+
+    let (code, report) = shell(
+        &mut live,
+        &install_command(scenario.vm.as_ref()),
+        INSTALL_LIMIT,
+    );
+    println!("{report}");
+    assert_eq!(code, Some(0), "the installation failed");
+    let step = report
+        .lines()
+        .find(|line| line.split_whitespace().nth(1) == Some("secureboot"))
+        .expect("a line for step secureboot");
+    assert!(
+        step.starts_with("done"),
+        "Secure Boot was not set up: {step}"
+    );
+    assert!(
+        !report.contains("Note: Secure Boot"),
+        "a note about a skipped Secure Boot"
+    );
+    // The keys are in, and nothing is checked before the next start.
+    assert_eq!(firmware_flag(&mut live, "SetupMode"), "0");
+    // No private key went into the report or the log.
+    let leaked = ask(
+        &mut live,
+        "grep -c 'PRIVATE KEY' /var/log/rachi-install.jsonl; true",
+    );
+    assert_eq!(leaked, "0", "key material in the installer's log");
+    assert!(!report.contains("PRIVATE KEY"));
+
+    plant_agent(&mut live);
+    reboot_to_prompt(&mut scenario, live);
+    enter(scenario.vm.as_mut(), PASSPHRASE);
+    let mut agent = agent_of(scenario.vm.as_mut(), "the installed system");
+
+    assert_eq!(firmware_flag(&mut agent, "SecureBoot"), "1");
+    assert_eq!(firmware_flag(&mut agent, "SetupMode"), "0");
+    // The image carries the signed measurements a disk key can be bound to,
+    // and the key they were signed with stays with root.
+    let sections = ask(&mut agent, "objdump -h /efi/EFI/Linux/rachios.efi");
+    for section in [".pcrsig", ".pcrpkey", ".cmdline"] {
+        assert!(sections.contains(section), "no {section} in the image");
+    }
+    assert_eq!(
+        ask(
+            &mut agent,
+            "stat -c '%a %U' /etc/systemd/tpm2-pcr-private-key.pem"
+        ),
+        "600 root"
+    );
+    ask(&mut agent, "test -s /etc/systemd/tpm2-pcr-public-key.pem");
+    let exposed = ask(
+        &mut agent,
+        "find /var/lib/sbctl/keys -name '*.key' -perm /077",
+    );
+    assert!(
+        exposed.is_empty(),
+        "signing keys others can read:\n{exposed}"
+    );
+    let log = ask(
+        &mut agent,
+        "grep -c 'PRIVATE KEY' /var/log/rachi-install.jsonl; true",
+    );
+    assert_eq!(log, "0", "key material in the log kept with the system");
+    // The signing tool knows both files, so its hooks sign what replaces them.
+    let known = ask(&mut agent, "sbctl list-files");
+    for file in ["/efi/EFI/BOOT/BOOTX64.EFI", "/efi/EFI/Linux/rachios.efi"] {
+        assert!(known.contains(file), "{file} is not in the signing list");
+    }
+    let failed = ask(&mut agent, "systemctl --failed --no-legend");
+    assert!(failed.is_empty(), "failed units:\n{failed}");
+
+    // An image that was changed after it was signed does not start.
+    ask(
+        &mut agent,
+        "printf tampered | dd of=/efi/EFI/Linux/rachios.efi bs=1 seek=4096 conv=notrunc status=none; sync",
+    );
+    power_off(&mut scenario, agent);
+    let vm = scenario.vm.as_mut();
+    vm.start().expect("the machine starts from its disk");
+    sleep(Duration::from_secs(45));
+    let console = vm.console();
+    assert!(
+        !console.contains(PROMPT),
+        "a tampered image was started:\n{}",
+        console_tail(vm)
+    );
+    vm.power_off().expect("the machine is switched off");
+}
+
 #[test]
 #[ignore = "needs a test image, QEMU and OVMF: the iso workflow runs it"]
 fn install_luks() {

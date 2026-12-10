@@ -10,7 +10,7 @@ guest what happened; `tools/rachi-vm` is the same interface as a command.
 |---|---|
 | `Machine` | the interface: `start`, `power_off`, `wait_off`, `eject_image`, `agent`, `console`, `screenshot`, `press`, `type_text`, `snapshot`, `restore`, `delete`, `plan` |
 | `machine(hypervisor, spec)` | the factory: the one place that knows which adapters exist |
-| `MachineSpec` | the machine, described once for every hypervisor: UEFI, one disk, a drive, memory, CPUs |
+| `MachineSpec` | the machine, described once for every hypervisor: UEFI, one disk, a drive, memory, CPUs; `QemuHost::secure_boot` says the firmware code is a Secure Boot build (QEMU only) |
 | `qemu_machine::QemuMachine` | adapter: a QEMU process driven over QMP, found again through its socket |
 | `virtualbox::VirtualBoxMachine` | adapter: `VBoxManage` commands, behind the `Tool` trait so tests record them; the agent's channel is the second serial port, a socket `agent.sock` in the machine's folder |
 | `keys` | key names shared by both, and their scancodes |
@@ -28,6 +28,7 @@ A new hypervisor is a new adapter and one more arm in the factory; scenarios do 
 | `tests/live.rs` | the live image boots to a niri session with a picture on the screen |
 | `tests/install.rs` `install_erase_uefi` | the installer puts a system on an empty disk from the test answers; it boots from the disk to a niri session, on the planned subvolumes, with no failed unit |
 | `tests/install.rs` `install_hibernate_resume` | the swap file is as large as the memory and in use, the kernel was told to resume from where it starts; the machine hibernates, and after the passphrase it is the same boot with a process from before and the same session; on a machine without the 3D card (see Notes) |
+| `tests/install.rs` `install_secure_boot` | on a Secure Boot build of OVMF in Setup Mode (`VMTEST_OVMF_SECBOOT_CODE`) the installer enrols the machine's keys; the installed system starts with Secure Boot on, its image carries the signed measurements, and an image changed after signing is not started |
 | `tests/install.rs` `install_luks` | nothing but the boot partition is readable on the disk; a wrong passphrase does not open it, the right one does |
 | `tests/install.rs` `install_resume_after_failure` | the package manager is killed in the middle of a package (after `VMTEST_KILL_AFTER` recorded ones, 30 by default); `--resume` finishes without partitioning or formatting again, and the system boots with every package whole |
 

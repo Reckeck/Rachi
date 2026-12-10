@@ -60,6 +60,9 @@ pub struct MachineConfig {
     pub window: bool,
     /// Keep the UEFI variable store between starts instead of resetting it.
     pub keep_uefi_vars: bool,
+    /// The firmware is a Secure Boot build: its variable store is writable
+    /// in system management mode only, as such a build demands.
+    pub secure_boot: bool,
     /// Holds the sockets, logs and the UEFI variable store.
     pub work_dir: PathBuf,
     pub qemu_binary: PathBuf,
@@ -84,6 +87,7 @@ impl MachineConfig {
             disk: None,
             window: false,
             keep_uefi_vars: false,
+            secure_boot: false,
             work_dir: work_dir.into(),
             qemu_binary: PathBuf::from("qemu-system-x86_64"),
             qmp_connect_timeout: Duration::from_secs(30),
@@ -113,7 +117,8 @@ impl MachineConfig {
             Accel::Kvm => ("kvm", "host"),
             Accel::Tcg => ("tcg", "max"),
         };
-        push(&["-machine", &format!("q35,accel={accel}")]);
+        let smm = if self.secure_boot { ",smm=on" } else { "" };
+        push(&["-machine", &format!("q35,accel={accel}{smm}")]);
         push(&["-cpu", cpu]);
         push(&["-m", &self.memory_mb.to_string()]);
         push(&["-smp", &self.cpus.to_string()]);
@@ -180,6 +185,9 @@ impl MachineConfig {
                 "-drive",
                 &format!("if=pflash,format=raw,file={}", escape(&self.uefi_vars())),
             ]);
+            if self.secure_boot {
+                push(&["-global", "driver=cfi.pflash01,property=secure,value=on"]);
+            }
         }
         match &self.boot {
             Boot::Kernel {
@@ -285,6 +293,28 @@ mod tests {
         let arguments = text(&config);
         assert_eq!(arguments[5], "4096");
         assert_eq!(arguments[7], "4");
+    }
+
+    #[test]
+    fn a_secure_boot_build_gets_its_variable_store_protected() {
+        let mut config = cdrom_config();
+        config.firmware = Firmware::Uefi {
+            code: "fw/OVMF_CODE.secboot.fd".into(),
+            vars_template: "fw/OVMF_VARS.fd".into(),
+        };
+        let plain = text(&config);
+        assert!(!plain.iter().any(|argument| argument.contains("smm")));
+        assert!(!plain.iter().any(|argument| argument.contains("pflash01")));
+
+        config.secure_boot = true;
+        let arguments = text(&config);
+        assert_eq!(arguments[1], "q35,accel=kvm,smm=on");
+        let protection = arguments
+            .iter()
+            .position(|argument| argument == "driver=cfi.pflash01,property=secure,value=on")
+            .unwrap();
+        assert_eq!(arguments[protection - 1], "-global");
+        assert!(arguments[protection - 2].ends_with("OVMF_VARS.fd"));
     }
 
     #[test]

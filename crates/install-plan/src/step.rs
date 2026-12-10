@@ -54,6 +54,19 @@ pub struct PlannedUser {
     pub admin: bool,
 }
 
+/// What the firmware let the installation do about Secure Boot when the
+/// plan was made. Decided once: enrolling keys changes what the firmware
+/// reports, and a resumed installation must not read that as a reason to skip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum FirmwareAccess {
+    /// The firmware was in Setup Mode: it takes the machine's own keys.
+    SetupMode,
+    /// The firmware holds a platform key and checks no signatures: nothing
+    /// can be enrolled, and nothing is.
+    Closed,
+}
+
 /// One step with everything it needs to know. The step names are the ones of
 /// the installer's `exec` list. A step whose work belongs to a later
 /// milestone is in the list and does nothing.
@@ -152,7 +165,16 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resume_from: Option<String>,
     },
-    Secureboot,
+    /// The machine's own keys, the signatures on what it boots, and the
+    /// keys given to the firmware last. The disk key is not bound to the
+    /// TPM here: that is for the first start under Secure Boot.
+    Secureboot {
+        firmware: FirmwareAccess,
+        /// Where the boot file system is mounted, relative to the root.
+        boot: String,
+        /// The unified kernel image, as a path inside the installed system.
+        image: String,
+    },
     Snapper {
         /// The name of the snapshot configuration.
         config: String,
@@ -193,7 +215,7 @@ impl Step {
             Self::Bootloader { .. } => "bootloader",
             Self::Swapfile { .. } => "swapfile",
             Self::Initramfs { .. } => "initramfs",
-            Self::Secureboot => "secureboot",
+            Self::Secureboot { .. } => "secureboot",
             Self::Snapper { .. } => "snapper",
             Self::Persist => "persist",
             Self::Browser => "browser",

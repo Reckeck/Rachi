@@ -29,6 +29,17 @@ those only some hardware gets (microcode, graphics drivers). The live medium's p
 is built from that list. `schema <errors|answers|install|state>` prints the schema of the error ids, the answer file,
 the output and the state file.
 
+## Secure Boot
+
+| Firmware when the installation starts | What happens |
+|---|---|
+| Setup Mode | the machine gets its own keys, the boot loader and the kernel image are signed, the keys are enrolled last; Secure Boot is on from the next start |
+| a platform key, Secure Boot off | installed without Secure Boot; the step is reported as skipped, and the report ends with a note on how to reach Setup Mode (`notes` in the JSON output) |
+| Secure Boot on under keys of others | refused with `install.secure_boot_foreign_keys` before anything is written: the installed system would not be allowed to start |
+
+The disk key is not bound to the TPM by the installer. The private keys stay in files of the
+installed system that only root reads; they are in no output, log or state file.
+
 ## Resuming
 
 The configuration and the plan are saved before the first step, in the live session's runtime

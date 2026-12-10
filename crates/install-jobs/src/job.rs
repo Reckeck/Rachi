@@ -38,6 +38,12 @@ pub trait Job {
 
     fn run(&self, context: &mut Context<'_>) -> Result<()>;
 
+    /// What the user has to be told once the installation is over, when the
+    /// step left something for them to do.
+    fn note(&self) -> Option<String> {
+        None
+    }
+
     /// Releases what the step holds: mounts, open containers. What it wrote
     /// to the disk stays. Called after a failure and after a finished
     /// installation, also for steps that never ran, so it must be harmless

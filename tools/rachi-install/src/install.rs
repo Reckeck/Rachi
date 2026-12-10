@@ -7,7 +7,9 @@ use install_engine::{EngineError, Event, run as walk};
 use install_jobs::{Context, Job, Secrets, jobs};
 use install_model::{InstallConfig, IssueKind, Modules, validate};
 use install_plan::{Facts, InstallPlan, PlanError, plan};
-use install_sys::{Fake, FakeDisk, FirmwareKind, LivePaths, Secret, SysError, System};
+use install_sys::{
+    Fake, FakeDisk, FirmwareKeys, FirmwareKind, LivePaths, Secret, SysError, System,
+};
 use rachi_agent::{AgentError, Report, ids};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -48,6 +50,8 @@ pub struct InstallOutput {
     /// True when nothing was written: the steps ran against a model of the machine.
     pub dry_run: bool,
     pub steps: Vec<StepReport>,
+    /// What is left for the user to do, said by the steps that left it.
+    pub notes: Vec<String>,
     /// With `--dry-run`: every changing call the installation would make.
     pub transcript: Vec<String>,
 }
@@ -139,6 +143,7 @@ fn load_secrets(system: &mut dyn System, config: &InstallConfig) -> Result<Secre
 
 struct Machine {
     firmware: FirmwareKind,
+    firmware_keys: FirmwareKeys,
     facts: Facts,
 }
 
@@ -150,22 +155,32 @@ fn probe(
 ) -> Result<Machine, AgentError> {
     let disk = &config.disk.target;
     let firmware = system.firmware().map_err(probe_failed)?;
+    let firmware_keys = system.firmware_keys().map_err(probe_failed)?;
     let facts = Facts {
         disk_bytes: system.disk_size(disk).map_err(probe_failed)?,
         rotational: system.is_rotational(disk).map_err(probe_failed)?,
         memory_bytes: system.memory_bytes().map_err(probe_failed)?,
         uefi: firmware == FirmwareKind::Uefi,
+        setup_mode: firmware_keys.setup_mode,
+        secure_boot: firmware_keys.secure_boot,
         repository: repository.to_owned(),
         kernel_args: kernel_args.to_vec(),
         hardware: system.hardware().map_err(probe_failed)?,
     };
-    Ok(Machine { firmware, facts })
+    Ok(Machine {
+        firmware,
+        firmware_keys,
+        facts,
+    })
 }
 
 fn make_plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, AgentError> {
     plan(config, facts).map_err(|error| match error {
         PlanError::BiosNotAvailable => {
             AgentError::new(errors::FIRMWARE_UNSUPPORTED, error.to_string())
+        }
+        PlanError::SecureBootForeignKeys => {
+            AgentError::new(errors::SECURE_BOOT_FOREIGN_KEYS, error.to_string())
         }
         PlanError::FirmwareMismatch { .. } | PlanError::Layout(_) => {
             AgentError::new(errors::PLAN_REFUSED, error.to_string())
@@ -316,6 +331,10 @@ fn render(output: &InstallOutput) -> String {
             output.disk
         ));
     }
+    for note in &output.notes {
+        lines.push(String::new());
+        lines.push(format!("Note: {note}"));
+    }
     lines.join("\n")
 }
 
@@ -367,9 +386,11 @@ pub fn run(
     let disk = state.config.disk.target.clone();
     let secrets = load_secrets(system, &state.config)?;
     let steps = jobs(&state.plan);
+    let notes: Vec<String> = steps.iter().filter_map(|step| step.note()).collect();
 
     if request.dry_run {
         let mut model = Fake::new(machine.firmware, machine.facts.memory_bytes)
+            .with_firmware_keys(machine.firmware_keys)
             .with_disk(&disk, FakeDisk::new(machine.facts.disk_bytes));
         let reports = carry_out(
             &steps,
@@ -383,6 +404,7 @@ pub fn run(
             disk,
             dry_run: true,
             steps: reports,
+            notes,
             transcript: model.transcript().to_vec(),
         };
         let text = render(&output);
@@ -407,6 +429,7 @@ pub fn run(
         disk,
         dry_run: false,
         steps: reports,
+        notes,
         transcript: Vec::new(),
     };
     let text = render(&output);
@@ -444,9 +467,15 @@ password_hash_file = "/tmp/user-hash"
 admin = true
 "#;
 
+    const SETUP_MODE: FirmwareKeys = FirmwareKeys {
+        setup_mode: true,
+        secure_boot: false,
+    };
+
     fn machine_with(answers: &str) -> Fake {
-        let mut fake =
-            Fake::new(FirmwareKind::Uefi, 8 * GIB).with_disk(DISK, FakeDisk::new(64 * GIB));
+        let mut fake = Fake::new(FirmwareKind::Uefi, 8 * GIB)
+            .with_firmware_keys(SETUP_MODE)
+            .with_disk(DISK, FakeDisk::new(64 * GIB));
         fake.write(ANSWERS_FILE, answers.as_bytes(), 0o600).unwrap();
         fake.write("/tmp/luks", b"correct horse\n", 0o600).unwrap();
         fake.write("/tmp/user-hash", b"$y$j9T$fake$hash\n", 0o600)
@@ -763,6 +792,92 @@ admin = true
         assert_eq!(error.id(), "install.secret_missing");
         assert_eq!(error.details()["file"], "/tmp/luks");
         assert!(fake.transcript().is_empty());
+    }
+
+    #[test]
+    fn secure_boot_under_keys_of_others_is_refused_before_the_disk_is_touched() {
+        let mut fake = machine();
+        fake.set_firmware_keys(FirmwareKeys {
+            setup_mode: false,
+            secure_boot: true,
+        });
+        for dry_run in [false, true] {
+            let asked = Request {
+                yes: true,
+                dry_run,
+                ..request()
+            };
+            let error = go(&asked, &mut fake).0.unwrap_err();
+            assert_eq!(error.id(), "install.secure_boot_foreign_keys");
+            assert_eq!(error.code(), ExitCode::Unsupported);
+            assert!(error.message().contains("Setup Mode"));
+            assert!(error.missing_details().is_empty());
+            assert!(fake.transcript().is_empty());
+        }
+    }
+
+    #[test]
+    fn firmware_outside_setup_mode_is_installed_on_with_a_note_about_secure_boot() {
+        let mut fake = machine();
+        fake.set_firmware_keys(FirmwareKeys::default());
+        for dry_run in [true, false] {
+            let asked = Request {
+                yes: true,
+                dry_run,
+                ..request()
+            };
+            let report = go(&asked, &mut fake).0.unwrap();
+            let step = report
+                .data
+                .steps
+                .iter()
+                .find(|step| step.id == "secureboot")
+                .expect("the step is reported");
+            assert_eq!(step.outcome, Outcome::Skipped);
+            assert!(step.what.contains("not in Setup Mode"), "{}", step.what);
+            assert_eq!(report.data.notes.len(), 1);
+            assert!(report.text.contains("Note: Secure Boot was not set up"));
+            assert!(report.text.contains("skip  secureboot"));
+            assert!(
+                !report
+                    .data
+                    .transcript
+                    .iter()
+                    .chain(fake.transcript())
+                    .any(|line| line.starts_with("enroll-keys") || line.starts_with("sign"))
+            );
+        }
+    }
+
+    #[test]
+    fn resuming_after_the_keys_were_enrolled_goes_on_instead_of_skipping_or_refusing() {
+        let mut fake = machine();
+        fake.fail_on("write /mnt/etc/snapper/configs/root ");
+        let asked = Request {
+            yes: true,
+            ..request()
+        };
+        let (result, log) = go(&asked, &mut fake);
+        assert_eq!(result.unwrap_err().details()["step"], "snapper");
+        assert_eq!(count(&fake, "enroll-keys "), 1);
+        assert!(!log.contains("not a key"));
+
+        fake.clear_transcript();
+        let resume = Request {
+            resume: true,
+            yes: true,
+            answers: None,
+            ..request()
+        };
+        let report = go(&resume, &mut fake).0.unwrap();
+        assert!(report.data.notes.is_empty());
+        assert!(
+            report
+                .text
+                .contains("skip  secureboot  create the machine's")
+        );
+        assert_eq!(count(&fake, "enroll-keys "), 0);
+        assert_eq!(count(&fake, "signing-keys "), 0);
     }
 
     #[test]

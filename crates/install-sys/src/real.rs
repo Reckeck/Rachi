@@ -10,13 +10,15 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use hwprobe::{Hardware, PciDevice};
 
 use crate::paths::TargetPaths;
 use crate::secret::Secret;
 use crate::traits::{
-    BlockInfo, Bootloader, Chroot, Crypt, Disks, Files, FirmwareKind, Fs, LuksParams, Mount,
-    Packages, Probe, Result, Swapfile, SysError,
+    BlockInfo, Bootloader, Chroot, Crypt, Disks, Files, FirmwareKeys, FirmwareKind, Fs, LuksParams,
+    Mount, Packages, Probe, Result, SecureBoot, Swapfile, SysError,
 };
 
 const EFI_FIRMWARE_MARK: &str = "/sys/firmware/efi";
@@ -26,7 +28,19 @@ const PCI_BUS: &str = "/sys/bus/pci/devices";
 const MOUNT_TABLE: &str = "/proc/self/mountinfo";
 const MAPPER_DIR: &str = "/dev/mapper";
 const LOADER_SOURCE: &str = "/usr/share/limine/BOOTX64.EFI";
-const LOADER_FILE: &str = "EFI/BOOT/BOOTX64.EFI";
+const LOADER_FILE: &str = TargetPaths::LOADER_FILE;
+const LOADER_CONFIG: &str = "limine.conf";
+/// The firmware's own variables, each a file: four bytes of attributes, then the value.
+const FIRMWARE_VARIABLES: &str = "/sys/firmware/efi/efivars";
+const GLOBAL_VARIABLE: &str = "8be4df61-93ca-11d2-aa0d-00e098032b8c";
+const VARIABLE_ATTRIBUTE_BYTES: usize = 4;
+/// Where the signing tool keeps the machine's keys, inside the system.
+const SIGNING_KEYS: &str = "var/lib/sbctl/keys";
+const KEY_KINDS: &[&str] = &["PK", "KEK", "db"];
+const PLATFORM_KEY: &str = "PK";
+const SIGNATURE_KEY: &str = "db";
+/// The lengths of a blake2b checksum in hexadecimal digits.
+const CHECKSUM_DIGITS: usize = 128;
 const SCRATCH_DIR: &str = "/run/rachi-install";
 const OFFLINE_REPOSITORY: &str = "rachi-offline";
 /// The last bytes of a swap area's first page, written when it is finished.
@@ -178,7 +192,114 @@ fn parse_partitions(listing: &str) -> Vec<String> {
         .collect()
 }
 
+fn firmware_variable(name: &str) -> PathBuf {
+    Path::new(FIRMWARE_VARIABLES).join(format!("{name}-{GLOBAL_VARIABLE}"))
+}
+
+/// The value of a firmware variable; `None` when the firmware has none.
+fn firmware_value(name: &str) -> Result<Option<Vec<u8>>> {
+    let path = firmware_variable(name);
+    match fs::read(&path) {
+        Ok(content) => Ok(Some(
+            content
+                .get(VARIABLE_ATTRIBUTE_BYTES..)
+                .unwrap_or_default()
+                .to_vec(),
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(io_failure("read", &path.to_string_lossy())(error)),
+    }
+}
+
+/// Whether a firmware variable that is a single byte is set to one.
+fn firmware_flag(name: &str) -> Result<bool> {
+    Ok(firmware_value(name)?.is_some_and(|value| value.first() == Some(&1)))
+}
+
+/// The certificate in a PEM file as the bytes that are signed and stored:
+/// what firmware variables and signatures carry of it.
+fn certificate_bytes(pem: &str) -> Option<Vec<u8>> {
+    let body: String = pem
+        .lines()
+        .skip_while(|line| !line.starts_with("-----BEGIN CERTIFICATE"))
+        .skip(1)
+        .take_while(|line| !line.starts_with("-----END"))
+        .collect();
+    let bytes = STANDARD.decode(body.trim()).ok()?;
+    (!bytes.is_empty()).then_some(bytes)
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty()
+        && haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
+}
+
+fn number_at<const BYTES: usize>(program: &[u8], offset: usize) -> Option<usize> {
+    let bytes: [u8; BYTES] = program.get(offset..offset + BYTES)?.try_into().ok()?;
+    let mut wide = [0_u8; 8];
+    wide[..BYTES].copy_from_slice(&bytes);
+    usize::try_from(u64::from_le_bytes(wide)).ok()
+}
+
+/// The signatures an EFI program carries: its certificate table, which
+/// lies outside of what a signature covers. Empty for an unsigned program,
+/// `None` for a file that is not such a program.
+fn signature_table(program: &[u8]) -> Option<&[u8]> {
+    const HEADER_POINTER: usize = 0x3c;
+    const OPTIONAL_HEADER: usize = 24;
+    const SECURITY_ENTRY: usize = 4;
+    const ENTRY_BYTES: usize = 8;
+    let header = number_at::<4>(program, HEADER_POINTER)?;
+    if program.get(header..header + 4)? != b"PE\0\0" {
+        return None;
+    }
+    let optional = header + OPTIONAL_HEADER;
+    let directories = optional
+        + match number_at::<2>(program, optional)? {
+            0x20b => 112,
+            0x10b => 96,
+            _ => return None,
+        };
+    let entry = directories + SECURITY_ENTRY * ENTRY_BYTES;
+    let start = number_at::<4>(program, entry)?;
+    let length = number_at::<4>(program, entry + 4)?;
+    program.get(start..start.checked_add(length)?)
+}
+
+fn certificate_of(root: &str, kind: &str) -> Result<Option<Vec<u8>>> {
+    let path = TargetPaths::new(root).at(&format!("{SIGNING_KEYS}/{kind}/{kind}.pem"));
+    match fs::read_to_string(&path) {
+        Ok(pem) => Ok(certificate_bytes(&pem)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(io_failure("read", &path)(error)),
+    }
+}
+
+/// The checksum of the configuration the boot loader at `boot` is given,
+/// the way the loader's own tool wants it.
+fn loader_config_checksum(boot: &str) -> Result<String> {
+    let config = format!("{boot}/{LOADER_CONFIG}");
+    let printed = tool("b2sum", &[&config], None)?;
+    let checksum = printed.split_whitespace().next().unwrap_or_default();
+    if checksum.len() != CHECKSUM_DIGITS {
+        return Err(failure(
+            &format!("b2sum {config}"),
+            format!("`{}` is not a checksum", printed.trim()),
+        ));
+    }
+    Ok(checksum.to_owned())
+}
+
 impl Probe for Real {
+    fn firmware_keys(&mut self) -> Result<FirmwareKeys> {
+        Ok(FirmwareKeys {
+            setup_mode: firmware_flag("SetupMode")?,
+            secure_boot: firmware_flag("SecureBoot")?,
+        })
+    }
+
     fn firmware(&mut self) -> Result<FirmwareKind> {
         Ok(if Path::new(EFI_FIRMWARE_MARK).exists() {
             FirmwareKind::Uefi
@@ -589,6 +710,85 @@ impl Bootloader for Real {
     fn uefi_installed(&mut self, boot: &str) -> Result<bool> {
         Ok(Path::new(&format!("{boot}/{LOADER_FILE}")).exists())
     }
+
+    fn pin_loader_config(&mut self, boot: &str) -> Result<()> {
+        let checksum = loader_config_checksum(boot)?;
+        let loader = format!("{boot}/{LOADER_FILE}");
+        tool("limine", &["enroll-config", &loader, &checksum], None).map(drop)
+    }
+
+    fn loader_config_pinned(&mut self, boot: &str) -> Result<bool> {
+        let loader = format!("{boot}/{LOADER_FILE}");
+        if !Path::new(&loader).exists() || !Path::new(&format!("{boot}/{LOADER_CONFIG}")).exists() {
+            return Ok(false);
+        }
+        let checksum = loader_config_checksum(boot)?;
+        let program = fs::read(&loader).map_err(io_failure("read", &loader))?;
+        Ok(contains(&program, checksum.as_bytes()))
+    }
+}
+
+impl SecureBoot for Real {
+    fn signing_keys_exist(&mut self, root: &str) -> Result<bool> {
+        let paths = TargetPaths::new(root);
+        Ok(KEY_KINDS.iter().all(|kind| {
+            ["pem", "key"].iter().all(|part| {
+                Path::new(&paths.at(&format!("{SIGNING_KEYS}/{kind}/{kind}.{part}"))).exists()
+            })
+        }))
+    }
+
+    fn create_signing_keys(&mut self, root: &str) -> Result<()> {
+        self.run_in(root, &["sbctl", "create-keys"], None).map(drop)
+    }
+
+    fn sign(&mut self, root: &str, file: &str) -> Result<()> {
+        // Saved in the tool's list, so that its own hooks sign the file
+        // again after it is replaced on the installed system.
+        self.run_in(root, &["sbctl", "sign", "--save", file], None)
+            .map(drop)
+    }
+
+    fn signed(&mut self, root: &str, file: &str) -> Result<bool> {
+        let Some(certificate) = certificate_of(root, SIGNATURE_KEY)? else {
+            return Ok(false);
+        };
+        let path = TargetPaths::new(root).at(file);
+        let program = match fs::read(&path) {
+            Ok(program) => program,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(io_failure("read", &path)(error)),
+        };
+        Ok(signature_table(&program).is_some_and(|table| contains(table, &certificate)))
+    }
+
+    fn enroll_keys(&mut self, root: &str) -> Result<()> {
+        self.run_in(root, &["sbctl", "enroll-keys", "--microsoft"], None)
+            .map(drop)
+    }
+
+    fn keys_enrolled(&mut self, root: &str) -> Result<bool> {
+        let Some(certificate) = certificate_of(root, PLATFORM_KEY)? else {
+            return Ok(false);
+        };
+        Ok(firmware_value(PLATFORM_KEY)?.is_some_and(|held| contains(&held, &certificate)))
+    }
+
+    fn create_policy_keys(&mut self, root: &str, private: &str, public: &str) -> Result<()> {
+        // The file is there with its mode before the key is written into it.
+        self.run_in(
+            root,
+            &["install", "--mode", "600", "/dev/null", private],
+            None,
+        )?;
+        self.run_in(root, &["openssl", "genrsa", "-out", private, "2048"], None)?;
+        self.run_in(
+            root,
+            &["openssl", "rsa", "-in", private, "-pubout", "-out", public],
+            None,
+        )
+        .map(drop)
+    }
 }
 
 #[cfg(test)]
@@ -723,6 +923,59 @@ mod tests {
             foreign_mount(&leftover).map(|found| found.target.as_str()),
             Some("/mnt/sys/firmware/efi/efivars")
         );
+    }
+
+    /// An EFI program of the 64-bit kind with `table` as its certificate table.
+    fn program_with(table: &[u8]) -> Vec<u8> {
+        const HEADER: usize = 0x80;
+        const BODY: usize = 0x200;
+        let mut program = vec![0_u8; BODY];
+        program[0x3c..0x40].copy_from_slice(&(HEADER as u32).to_le_bytes());
+        program[HEADER..HEADER + 4].copy_from_slice(b"PE\0\0");
+        let optional = HEADER + 24;
+        program[optional..optional + 2].copy_from_slice(&0x20b_u16.to_le_bytes());
+        if !table.is_empty() {
+            let entry = optional + 112 + 4 * 8;
+            program[entry..entry + 4].copy_from_slice(&(BODY as u32).to_le_bytes());
+            program[entry + 4..entry + 8].copy_from_slice(&(table.len() as u32).to_le_bytes());
+            program.extend_from_slice(table);
+        }
+        program
+    }
+
+    #[test]
+    fn a_signature_is_looked_for_in_the_certificate_table_only() {
+        let certificate = b"the certificate";
+        let unsigned = program_with(b"");
+        assert_eq!(signature_table(&unsigned), Some(&b""[..]));
+
+        let signed = program_with(b"..the certificate..");
+        assert!(contains(signature_table(&signed).unwrap(), certificate));
+        let foreign = program_with(b"..another certificate..");
+        assert!(!contains(signature_table(&foreign).unwrap(), certificate));
+
+        // The same bytes in the program itself are not a signature.
+        let mut mentions = program_with(b"");
+        mentions.extend_from_slice(certificate);
+        assert!(!contains(signature_table(&mentions).unwrap(), certificate));
+
+        assert_eq!(signature_table(b"not a program"), None);
+        let mut cut_short = program_with(b"signature");
+        cut_short.truncate(cut_short.len() - 4);
+        assert_eq!(signature_table(&cut_short), None);
+        assert!(!contains(b"anything", b""));
+    }
+
+    #[test]
+    fn a_certificate_is_read_from_its_text_form() {
+        let pem =
+            "-----BEGIN CERTIFICATE-----\ndGhlIGNlcnRp\nZmljYXRl\n-----END CERTIFICATE-----\n";
+        assert_eq!(
+            certificate_bytes(pem).as_deref(),
+            Some(&b"the certificate"[..])
+        );
+        assert_eq!(certificate_bytes("-----BEGIN CERTIFICATE-----\n"), None);
+        assert_eq!(certificate_bytes(""), None);
     }
 
     #[test]

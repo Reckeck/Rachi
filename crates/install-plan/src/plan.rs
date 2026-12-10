@@ -4,7 +4,9 @@ use hwprobe::Hardware;
 use install_model::{Firmware, InstallConfig, LayoutError, erase_layout};
 
 use crate::hardware::{hardware_packages, initramfs_hooks};
-use crate::step::{FstabEntry, FstabSource, InstallPlan, Luks, MountSpec, PlannedUser, Step};
+use crate::step::{
+    FirmwareAccess, FstabEntry, FstabSource, InstallPlan, Luks, MountSpec, PlannedUser, Step,
+};
 
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
@@ -98,6 +100,9 @@ const BASE_PACKAGES: &[&str] = &[
     "polkit",
     "networkmanager",
     "limine",
+    "sbctl",
+    "systemd-ukify",
+    "openssl",
 ];
 
 /// The stand-ins of the session, the same ones as on the live medium.
@@ -129,6 +134,10 @@ pub struct Facts {
     /// The memory the system sees; hibernation writes all of it to the disk.
     pub memory_bytes: u64,
     pub uefi: bool,
+    /// The firmware has no platform key and takes the keys it is given.
+    pub setup_mode: bool,
+    /// The firmware started the live system checking signatures.
+    pub secure_boot: bool,
     /// Where the live medium keeps its package repository.
     pub repository: String,
     /// Extra kernel arguments, such as a serial console on a test machine.
@@ -146,6 +155,9 @@ pub enum PlanError {
     },
     /// BIOS installations come with a later milestone.
     BiosNotAvailable,
+    /// Secure Boot is on with keys that are not this machine's own: what
+    /// the installation puts on the disk carries no signature they accept.
+    SecureBootForeignKeys,
     Layout(LayoutError),
 }
 
@@ -161,6 +173,12 @@ impl fmt::Display for PlanError {
             Self::BiosNotAvailable => {
                 formatter.write_str("installing on BIOS firmware is not available in this version")
             }
+            Self::SecureBootForeignKeys => formatter.write_str(
+                "Secure Boot is on with keys that are not this machine's own, and the installed \
+                 system would not be allowed to start. In the firmware setup, either turn Secure \
+                 Boot off, or delete the Secure Boot keys to enter Setup Mode and let the \
+                 installation enrol its own",
+            ),
             Self::Layout(error) => error.fmt(formatter),
         }
     }
@@ -215,6 +233,12 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
         (Firmware::Bios | Firmware::Auto, false) => return Err(PlanError::BiosNotAvailable),
         (Firmware::Uefi | Firmware::Auto, true) => {}
     }
+
+    let firmware = match (facts.setup_mode, facts.secure_boot) {
+        (true, _) => FirmwareAccess::SetupMode,
+        (false, false) => FirmwareAccess::Closed,
+        (false, true) => return Err(PlanError::SecureBootForeignKeys),
+    };
 
     let user_data = config.sizes.user_data_gib.unwrap_or(DEFAULT_USER_DATA_GIB) * GIB;
     let swap = swapfile_bytes(facts.memory_bytes);
@@ -378,7 +402,11 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
             image: format!("/{BOOT_TARGET}/{IMAGE}"),
             resume_from: Some(swapfile),
         },
-        Step::Secureboot,
+        Step::Secureboot {
+            firmware,
+            boot: BOOT_TARGET.to_owned(),
+            image: format!("/{BOOT_TARGET}/{IMAGE}"),
+        },
         Step::Snapper {
             config: ROOT_SNAPSHOTS.to_owned(),
             settings: ROOT_SNAPSHOT_SETTINGS.to_owned(),
@@ -435,6 +463,8 @@ admin = true
             rotational: false,
             memory_bytes: 8 * GIB,
             uefi: true,
+            setup_mode: true,
+            secure_boot: false,
             repository: "/live/repo".to_owned(),
             kernel_args: Vec::new(),
             hardware: Hardware::default(),
@@ -687,6 +717,59 @@ admin = true
             plan(&config(), &small),
             Err(PlanError::Layout(LayoutError::DiskTooSmall { .. }))
         ));
+    }
+
+    #[test]
+    fn firmware_that_holds_its_keys_gets_no_secure_boot_and_the_plan_says_so() {
+        let closed = Facts {
+            setup_mode: false,
+            ..facts()
+        };
+        let planned = plan(&config(), &closed).unwrap();
+        let touched: Vec<&Step> = planned
+            .jobs
+            .iter()
+            .filter(|step| matches!(step, Step::Secureboot { .. }))
+            .collect();
+        insta::assert_json_snapshot!(touched);
+        // Everything else is the plan of a machine in Setup Mode.
+        let open = plan(&config(), &facts()).unwrap();
+        let others = |plan: &InstallPlan| -> Vec<Step> {
+            plan.jobs
+                .iter()
+                .filter(|step| !matches!(step, Step::Secureboot { .. }))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(others(&planned), others(&open));
+    }
+
+    #[test]
+    fn secure_boot_under_keys_of_others_is_refused() {
+        let vendor = Facts {
+            setup_mode: false,
+            secure_boot: true,
+            ..facts()
+        };
+        assert_eq!(
+            plan(&config(), &vendor),
+            Err(PlanError::SecureBootForeignKeys)
+        );
+        // Setup Mode wins: the keys can be replaced, whatever was checked at this start.
+        let open = Facts {
+            setup_mode: true,
+            secure_boot: true,
+            ..facts()
+        };
+        assert!(plan(&config(), &open).is_ok());
+    }
+
+    #[test]
+    fn the_tools_that_sign_what_the_machine_boots_are_installed() {
+        let offered = target_packages(&["niri".to_owned()]);
+        for package in ["sbctl", "systemd-ukify", "openssl"] {
+            assert!(offered.iter().any(|name| name == package), "no {package}");
+        }
     }
 
     #[test]

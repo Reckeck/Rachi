@@ -94,6 +94,7 @@ impl QemuMachine {
         config.disk = Some(self.disk());
         config.window = self.spec.window;
         config.keep_uefi_vars = true;
+        config.secure_boot = self.spec.qemu.secure_boot;
         config.firmware = Firmware::Uefi {
             code: self.spec.qemu.firmware_code.clone(),
             vars_template: self.spec.qemu.firmware_vars.clone(),

@@ -100,6 +100,37 @@ impl TargetPaths {
         )
     }
 
+    /// The boot loader's program on the boot file system, relative to where
+    /// that is mounted: the one place the firmware looks without being told.
+    pub const LOADER_FILE: &str = "EFI/BOOT/BOOTX64.EFI";
+
+    /// The boot loader's program as a path inside the installed system.
+    pub fn loader_file(boot: &str) -> String {
+        format!("/{}/{}", boot.trim_matches('/'), Self::LOADER_FILE)
+    }
+
+    /// Where systemd looks for the key pair a kernel image's measurements
+    /// are signed with, as paths inside the installed system. The private
+    /// key is for root only and never leaves the machine.
+    pub const POLICY_PRIVATE_KEY: &str = "/etc/systemd/tpm2-pcr-private-key.pem";
+    pub const POLICY_PUBLIC_KEY: &str = "/etc/systemd/tpm2-pcr-public-key.pem";
+
+    /// What the tool that assembles the kernel image is told besides the
+    /// preset.
+    pub fn image_config(&self) -> String {
+        self.at("etc/kernel/uki.conf")
+    }
+
+    /// Makes every image carry the signed measurements a disk key can be
+    /// bound to, so that a new kernel needs no new binding.
+    pub fn image_config_text() -> String {
+        format!(
+            "[PCRSignature:rachios]\nPCRPrivateKey={}\nPCRPublicKey={}\n",
+            Self::POLICY_PRIVATE_KEY,
+            Self::POLICY_PUBLIC_KEY
+        )
+    }
+
     /// The settings of the snapshot configuration `name`.
     pub fn snapshot_config(&self, name: &str) -> String {
         self.at(&format!("etc/snapper/configs/{name}"))
@@ -203,5 +234,6 @@ mod tests {
             TargetPaths::zone_link_target("Europe/Moscow"),
             "/usr/share/zoneinfo/Europe/Moscow"
         );
+        assert_eq!(TargetPaths::loader_file("efi"), "/efi/EFI/BOOT/BOOTX64.EFI");
     }
 }

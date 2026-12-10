@@ -423,6 +423,7 @@ dependencies = [
 name = "install-sys"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "hwprobe",
  "tempfile",
 ]
