@@ -1,0 +1,7 @@
+processor	: 0
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model name	: Example Processor
+
+processor	: 1
+vendor_id	: AuthenticAMD

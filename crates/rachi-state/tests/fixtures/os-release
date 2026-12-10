@@ -1,0 +1,7 @@
+NAME="RachiOS"
+PRETTY_NAME="RachiOS"
+ID=rachios
+ID_LIKE=arch
+BUILD_ID=2026.12.0
+ANSI_COLOR="38;2;23;147;209"
+HOME_URL="https://example.org/"

@@ -1,0 +1,357 @@
+---
+source: crates/rachi-state/tests/collect.rs
+expression: "rachi_state::schema()"
+---
+{
+  "$defs": {
+    "CpuVendor": {
+      "enum": [
+        "intel",
+        "amd"
+      ],
+      "type": "string"
+    },
+    "FailedUnit": {
+      "properties": {
+        "active": {
+          "type": "string"
+        },
+        "load": {
+          "type": "string"
+        },
+        "sub": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "unit",
+        "load",
+        "active",
+        "sub"
+      ],
+      "type": "object"
+    },
+    "Firmware": {
+      "enum": [
+        "uefi",
+        "bios"
+      ],
+      "type": "string"
+    },
+    "GpuVendor": {
+      "enum": [
+        "intel",
+        "amd",
+        "nvidia"
+      ],
+      "type": "string"
+    },
+    "Hardware": {
+      "properties": {
+        "cpu_vendor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CpuVendor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`null` for a processor whose maker ships no microcode package."
+        },
+        "firmware": {
+          "$ref": "#/$defs/Firmware"
+        },
+        "gpu_vendors": {
+          "description": "Makers of the display adapters, each once; `null` when the devices\ncould not be listed.",
+          "items": {
+            "$ref": "#/$defs/GpuVendor"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "memory_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "firmware"
+      ],
+      "type": "object"
+    },
+    "Install": {
+      "description": "What the install record says about the shape of the system. The host name,\nthe users, the target device and the paths of secret files are in the\nrecord and are not repeated here.",
+      "properties": {
+        "encrypted": {
+          "type": "boolean"
+        },
+        "firmware": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fs": {
+          "description": "Id of the `fs` module the root was made with.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fs_inner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keymap": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "locale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "description": "`disk`, `usb-full` or `usb-persist`.",
+          "type": "string"
+        },
+        "scenario": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schema": {
+          "description": "The schema of the record itself.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sets": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "wm": {
+          "description": "Ids of the installed `wm` modules.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema",
+        "mode",
+        "encrypted",
+        "wm",
+        "sets",
+        "keymap"
+      ],
+      "type": "object"
+    },
+    "OsRelease": {
+      "properties": {
+        "build_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Root": {
+      "description": "The file system mounted as the root, and what forbids changing it.",
+      "properties": {
+        "fstype": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "read_only": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "reboot_pending": {
+          "description": "The root was rolled back and the reboot that completes it is pending.",
+          "type": "boolean"
+        },
+        "snapshot_boot": {
+          "description": "The system is booted from a snapshot: changes are refused (exit code 5).",
+          "type": "boolean"
+        },
+        "subvolume": {
+          "description": "The subvolume mounted as the root, without the leading slash: `@` on\nan installed system, the path of a snapshot when booted from one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "snapshot_boot",
+        "reboot_pending"
+      ],
+      "type": "object"
+    },
+    "Unavailable": {
+      "properties": {
+        "part": {
+          "description": "The field of this document that is empty, in dotted form.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why, in the words of the system; not localised.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "part",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "Units": {
+      "properties": {
+        "failed": {
+          "description": "Units of the system manager in the failed state, sorted by name.",
+          "items": {
+            "$ref": "#/$defs/FailedUnit"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "failed"
+      ],
+      "type": "object"
+    },
+    "Versions": {
+      "properties": {
+        "kernel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "os": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OsRelease"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rachi": {
+          "description": "The version of the rachi tools that took this snapshot.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rachi"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "hardware": {
+      "$ref": "#/$defs/Hardware"
+    },
+    "install": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Install"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "How the machine was installed; `null` when RachiOS's installer left no\nrecord here."
+    },
+    "root": {
+      "$ref": "#/$defs/Root"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "unavailable": {
+      "description": "The parts that could not be learned, each with the reason.",
+      "items": {
+        "$ref": "#/$defs/Unavailable"
+      },
+      "type": "array"
+    },
+    "units": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Units"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`null` when the service manager could not be asked."
+    },
+    "versions": {
+      "$ref": "#/$defs/Versions"
+    }
+  },
+  "required": [
+    "schema",
+    "versions",
+    "hardware",
+    "root",
+    "unavailable"
+  ],
+  "title": "SystemState",
+  "type": "object"
+}
