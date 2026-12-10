@@ -47,9 +47,11 @@ fi
 echo "$branch@$remote: $(short_of "$published") -> $(short_of "$target")"
 jj log --no-graph -r "$published..$target" -T 'commit_id.short(12) ++ " " ++ description.first_line() ++ "\n"'
 
-step "secret scan of the outgoing diff"
+step "secret scan of what goes out"
 command -v gitleaks >/dev/null || { echo "gitleaks is missing: run 'mise install'" >&2; exit 1; }
 jj diff --from "$base" --to @ --git | gitleaks stdin --no-banner --redact
+# Every commit is published, also one whose content a later one takes back.
+gitleaks git --no-banner --redact --log-opts="$published..$target"
 
 step "format and lints"
 cargo fmt --all --check
