@@ -192,6 +192,14 @@ impl Host for CutHost {
         self.reading(|host| host.exists(path))
     }
 
+    fn list(&mut self, path: &Path) -> rachi_host::Result<Option<Vec<String>>> {
+        self.reading(|host| host.list(path))
+    }
+
+    fn lock(&mut self, path: &Path) -> rachi_host::Result<Option<rachi_host::FileLock>> {
+        self.reading(|host| host.lock(path))
+    }
+
     fn write_atomic(&mut self, path: &Path, content: &[u8], mode: u32) -> rachi_host::Result<()> {
         self.changing(|host| host.write_atomic(path, content, mode))
     }
@@ -339,10 +347,18 @@ fn power_is_cut_at_every_changing_call(make: fn() -> (Machine, SnapshotId)) {
         machine
             .reboot()
             .unwrap_or_else(|reason| panic!("{context}: the machine starts: {reason}"));
+        let quiet = machine.host().transcript().len();
+        assert_eq!(
+            machine.btrfs().unsettled().unwrap(),
+            machine.subvolumes().contains(&NEXT.to_owned()),
+            "{context}: a rollback half done is told"
+        );
+        assert_eq!(machine.host().transcript().len(), quiet, "{context}");
         let settled = machine
             .btrfs()
             .settle()
             .unwrap_or_else(|error| panic!("{context}: settling works: {error:?}"));
+        assert!(!machine.btrfs().unsettled().unwrap(), "{context}");
         for identity in &kept {
             assert!(
                 identities(&machine).contains(identity),
@@ -787,4 +803,32 @@ fn settle_never_deletes_the_root_that_runs_whatever_its_name_and_marks() {
         "{settled:?}"
     );
     let _ = id;
+}
+
+#[test]
+fn a_rollback_half_done_is_told_without_changing_anything() {
+    let (machine, id) = scenario();
+    assert!(!machine.btrfs().unsettled().unwrap());
+    let calls = changing_calls(scenario);
+    let exchange = calls
+        .iter()
+        .position(|line| line.starts_with("exchange:"))
+        .unwrap();
+
+    interrupted_rollback(&machine, &id, exchange + 2, true);
+    assert_eq!(machine.subvolumes(), ["@", NEXT]);
+    let quiet = machine.host().transcript().len();
+    assert!(machine.btrfs().unsettled().unwrap());
+    machine.host().set_effective_uid(1000);
+    assert!(
+        machine.btrfs().unsettled().unwrap(),
+        "the running root under the side name is seen without root"
+    );
+    machine.host().set_effective_uid(0);
+    assert_eq!(machine.host().transcript().len(), quiet);
+
+    assert_eq!(machine.btrfs().settle().unwrap(), Settled::Finished);
+    assert!(!machine.btrfs().unsettled().unwrap());
+    machine.reboot().unwrap();
+    assert!(!machine.btrfs().unsettled().unwrap());
 }

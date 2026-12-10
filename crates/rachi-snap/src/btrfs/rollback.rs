@@ -728,6 +728,23 @@ impl<H: Host> Btrfs<H> {
         self.write_record(self.paths.root(), &record)
     }
 
+    /// Whether `settle` has something to complete or discard. Only reads.
+    /// Without root the subvolumes cannot be listed: then only a running
+    /// root that still has the side name is seen.
+    pub(super) fn rollback_unsettled(&self) -> Result<bool> {
+        let running = self.running_root()?;
+        if running.file_system != "btrfs" {
+            return Ok(false);
+        }
+        if running.subvolume == NEXT_SUBVOLUME {
+            return Ok(true);
+        }
+        if self.host.borrow().effective_uid() != 0 {
+            return Ok(false);
+        }
+        self.pending()
+    }
+
     pub(super) fn settle_rollback(&self) -> Result<Settled> {
         self.require_root("settling an interrupted rollback")?;
         self.unmount_leftovers()?;

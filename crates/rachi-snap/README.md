@@ -116,6 +116,10 @@ the modules directory a rollback copied — exactly the directory the record of 
 names, and only when it is one directory under `usr/lib/modules` and not that of the running
 kernel — and clears the field.
 
+`unsettled` answers whether `settle` has something to do, reading only (`findmnt`, `btrfs
+subvolume list`). Without root the subvolumes cannot be listed, so only a running root that
+still has the name `@.next` is seen.
+
 `rollback.json` (`RollbackRecord`): `schema`, `id`, `snapshot`, `previous`, `backup`, `image`,
 `created`, `modules_copy`. `Btrfs::last_rollback()` reads the one of the running root.
 

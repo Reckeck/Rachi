@@ -268,6 +268,10 @@ impl<H: Host> SnapshotFs for Btrfs<H> {
     fn settle(&self) -> Result<Settled> {
         self.settle_rollback()
     }
+
+    fn unsettled(&self) -> Result<bool> {
+        self.rollback_unsettled()
+    }
 }
 
 #[cfg(test)]
