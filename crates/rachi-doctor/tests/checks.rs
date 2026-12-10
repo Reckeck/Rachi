@@ -3,10 +3,19 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 
-use rachi_doctor::checks::{RootSpace, Units};
+use rachi_doctor::checks::{
+    Journal, RootRollback, RootSpace, SnapshotConfig, SnapshotSpace, SystemFlags, Transaction,
+    Units,
+};
 use rachi_doctor::{Check, CheckError, Context, Finding, Fix, Severity, run};
 use rachi_host::{FakeHost, Output};
 use rachi_paths::SystemPaths;
+use rachi_snap::caps::CapSet;
+use rachi_snap::{
+    Change, ConfigId, MemSnapshotFs, Meta, MountPoint, RollbackOutcome, Settled, SnapKind,
+    Snapshot, SnapshotFs, SnapshotId, Usage,
+};
+use rachi_tx::{NoChecks, Transactions, Who};
 
 const GIB: u64 = 1 << 30;
 
@@ -16,8 +25,9 @@ fn paths() -> SystemPaths {
 
 fn findings_of(check: &dyn Check, host: &FakeHost) -> Vec<Finding> {
     let system = paths();
+    let fs = MemSnapshotFs::new();
     let mut host = host.clone();
-    let mut context = Context::new(&mut host, &system);
+    let mut context = Context::new(&mut host, &system, &fs);
     check.run(&mut context).expect("the check ran")
 }
 
@@ -106,8 +116,9 @@ fn a_check_that_cannot_run_is_a_warning_of_its_own() {
         .with_reply("systemctl", Output::failed(1, "no bus\n"))
         .with_reply("df ", Output::ok("nonsense\n"));
     let system = paths();
+    let fs = MemSnapshotFs::new();
     let mut handle = host.clone();
-    let mut context = Context::new(&mut handle, &system);
+    let mut context = Context::new(&mut handle, &system, &fs);
     let checks: Vec<Box<dyn Check>> = vec![Box::new(Units), Box::new(RootSpace)];
     let report = run(&checks, &mut context, false);
 
@@ -125,14 +136,11 @@ fn a_check_that_cannot_run_is_a_warning_of_its_own() {
 
 #[test]
 fn the_default_checks_on_a_healthy_system_find_nothing_and_change_nothing() {
-    let host = with_units("[]");
-    host.reply(
-        "df ",
-        Output::ok(format!("1B-blocks Avail\n{} {}\n", 100 * GIB, 60 * GIB)),
-    );
+    let host = healthy_host();
     let system = paths();
+    let fs = MemSnapshotFs::new();
     let mut handle = host.clone();
-    let mut context = Context::new(&mut handle, &system);
+    let mut context = Context::new(&mut handle, &system, &fs);
     let report = run(&rachi_doctor::checks::all(), &mut context, true);
 
     assert_eq!(report.findings, []);
@@ -191,8 +199,9 @@ impl Check for Leftover {
 
 fn report_of(check: Leftover, fix: bool) -> rachi_doctor::DoctorReport {
     let system = paths();
+    let fs = MemSnapshotFs::new();
     let mut host = FakeHost::new();
-    let mut context = Context::new(&mut host, &system);
+    let mut context = Context::new(&mut host, &system, &fs);
     let checks: Vec<Box<dyn Check>> = vec![Box::new(check)];
     run(&checks, &mut context, fix)
 }
@@ -255,8 +264,9 @@ fn findings_are_ordered_by_severity_and_counted() {
         }
     }
     let system = paths();
+    let fs = MemSnapshotFs::new();
     let mut host = FakeHost::new();
-    let mut context = Context::new(&mut host, &system);
+    let mut context = Context::new(&mut host, &system, &fs);
     let checks: Vec<Box<dyn Check>> = vec![Box::new(Mixed)];
     let report = run(&checks, &mut context, false);
     let ids: Vec<&str> = report.findings.iter().map(|finding| finding.id).collect();
@@ -289,8 +299,9 @@ fn only_information_is_not_a_problem() {
         }
     }
     let system = paths();
+    let fs = MemSnapshotFs::new();
     let mut host = FakeHost::new();
-    let mut context = Context::new(&mut host, &system);
+    let mut context = Context::new(&mut host, &system, &fs);
     let checks: Vec<Box<dyn Check>> = vec![Box::new(Note)];
     assert!(!run(&checks, &mut context, false).has_problems());
 }
@@ -326,4 +337,376 @@ fn finding_schema() {
 #[test]
 fn doctor_report_schema() {
     insta::assert_json_snapshot!(rachi_doctor::schema());
+}
+
+struct Stubborn;
+
+impl Check for Stubborn {
+    fn id(&self) -> &'static str {
+        "stubborn"
+    }
+
+    fn run(&self, _context: &mut Context) -> Result<Vec<Finding>, CheckError> {
+        Ok(vec![Finding {
+            id: "example.stubborn",
+            severity: Severity::Warning,
+            evidence: "still here".to_owned(),
+            fix: Some(Fix {
+                hint: "Try again".to_owned(),
+                command: None,
+                auto: true,
+            }),
+        }])
+    }
+
+    fn fix(&self, _context: &mut Context, _finding: &Finding) -> Result<(), CheckError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_finding_that_is_still_there_after_its_repair_is_not_listed_as_fixed() {
+    let system = paths();
+    let fs = MemSnapshotFs::new();
+    let mut host = FakeHost::new();
+    let mut context = Context::new(&mut host, &system, &fs);
+    let checks: Vec<Box<dyn Check>> = vec![Box::new(Stubborn)];
+    let report = run(&checks, &mut context, true);
+
+    assert_eq!(report.fixed, []);
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(report.findings[0].id, "example.stubborn");
+    assert!(report.has_problems());
+}
+
+fn healthy_host() -> FakeHost {
+    let host = with_units("[]");
+    host.reply(
+        "df ",
+        Output::ok(format!("1B-blocks Avail\n{} {}\n", 100 * GIB, 60 * GIB)),
+    );
+    host.reply("journalctl", Output::ok(""));
+    host
+}
+
+struct System {
+    fs: MemSnapshotFs,
+    host: FakeHost,
+    paths: SystemPaths,
+}
+
+impl System {
+    fn new() -> Self {
+        Self {
+            fs: MemSnapshotFs::new(),
+            host: healthy_host(),
+            paths: paths(),
+        }
+    }
+
+    fn tx(&self) -> Transactions<'_, FakeHost> {
+        Transactions::new(&self.fs, self.host.clone(), &self.paths)
+    }
+
+    fn look(&self, check: &dyn Check) -> Vec<Finding> {
+        let mut host = self.host.clone();
+        let mut context = Context::new(&mut host, &self.paths, &self.fs);
+        check.run(&mut context).expect("the check ran")
+    }
+
+    fn doctor(&self, fix: bool) -> rachi_doctor::DoctorReport {
+        let mut host = self.host.clone();
+        let mut context = Context::new(&mut host, &self.paths, &self.fs);
+        run(&rachi_doctor::checks::all(), &mut context, fix)
+    }
+
+    fn changes(&self) -> (Vec<String>, Vec<String>) {
+        (self.host.transcript(), self.fs.transcript())
+    }
+}
+
+fn only(findings: Vec<Finding>) -> Finding {
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    findings.into_iter().next().unwrap()
+}
+
+#[test]
+fn an_open_transaction_of_this_boot_is_no_finding() {
+    let system = System::new();
+    system.tx().begin(Who::User, "", false).unwrap();
+    assert_eq!(system.look(&Transaction), []);
+}
+
+#[test]
+fn a_transaction_left_open_by_another_boot_is_critical_and_not_repaired_for_the_user() {
+    let system = System::new();
+    let opened = system.tx().begin(Who::Agent, "", false).unwrap();
+    system.host.set_boot_id("boot-0002");
+    let before = system.changes();
+
+    let report = system.doctor(true);
+    let finding = only(report.findings);
+    assert_eq!(finding.id, "tx.open_stale");
+    assert_eq!(finding.severity, Severity::Critical);
+    assert!(finding.evidence.contains(opened.id.as_str()));
+    assert!(finding.evidence.contains("agent"));
+    assert!(!finding.fix.unwrap().auto);
+    assert_eq!(report.fixed, []);
+    assert_eq!(system.changes(), before);
+}
+
+#[test]
+fn a_commit_that_was_decided_and_interrupted_is_a_warning_that_fix_completes() {
+    let system = System::new();
+    let opened = system.tx().begin(Who::User, "", false).unwrap();
+    system.host.fail_on("remove:");
+    system.tx().commit(&NoChecks).unwrap_err();
+    system.host.set_boot_id("boot-0002");
+
+    let finding = only(system.look(&Transaction));
+    assert_eq!(finding.id, "tx.commit_unfinished");
+    assert_eq!(finding.severity, Severity::Warning);
+    assert!(finding.evidence.contains(opened.id.as_str()));
+    assert!(finding.fix.as_ref().unwrap().auto);
+    assert!(system.host.file(system.paths.tx_state_file()).is_some());
+
+    let report = system.doctor(true);
+    assert_eq!(report.findings, []);
+    assert_eq!(report.fixed, [finding]);
+    assert_eq!(system.host.file(system.paths.tx_state_file()), None);
+}
+
+#[test]
+fn a_repair_needs_root_and_says_so_instead_of_claiming_success() {
+    let system = System::new();
+    system.tx().begin(Who::User, "", false).unwrap();
+    system.host.fail_on("remove:");
+    system.tx().commit(&NoChecks).unwrap_err();
+    system.host.set_effective_uid(1000);
+
+    let report = system.doctor(true);
+    let ids: Vec<&str> = report.findings.iter().map(|finding| finding.id).collect();
+    assert_eq!(ids, ["tx.commit_unfinished", "doctor.fix_failed"]);
+    assert_eq!(report.fixed, []);
+    assert!(system.host.file(system.paths.tx_state_file()).is_some());
+}
+
+#[test]
+fn a_pre_snapshot_of_a_transaction_that_is_neither_open_nor_committed_is_an_orphan() {
+    let system = System::new();
+    system.host.fail_on("write:");
+    system.tx().begin(Who::User, "", false).unwrap_err();
+    system.tx().begin(Who::User, "", false).unwrap();
+    system.tx().commit(&NoChecks).unwrap();
+    system.tx().begin(Who::User, "", false).unwrap();
+
+    let finding = only(system.look(&Transaction));
+    assert_eq!(finding.id, "tx.orphan_snapshot");
+    assert_eq!(finding.severity, Severity::Info);
+    assert!(finding.evidence.starts_with("snapshot root/1 "));
+    assert!(!finding.fix.unwrap().auto);
+}
+
+#[test]
+fn the_snapshot_the_root_was_rolled_back_to_is_not_an_orphan() {
+    let system = System::new();
+    system.host.fail_on("write:");
+    system.tx().begin(Who::User, "", false).unwrap_err();
+    system.host.tree_mut(|tree| {
+        tree.put_file(
+            system.paths.rollback_record(),
+            r#"{"snapshot": 1, "backup": "@backup-20261210T043229Z-0001"}"#,
+            0o644,
+        );
+    });
+    assert_eq!(system.look(&Transaction), []);
+
+    let finding = only(system.look(&RootRollback));
+    assert_eq!(finding.id, "rollback.done");
+    assert_eq!(finding.severity, Severity::Info);
+    assert_eq!(
+        finding.evidence,
+        "the root was rolled back to snapshot 1; the root it replaced is kept as @backup-20261210T043229Z-0001"
+    );
+    assert_eq!(finding.fix, None);
+    assert!(!system.doctor(false).has_problems());
+}
+
+#[test]
+fn an_interrupted_rollback_is_critical_and_fix_settles_it() {
+    let system = System::new();
+    system.fs.interrupt_rollback();
+    let finding = only(system.look(&RootRollback));
+    assert_eq!(finding.id, "rollback.interrupted");
+    assert_eq!(finding.severity, Severity::Critical);
+    assert!(finding.fix.as_ref().unwrap().auto);
+    assert!(system.fs.transcript().is_empty());
+
+    let report = system.doctor(true);
+    assert_eq!(report.findings, []);
+    assert_eq!(report.fixed, [finding]);
+    assert_eq!(system.fs.transcript(), ["settle"]);
+}
+
+#[test]
+fn the_flags_that_refuse_changes_are_warnings() {
+    let system = System::new();
+    assert_eq!(system.look(&SystemFlags), []);
+    system
+        .host
+        .tree_mut(|tree| tree.put_file(system.paths.reboot_flag(), "", 0o644));
+    let finding = only(system.look(&SystemFlags));
+    assert_eq!(finding.id, "system.reboot_pending");
+    assert_eq!(finding.severity, Severity::Warning);
+
+    system.host.tree_mut(|tree| {
+        tree.remove(&system.paths.reboot_flag());
+        tree.put_file(system.paths.snapboot_flag(), "", 0o644);
+    });
+    let finding = only(system.look(&SystemFlags));
+    assert_eq!(finding.id, "system.snapshot_boot");
+    assert_eq!(finding.severity, Severity::Warning);
+}
+
+/// A snapshot store that has what a test gives it and nothing else.
+struct Bare {
+    caps: CapSet,
+    configs: Vec<ConfigId>,
+    usage: Usage,
+}
+
+impl Bare {
+    fn new(configs: Vec<ConfigId>, used: u64, limit: Option<u64>) -> Self {
+        Self {
+            caps: CapSet::of(&[]),
+            configs,
+            usage: Usage {
+                used,
+                free: 0,
+                limit,
+            },
+        }
+    }
+}
+
+impl SnapshotFs for Bare {
+    fn module(&self) -> &'static str {
+        "fs.bare"
+    }
+
+    fn caps(&self) -> &CapSet {
+        &self.caps
+    }
+
+    fn configs(&self) -> rachi_snap::Result<Vec<ConfigId>> {
+        Ok(self.configs.clone())
+    }
+
+    fn create(&self, _: &ConfigId, _: SnapKind, _: &Meta) -> rachi_snap::Result<SnapshotId> {
+        unreachable!("a check takes no snapshot")
+    }
+
+    fn list(&self, _: &ConfigId) -> rachi_snap::Result<Vec<Snapshot>> {
+        Ok(Vec::new())
+    }
+
+    fn diff(&self, _: &SnapshotId, _: &SnapshotId) -> rachi_snap::Result<Vec<Change>> {
+        Ok(Vec::new())
+    }
+
+    fn delete(&self, _: &SnapshotId) -> rachi_snap::Result<()> {
+        unreachable!("a check deletes no snapshot")
+    }
+
+    fn mount_ro(&self, _: &SnapshotId) -> rachi_snap::Result<MountPoint> {
+        unreachable!("a check mounts no snapshot")
+    }
+
+    fn rollback(&self, _: &SnapshotId) -> rachi_snap::Result<RollbackOutcome> {
+        unreachable!("a check rolls nothing back")
+    }
+
+    fn restore_files(&self, _: &SnapshotId, _: &[PathBuf]) -> rachi_snap::Result<()> {
+        unreachable!("a check restores no file")
+    }
+
+    fn usage(&self, _: &ConfigId) -> rachi_snap::Result<Usage> {
+        Ok(self.usage)
+    }
+
+    fn settle(&self) -> rachi_snap::Result<Settled> {
+        Ok(Settled::Nothing)
+    }
+}
+
+fn look_at(fs: &dyn SnapshotFs, check: &dyn Check) -> Vec<Finding> {
+    let system = paths();
+    let mut host = healthy_host();
+    let mut context = Context::new(&mut host, &system, fs);
+    check.run(&mut context).expect("the check ran")
+}
+
+#[test]
+fn a_root_that_cannot_be_snapshotted_is_critical() {
+    let fs = Bare::new(vec![ConfigId::home()], 0, None);
+    let finding = only(look_at(&fs, &SnapshotConfig));
+    assert_eq!(finding.id, "snapshots.no_config");
+    assert_eq!(finding.severity, Severity::Critical);
+    assert!(finding.evidence.contains("fs.bare"));
+    assert_eq!(look_at(&fs, &SnapshotSpace), []);
+    assert_eq!(look_at(&MemSnapshotFs::new(), &SnapshotConfig), []);
+}
+
+#[test]
+fn snapshots_that_fill_their_limit_are_a_warning_and_no_limit_is_no_finding() {
+    let root = || vec![ConfigId::root()];
+    assert_eq!(
+        look_at(
+            &Bare::new(root(), 89 * GIB, Some(100 * GIB)),
+            &SnapshotSpace
+        ),
+        []
+    );
+    assert_eq!(
+        look_at(&Bare::new(root(), 500 * GIB, None), &SnapshotSpace),
+        []
+    );
+    let finding = only(look_at(
+        &Bare::new(root(), 90 * GIB, Some(100 * GIB)),
+        &SnapshotSpace,
+    ));
+    assert_eq!(finding.id, "snapshots.space_low");
+    assert_eq!(finding.severity, Severity::Warning);
+    assert_eq!(
+        finding.evidence,
+        "the snapshots of `root` take 90.0 GiB of the 100.0 GiB they may take"
+    );
+}
+
+#[test]
+fn errors_in_the_journal_of_this_boot_are_one_warning_that_names_their_sources() {
+    let journal = concat!(
+        r#"{"PRIORITY":"3","_SYSTEMD_UNIT":"example.service","MESSAGE":"first"}"#,
+        "\n",
+        r#"{"PRIORITY":"3","SYSLOG_IDENTIFIER":"kernel","MESSAGE":"second"}"#,
+        "\n",
+        r#"{"PRIORITY":"2","_SYSTEMD_UNIT":"example.service","MESSAGE":[1,2,3]}"#,
+        "\n",
+    );
+    let system = System::new();
+    system.host.reply(
+        "journalctl --boot --priority=err --quiet --no-pager --output=json",
+        Output::ok(journal),
+    );
+    let finding = only(system.look(&Journal));
+    assert_eq!(finding.id, "journal.errors");
+    assert_eq!(finding.severity, Severity::Warning);
+    assert_eq!(
+        finding.evidence,
+        "3 error messages in the journal since boot: example.service (2), kernel (1)"
+    );
+    assert!(!finding.fix.unwrap().auto);
+
+    system.host.reply("journalctl", Output::ok(""));
+    assert_eq!(system.look(&Journal), []);
 }

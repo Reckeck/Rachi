@@ -13,9 +13,9 @@ snapshots. Written against the snapshot trait, so it names no file system and no
 | `TxStore` | the state file at the path `rachi-paths` gives: `load`, `save` (replaced as a whole), `clear`, `condition` |
 | `Condition` | `None`, `Open` (opened in this boot) or `Stale` (opened in another boot: left behind by a crash or a reboot) |
 
-| `Transactions` | the operations over a `SnapshotFs`, a `Host` and the paths of a system: `condition`, `guard_mutation`, `begin`, `track`, `commit`, `rollback`, `list` |
+| `Transactions` | the operations over a `SnapshotFs`, a `Host` and the paths of a system: `condition`, `guard_mutation`, `begin`, `track`, `commit`, `rollback`, `list`; for a health check `commit_debt` (reads: the transaction whose decided commit is not completed) and `recover` (changes: settles an interrupted rollback and completes a decided commit, under the same root check and lock) |
 | `Validate`, `NoChecks` | what a commit asks before its post snapshots; a refusal is passed on as it is and the transaction stays open |
-| `Committed`, `RolledBack`, `TxRecord` | what the operations answer; all serialisable, with a JSON Schema |
+| `Committed`, `RolledBack`, `Recovered`, `TxRecord` | what the operations answer; all serialisable, with a JSON Schema |
 | `errors` | the error ids of the crate for the catalogue of a binary: `tx.busy`, `tx.open`, `tx.none` (1), `tx.unknown` (2), `system.snapshot_boot` (5), `system.reboot_pending` (1), `system.busy` (1: another rachi holds the lock) |
 
 No file means no transaction. A file that cannot be read, or one of another schema number, is

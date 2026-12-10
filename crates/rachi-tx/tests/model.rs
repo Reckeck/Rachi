@@ -713,3 +713,41 @@ fn without_root_the_refusal_is_code_3_even_while_the_lock_is_held() {
     let refusal = world.tx().begin(Who::User, "", false).unwrap_err();
     assert_eq!(refusal.id(), "auth.required");
 }
+
+#[test]
+fn recover_completes_a_decided_commit_and_settles_an_interrupted_rollback() {
+    let world = World::root_only();
+    let tx = world.tx();
+    let opened = tx.begin(Who::User, "", false).unwrap();
+    assert_eq!(tx.commit_debt().unwrap(), None);
+    world.host.fail_on("remove:");
+    tx.commit(&NoChecks).unwrap_err();
+    assert_eq!(tx.commit_debt().unwrap(), Some(opened.id.clone()));
+    world.fs.interrupt_rollback();
+
+    let recovered = tx.recover().unwrap();
+    assert_eq!(recovered.rollback, rachi_snap::Settled::Discarded);
+    assert_eq!(recovered.commit, Some(opened.id));
+    assert_eq!(world.state_file(), None);
+    assert_eq!(tx.commit_debt().unwrap(), None);
+
+    let nothing = tx.recover().unwrap();
+    assert_eq!(nothing.rollback, rachi_snap::Settled::Nothing);
+    assert_eq!(nothing.commit, None);
+}
+
+#[test]
+fn recover_decides_nothing_about_a_transaction_that_is_only_open() {
+    let world = World::root_only();
+    let tx = world.tx();
+    let opened = tx.begin(Who::User, "", false).unwrap();
+    world.reboot();
+    assert_eq!(tx.recover().unwrap().commit, None);
+    assert!(matches!(tx.condition().unwrap(), Condition::Stale(state) if state == opened));
+
+    world.host.set_effective_uid(1000);
+    assert_eq!(tx.recover().unwrap_err().id(), "auth.required");
+    world.host.set_effective_uid(0);
+    let _held = held_elsewhere(&world);
+    assert_eq!(tx.recover().unwrap_err().id(), "system.busy");
+}

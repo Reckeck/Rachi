@@ -30,6 +30,7 @@ struct State {
     created: u64,
     transcript: Vec<String>,
     fail_on: Option<String>,
+    rollback_interrupted: bool,
 }
 
 /// Snapshots of file trees in memory: one tree per configuration, written
@@ -94,6 +95,12 @@ impl MemSnapshotFs {
         if let Some(tree) = self.state.borrow_mut().trees.get_mut(config) {
             tree.remove(path.as_ref());
         }
+    }
+
+    /// Leaves the store as after a rollback that lost power before its point
+    /// of no return: `unsettled` says so until `settle` discards it.
+    pub fn interrupt_rollback(&self) {
+        self.state.borrow_mut().rollback_interrupted = true;
     }
 
     /// The next changing call whose transcript line starts with `prefix`
@@ -296,13 +303,37 @@ impl SnapshotFs for MemSnapshotFs {
     }
 
     fn settle(&self) -> Result<Settled> {
-        Ok(Settled::Nothing)
+        let mut state = self.state.borrow_mut();
+        if !state.rollback_interrupted {
+            return Ok(Settled::Nothing);
+        }
+        state.interrupt("settle")?;
+        state.rollback_interrupted = false;
+        state.transcript.push("settle".to_owned());
+        Ok(Settled::Discarded)
+    }
+
+    fn unsettled(&self) -> Result<bool> {
+        Ok(self.state.borrow().rollback_interrupted)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_interrupted_rollback_is_seen_and_then_discarded_once() {
+        let fs = MemSnapshotFs::new();
+        assert!(!fs.unsettled().unwrap());
+        fs.interrupt_rollback();
+        assert!(fs.unsettled().unwrap());
+        assert!(fs.transcript().is_empty());
+        assert_eq!(fs.settle().unwrap(), Settled::Discarded);
+        assert!(!fs.unsettled().unwrap());
+        assert_eq!(fs.settle().unwrap(), Settled::Nothing);
+        assert_eq!(fs.transcript(), ["settle"]);
+    }
 
     fn root() -> ConfigId {
         ConfigId::root()

@@ -143,6 +143,16 @@ pub struct RolledBack {
     pub outcome: RollbackOutcome,
 }
 
+/// What `recover` found to complete.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Recovered {
+    /// What became of an interrupted rollback. `finished` means the root is
+    /// the rolled back one after the next reboot.
+    pub rollback: Settled,
+    /// The transaction whose decided commit was completed.
+    pub commit: Option<TxId>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TxRecordState {
@@ -237,24 +247,29 @@ impl<'a, H: Host> Transactions<'a, H> {
         })
     }
 
-    fn refuse_unless_changes_are_allowed(&self) -> Result<()> {
+    fn reboot_pending() -> AgentError {
+        AgentError::new(
+            errors::SYSTEM_REBOOT_PENDING,
+            "the root was rolled back: reboot first",
+        )
+    }
+
+    fn settle(&self) -> Result<Settled> {
         if self.flag(self.paths.snapboot_flag())? {
             return Err(AgentError::new(
                 errors::SYSTEM_SNAPSHOT_BOOT,
                 "the system is booted from a snapshot",
             ));
         }
-        let reboot_pending = || {
-            AgentError::new(
-                errors::SYSTEM_REBOOT_PENDING,
-                "the root was rolled back: reboot first",
-            )
-        };
         if self.flag(self.paths.reboot_flag())? {
-            return Err(reboot_pending());
+            return Err(Self::reboot_pending());
         }
-        match self.fs.settle()? {
-            Settled::Finished => Err(reboot_pending()),
+        self.fs.settle()
+    }
+
+    fn refuse_unless_changes_are_allowed(&self) -> Result<()> {
+        match self.settle()? {
+            Settled::Finished => Err(Self::reboot_pending()),
             Settled::Nothing | Settled::Discarded => Ok(()),
         }
     }
@@ -301,17 +316,46 @@ impl<'a, H: Host> Transactions<'a, H> {
         })
     }
 
-    fn prepare(&self) -> Result<Condition> {
-        self.refuse_unless_changes_are_allowed()?;
+    fn pay_commit_debt(&self) -> Result<(Condition, Option<TxId>)> {
         let condition = self.condition()?;
         if let Condition::Open(state) | Condition::Stale(state) = &condition {
             let posts = self.posts(state)?;
             if posts.iter().any(Option::is_some) {
                 self.finish_commit(state, posts)?;
-                return Ok(Condition::None);
+                return Ok((Condition::None, Some(state.id.clone())));
             }
         }
-        Ok(condition)
+        Ok((condition, None))
+    }
+
+    fn prepare(&self) -> Result<Condition> {
+        self.refuse_unless_changes_are_allowed()?;
+        Ok(self.pay_commit_debt()?.0)
+    }
+
+    /// The transaction whose commit was decided (it has a post snapshot) and
+    /// not completed: its state file is still there. Reads only.
+    pub fn commit_debt(&self) -> Result<Option<TxId>> {
+        let state = match self.condition()? {
+            Condition::Open(state) | Condition::Stale(state) => state,
+            Condition::None => return Ok(None),
+        };
+        let decided = self.posts(&state)?.iter().any(Option::is_some);
+        Ok(decided.then_some(state.id))
+    }
+
+    /// Completes what an interruption left to do and says what that was: an
+    /// interrupted rollback is settled, a decided commit is completed. This
+    /// is the repair a health check applies; it decides nothing about a
+    /// transaction that is merely open.
+    pub fn recover(&self) -> Result<Recovered> {
+        let _lock = self.enter()?;
+        let rollback = self.settle()?;
+        let commit = match rollback {
+            Settled::Finished => None,
+            Settled::Nothing | Settled::Discarded => self.pay_commit_debt()?.1,
+        };
+        Ok(Recovered { rollback, commit })
     }
 
     fn left_open(state: &TxState) -> AgentError {

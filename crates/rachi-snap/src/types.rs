@@ -497,6 +497,13 @@ pub trait SnapshotFs {
     /// Completes or discards a rollback that was interrupted. Calling it
     /// again changes nothing more.
     fn settle(&self) -> Result<Settled>;
+
+    /// Whether an interrupted rollback waits for `settle`. Reads only, so a
+    /// health check can tell without changing anything. An implementation
+    /// whose rollback cannot be interrupted keeps this answer.
+    fn unsettled(&self) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 #[cfg(test)]

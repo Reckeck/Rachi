@@ -13,6 +13,8 @@ use std::fmt;
 use rachi_agent::AgentError;
 use rachi_host::{Host, HostError};
 use rachi_paths::SystemPaths;
+use rachi_snap::SnapshotFs;
+use rachi_tx::{Recovered, Transactions};
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::Value;
@@ -31,11 +33,28 @@ pub const FIX_FAILED: &str = "doctor.fix_failed";
 pub struct Context<'system> {
     pub host: &'system mut dyn Host,
     pub paths: &'system SystemPaths,
+    pub fs: &'system dyn SnapshotFs,
 }
 
 impl<'system> Context<'system> {
-    pub fn new(host: &'system mut dyn Host, paths: &'system SystemPaths) -> Self {
-        Self { host, paths }
+    pub fn new(
+        host: &'system mut dyn Host,
+        paths: &'system SystemPaths,
+        fs: &'system dyn SnapshotFs,
+    ) -> Self {
+        Self { host, paths, fs }
+    }
+
+    /// The transactions of the system, for a check that reads them.
+    pub fn transactions(&mut self) -> Transactions<'system, &mut dyn Host> {
+        Transactions::new(self.fs, &mut *self.host, self.paths)
+    }
+
+    /// The one repair of this crate that changes the system: it completes
+    /// what an interruption left to do, as root and under the lock of the
+    /// system, and decides nothing.
+    pub fn recover(&mut self) -> Result<Recovered, CheckError> {
+        Ok(self.transactions().recover()?)
     }
 }
 
@@ -111,6 +130,7 @@ impl DoctorReport {
 
 /// Runs `checks` in order. With `fix`, every finding whose fix is automatic
 /// is repaired and its check is run again, so the report shows what is left.
+/// A finding counts as fixed only when that second look no longer has it.
 pub fn run(checks: &[Box<dyn Check>], context: &mut Context, fix: bool) -> DoctorReport {
     let mut findings = Vec::new();
     let mut fixed = Vec::new();
@@ -119,9 +139,10 @@ pub fn run(checks: &[Box<dyn Check>], context: &mut Context, fix: bool) -> Docto
         let mut found = look(check, context);
         if fix && found.iter().any(is_automatic) {
             let mut failures = Vec::new();
+            let mut repaired = Vec::new();
             for finding in found.iter().filter(|finding| is_automatic(finding)) {
                 match check.fix(context, finding) {
-                    Ok(()) => fixed.push(finding.clone()),
+                    Ok(()) => repaired.push(finding.clone()),
                     Err(cause) => failures.push(Finding {
                         id: FIX_FAILED,
                         severity: Severity::Warning,
@@ -131,6 +152,11 @@ pub fn run(checks: &[Box<dyn Check>], context: &mut Context, fix: bool) -> Docto
                 }
             }
             found = look(check, context);
+            fixed.extend(
+                repaired
+                    .into_iter()
+                    .filter(|finding| !found.contains(finding)),
+            );
             found.extend(failures);
         }
         findings.extend(found);
