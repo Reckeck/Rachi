@@ -7,6 +7,8 @@ mkinitcpio-archiso
 sudo
 polkit
 networkmanager
+# The boot loader of the medium on BIOS; mkarchiso takes its files from here.
+syslinux
 
 # Session: the compositor and the stand-ins for the parts the project will
 # replace with its own (bar, launcher, notifications, wallpaper, lock, idle).
