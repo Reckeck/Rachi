@@ -163,6 +163,23 @@ fn doctor_findings(agent: &mut Agent, expected_critical: &[&str]) -> Vec<String>
         .collect()
 }
 
+/// What this boot logged as an error, each message with the lines around
+/// it: doctor counts them, and the log of a run must show what it counted.
+fn print_boot_errors(agent: &mut Agent) {
+    let errors = ask(
+        agent,
+        "journalctl --boot --priority=err --no-pager -o short-monotonic",
+    );
+    println!("== errors of this boot\n{errors}");
+    let around = ask(
+        agent,
+        "journalctl --boot --priority=err --no-pager -o cat > /tmp/boot-errors; \
+         journalctl --boot --no-pager -o short-monotonic \
+             | grep --fixed-strings --context=6 --file=/tmp/boot-errors; true",
+    );
+    println!("== and what was logged around them\n{around}");
+}
+
 fn finish(name: &str, started: Instant, mut scenario: Scenario, agent: Agent) {
     power_off(&mut scenario, agent);
     println!("timing: {name} took {} s", started.elapsed().as_secs());
@@ -175,6 +192,7 @@ fn doctor_clean() {
     let (scenario, mut agent) = started("core");
 
     doctor_findings(&mut agent, &[]);
+    print_boot_errors(&mut agent);
     let state = rachi(&mut agent, &["state", "--json"]).data();
     println!("state: {state}");
     assert_eq!(state["root"]["subvolume"], "@", "the root is not @");
