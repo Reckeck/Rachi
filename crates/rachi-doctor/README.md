@@ -41,7 +41,8 @@ The checks ask the system through `rachi-host`: `systemctl --failed --output=jso
 snapshots and transactions are read through `rachi-snap` and `rachi-tx`. Evidence and hints
 are English and do not depend on the locale.
 
-Both automatic repairs are one call, `Transactions::recover` of `rachi-tx`: it needs root,
+An interrupted rollback and an unfinished commit are repaired by one call,
+`Transactions::recover` of `rachi-tx`, a stray image by `Transactions::sweep`. Each needs root,
 takes the lock of the system and decides nothing. Without root, or while another rachi holds
 the lock, the repair is `doctor.fix_failed` and the finding stays. Where the snapshots cannot
 be read at all (their tool is missing, or the reader may not ask it), each check that needs

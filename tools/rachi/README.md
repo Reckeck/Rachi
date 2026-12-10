@@ -45,8 +45,7 @@ What stands behind a code:
 | 5 | `tx begin`, `tx commit`, `tx rollback` | `system.snapshot_boot`: the system is booted from a snapshot |
 | 6 | `tx begin --home` | `module.unsupported`: the home directories are not snapshotted on this system |
 
-On btrfs the rollback of the root may still answer `module.deferred` (6) while it is being
-written in `rachi-snap`; the table above lists what `tests/contract.rs` proves.
+The table lists what `tests/contract.rs` proves.
 
 ## The contract
 

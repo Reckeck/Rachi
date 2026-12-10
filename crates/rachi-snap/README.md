@@ -84,8 +84,7 @@ The key of a `SnapshotId` here is snapper's number.
 
 `tests/fixtures/snapper` holds what snapper 0.13.2 printed in a test machine; its README says
 which file is which, and which one is written by hand. Not checked on a real system yet:
-`--utc`, `undochange`, the `df` calls, and the paths `status` prints for a configuration other
-than `root`.
+the paths `status` prints for a configuration other than `root`.
 
 ## Rolling the root back
 
@@ -202,13 +201,13 @@ unsigned file); it shows whose signature is there, not that the firmware accepts
 
 ### What was run for real
 
-Nothing of the rollback ran on a real system: the tests run on `btrfs::model::Machine`. The
-commands and their order follow an experiment done by hand in a test machine; these parts were
-never run there and wait for a VM: `mount --make-private` combined with a mount in one
-command, the unmounting of leftovers found by `findmnt -rn -o TARGET`, `btrfs subvolume list`
-as the probe of `settle`, `btrfs subvolume delete --recursive`, the completion by `settle`
-after a restart, everything about Secure Boot (the hook inside the chroot, `sbctl sign` of the
-side image, a start under an enforcing firmware), a real pair of kernel versions.
+The tests here run on `btrfs::model::Machine`. `scripts/vmtest-core.sh` runs the same code on an
+installed system in a VM: a rollback of an open and of a closed transaction with a restart after
+each, the contract, a power cut after the copy, after the image, after the exchange and after
+the renaming of the image, a rollback under a firmware that enforces Secure Boot, and the
+refusal of a snapshot without the machine's keys. Never run for real: a pair of kernel versions
+(`modules_copy` was always `null`), an image builder that outlives its `rachi`, hibernation
+after a rollback, a torn write on the boot partition, a power cut of real hardware.
 
 ## The model and the contract on btrfs
 
