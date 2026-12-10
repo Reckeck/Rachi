@@ -17,7 +17,7 @@ use rachi_vmtest::{Agent, ExecRequest};
 use serde_json::Value;
 
 use common::{
-    Scenario, ask, boot, firmware_flag, installed_machine, power_off, required_path,
+    Scenario, USER, ask, boot, firmware_flag, installed_machine, power_off, required_path,
     restore_installed, shell,
 };
 
@@ -83,13 +83,23 @@ impl std::fmt::Display for Reply {
     }
 }
 
-/// Runs `rachi` as root with a home directory, as `sudo rachi` has one;
-/// the guest agent is a service and has none.
+/// Runs `rachi` as root, as the guest agent runs everything: a service,
+/// without a home directory in its environment.
 fn rachi(agent: &mut Agent, arguments: &[&str]) -> Reply {
     let mut argv = vec![RACHI];
     argv.extend(arguments);
-    let mut request = ExecRequest::new(&argv);
-    request.env.push(("HOME".to_owned(), "/root".to_owned()));
+    run(agent, &argv)
+}
+
+/// Runs `rachi` as the user the installer made.
+fn rachi_as_user(agent: &mut Agent, arguments: &[&str]) -> Reply {
+    let mut argv = vec!["runuser", "-u", USER, "--", RACHI];
+    argv.extend(arguments);
+    run(agent, &argv)
+}
+
+fn run(agent: &mut Agent, argv: &[&str]) -> Reply {
+    let mut request = ExecRequest::new(argv);
     request.timeout = RACHI_LIMIT;
     let output = agent.exec_with(request).expect("the agent runs rachi");
     Reply {
@@ -178,15 +188,84 @@ fn doctor_clean() {
         "rachi state names failed units"
     );
     assert_no_failed_units(&mut agent);
+
+    // A normal user is told what could not be looked at, and nothing
+    // false about what was not seen.
+    let reply = rachi_as_user(&mut agent, &["doctor", "--json"]);
+    println!("as {USER}: {reply}");
+    assert!(matches!(reply.code, Some(0 | 4)), "{reply}");
+    let report = reply.document();
+    let findings = report["findings"].as_array().expect("a list of findings");
+    for finding in findings {
+        assert!(
+            finding["severity"] != "critical",
+            "a critical finding for a normal user on a fresh system: {finding}"
+        );
+    }
     finish("doctor_clean", began, scenario, agent);
 }
 
-fn begin(agent: &mut Agent) -> String {
+/// A kernel image a rollback left on the boot partition, as after a builder
+/// that outlived its rollback: doctor names it and removes it, and the
+/// image the machine starts is not touched.
+#[test]
+#[ignore = "needs a test image, QEMU, OVMF and rachi: scripts/vmtest-core.sh runs it"]
+fn doctor_fix_stray_image() {
+    let began = Instant::now();
+    let (scenario, mut agent) = started("core");
+    let sum = format!("sha256sum {IMAGES}/{IMAGE}");
+    let image = ask(&mut agent, &sum);
+    ask(
+        &mut agent,
+        &format!("printf stray > {IMAGES}/{IMAGE}.rollback-0123abcd; sync"),
+    );
+
+    let stray = "rollback.stray_image";
+    let found = doctor_findings(&mut agent, &[stray]);
+    assert!(found.iter().any(|id| id == stray), "not found: {found:?}");
+    let repaired = rachi(&mut agent, &["doctor", "--fix", "--json"]);
+    assert!(matches!(repaired.code, Some(0 | 4)), "{repaired}");
+    let fixed = &repaired.document()["fixed"];
+    assert_eq!(fixed[0]["id"], stray, "{repaired}");
+    assert_eq!(kernel_images(&mut agent), [IMAGE]);
+    assert_eq!(ask(&mut agent, &sum), image, "the image was touched");
+    let left = doctor_findings(&mut agent, &[]);
+    assert!(!left.iter().any(|id| id == stray), "still found: {left:?}");
+    finish("doctor_fix_stray_image", began, scenario, agent);
+}
+
+/// An opened transaction: its id and the snapshot of the root taken for it.
+struct Opened {
+    id: String,
+    pre: String,
+}
+
+fn begin(agent: &mut Agent) -> Opened {
     let begun = rachi(agent, &["tx", "begin", "--who", "agent", "--json"]).data();
-    begun["transaction"]["id"]
-        .as_str()
-        .expect("an opened transaction has an id")
-        .to_owned()
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    let transaction = &begun["transaction"];
+    Opened {
+        id: text(&transaction["id"]).expect("an opened transaction has an id"),
+        pre: text(&transaction["configs"][0]["pre"])
+            .unwrap_or_else(|| panic!("no snapshot of the root in {begun}")),
+    }
+}
+
+/// Doctor does not take the snapshot a rollback has just gone back to for
+/// one that no transaction owns.
+fn assert_not_called_an_orphan(agent: &mut Agent, snapshot: &str) {
+    let report = rachi(agent, &["doctor", "--json"]).document();
+    let findings = report["findings"].as_array().expect("a list of findings");
+    for finding in findings {
+        let evidence = finding["evidence"].as_str().unwrap_or_default();
+        let named = evidence
+            .split(|character: char| !(character.is_ascii_alphanumeric() || character == '/'))
+            .any(|word| word == snapshot);
+        assert!(
+            finding["id"] != "tx.orphan_snapshot" || !named,
+            "{snapshot} was just rolled back to and is called an orphan: {finding}"
+        );
+    }
 }
 
 /// The state `rachi tx list` gives a transaction.
@@ -262,8 +341,9 @@ fn assert_backup_holds_the_changes(agent: &mut Agent, backup: &str) {
 }
 
 /// A transaction that is kept leaves a pair of snapshots.
-fn assert_commit_leaves_a_pair(agent: &mut Agent) {
-    let id = begin(agent);
+fn assert_commit_leaves_a_pair(agent: &mut Agent) -> Opened {
+    let opened = begin(agent);
+    let id = &opened.id;
     ask(agent, "printf C > /etc/m4-modified");
     let kept = rachi(agent, &["tx", "commit", "--json"]).data();
     assert_eq!(kept["id"], id.as_str());
@@ -284,7 +364,8 @@ fn assert_commit_leaves_a_pair(agent: &mut Agent) {
         listed.lines().any(|given| given == line),
         "no pair {line} in\n{listed}"
     );
-    assert_eq!(transaction_state(agent, &id), "committed");
+    assert_eq!(transaction_state(agent, id), "committed");
+    opened
 }
 
 #[test]
@@ -293,7 +374,7 @@ fn tx_rollback_root() {
     let began = Instant::now();
     let (mut scenario, mut agent) = started("core");
     ask(&mut agent, BEFORE);
-    let id = begin(&mut agent);
+    let Opened { id, pre } = begin(&mut agent);
     ask(&mut agent, CHANGES);
 
     let taken = rachi(&mut agent, &["tx", "rollback", "--json"]).data();
@@ -302,6 +383,8 @@ fn tx_rollback_root() {
     // Until the reboot the system runs on the root that was replaced.
     let refused = rachi(&mut agent, &["tx", "begin", "--json"]).refused(1);
     assert_eq!(refused["id"], "system.reboot_pending", "{refused}");
+    assert_eq!(transaction_state(&mut agent, &id), "rolled_back");
+    assert_not_called_an_orphan(&mut agent, &pre);
 
     power_off(&mut scenario, agent);
     let mut agent = ready(&mut scenario);
@@ -319,7 +402,26 @@ fn tx_rollback_root() {
         "doctor does not tell of the rollback: {findings:?}"
     );
 
-    assert_commit_leaves_a_pair(&mut agent);
+    // A transaction that was kept is taken back by its id, and is told
+    // as taken back from then on.
+    let closed = assert_commit_leaves_a_pair(&mut agent);
+    ask(&mut agent, "printf D > /etc/m4-modified; sync");
+    let taken = rachi(&mut agent, &["tx", "rollback", &closed.id, "--json"]).data();
+    assert_eq!(taken["outcome"], "needs_reboot", "{taken}");
+    assert_eq!(transaction_state(&mut agent, &closed.id), "rolled_back");
+    assert_not_called_an_orphan(&mut agent, &closed.pre);
+
+    power_off(&mut scenario, agent);
+    let mut agent = ready(&mut scenario);
+    assert_eq!(running_root(&mut agent), "/@");
+    assert_old_content(&mut agent);
+    assert_nothing_half_way(&mut agent);
+    assert_eq!(backups(&mut agent).len(), 2, "both replaced roots are kept");
+    for taken_back in [&id, &closed.id] {
+        assert_eq!(transaction_state(&mut agent, taken_back), "rolled_back");
+    }
+    assert_no_failed_units(&mut agent);
+    doctor_findings(&mut agent, &[]);
     finish("tx_rollback_root", began, scenario, agent);
 }
 
@@ -465,7 +567,7 @@ fn roll_back_up_to(agent: &mut Agent, point: CutPoint) {
         agent,
         &format!(
             "cd {CUT_DIRECTORY}; \
-             setsid sh -c 'echo $$ > pid; export HOME=/root PATH={CUT_DIRECTORY}/bin:$PATH; \
+             setsid sh -c 'echo $$ > pid; export PATH={CUT_DIRECTORY}/bin:$PATH; \
                  exec {RACHI} tx rollback --json > out 2>&1' > /dev/null 2>&1 < /dev/null & \
              if [ -e watch ]; then setsid ./watch > /dev/null 2>&1 < /dev/null & fi; \
              until [ -s pid ]; do sleep 0.1; done"
@@ -502,7 +604,7 @@ fn cut_power_at(scenario: &mut Scenario, point: CutPoint) {
     let began = Instant::now();
     let mut agent = ready(scenario);
     ask(&mut agent, BEFORE);
-    let id = begin(&mut agent);
+    let id = begin(&mut agent).id;
     ask(&mut agent, CHANGES);
 
     roll_back_up_to(&mut agent, point);
@@ -657,7 +759,7 @@ fn tx_rollback_secure_boot() {
     let mut wrong: Vec<String> = Vec::new();
 
     ask(&mut agent, BEFORE);
-    let id = begin(&mut agent);
+    let id = begin(&mut agent).id;
     ask(&mut agent, CHANGES);
     let reply = rachi(&mut agent, &["tx", "rollback", "--json"]);
     println!("{reply}");
@@ -703,10 +805,16 @@ fn tx_rollback_secure_boot() {
     doctor_findings(&mut agent, &[]);
 
     // A snapshot taken while the signing keys were away does not hold them.
-    let keys = "var/lib/sbctl/keys";
-    ask(&mut agent, &format!("mv /{keys} /{keys}.aside"));
-    let keyless = begin(&mut agent);
-    ask(&mut agent, &format!("mv /{keys}.aside /{keys}"));
+    let signing_directory = "var/lib/sbctl/keys";
+    ask(
+        &mut agent,
+        &format!("mv /{signing_directory} /{signing_directory}.aside"),
+    );
+    let keyless = begin(&mut agent).id;
+    ask(
+        &mut agent,
+        &format!("mv /{signing_directory}.aside /{signing_directory}"),
+    );
     rachi(&mut agent, &["tx", "commit", "--json"]).data();
     let before = disk_picture(&mut agent);
     let reply = rachi(&mut agent, &["tx", "rollback", &keyless, "--json"]);

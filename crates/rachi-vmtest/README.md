@@ -32,8 +32,9 @@ A new hypervisor is a new adapter and one more arm in the factory; scenarios do 
 | `tests/install.rs` `install_secure_boot` | on a Secure Boot build of OVMF in Setup Mode (`VMTEST_OVMF_SECBOOT_CODE`) the installer enrols the machine's keys; the installed system starts with Secure Boot on, its image carries the signed measurements, and an image changed after signing is not started |
 | `tests/install.rs` `install_luks` | nothing but the boot partition is readable on the disk; a wrong passphrase does not open it, the right one does; the system's own journal records as many refusals as questions came again |
 | `tests/install.rs` `install_resume_after_failure` | the package manager is killed in the middle of a package (after `VMTEST_KILL_AFTER` recorded ones, 30 by default); `--resume` finishes without partitioning or formatting again, and the system boots with every package whole |
-| `tests/core.rs` `doctor_clean` | on a fresh installation `rachi doctor --json` is one document without a critical finding; `rachi state --json` names the root `@`, a disk installation, no failed unit |
-| `tests/core.rs` `tx_rollback_root` | a transaction creates, changes and deletes files in the root and writes to `/home` and `/var/log`; `rachi tx rollback` asks for a reboot and refuses changes until then; after the reboot the root is `@` with the old content, the files outside it are kept, the replaced root is a `@backup-*` with the changes, nothing is left half-way; then a committed transaction leaves a pre/post pair |
+| `tests/core.rs` `doctor_clean` | on a fresh installation `rachi doctor --json` is one document without a critical finding, for root and for a normal user; `rachi state --json` names the root `@`, a disk installation, no failed unit |
+| `tests/core.rs` `doctor_fix_stray_image` | a file `rachios.efi.rollback-<id>` put on the boot partition is found by doctor (`rollback.stray_image`) and removed by `doctor --fix`; the image the machine starts is byte for byte the same |
+| `tests/core.rs` `tx_rollback_root` | a transaction creates, changes and deletes files in the root and writes to `/home` and `/var/log`; `rachi tx rollback` asks for a reboot and refuses changes until then; after the reboot the root is `@` with the old content, the files outside it are kept, the replaced root is a `@backup-*` with the changes, nothing is left half-way, and doctor does not call the snapshot gone back to an orphan; then a committed transaction leaves a pre/post pair, is taken back by its id and is listed as `rolled_back` before and after the second reboot, with both replaced roots kept |
 | `tests/core.rs` `fs_contract_btrfs` | the contract tests of the snapshot trait (`rachi-snap`, `contract_btrfs`) pass as root on the guest's own snapper and btrfs, and leave no snapshot behind |
 | `tests/core.rs` `tx_rollback_power_cut` | the power is cut while a rollback stands after one of four steps (the copy, the built image, the exchange of the roots, the renamed image; `VMTEST_CUT_POINTS` picks some): the system starts from `@`, `rachi doctor --fix` leaves wholly the old root (the transaction open, taken back again) or wholly the new one, and no second root, image or mount |
 | `tests/core.rs` `tx_rollback_secure_boot` | installed in Setup Mode as `install_secure_boot`: after a rollback the machine starts with Secure Boot on and the old content, its image signed and with the signed measurements; a rollback to a snapshot without the machine's signing keys is refused and changes nothing |
@@ -53,8 +54,8 @@ one run; with `VMTEST_INSTALLED=<directory>` they stay there, and a later run wi
 image starts from the saved state at once. There are two machines: `core`, and
 `core-secureboot` with the keys enrolled in its firmware. `rachi` is no package yet, so
 `vmtest-core.sh` builds it (release) and a scenario puts it into the started system, as it
-puts the contract test binary of `rachi-snap` there; `rachi` runs with `HOME=/root`, as under
-`sudo`.
+puts the contract test binary of `rachi-snap` there; `rachi` runs as the guest agent does, a
+service of root without `HOME`.
 
 ## Power cuts
 
