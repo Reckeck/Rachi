@@ -1,5 +1,5 @@
-# Builds the live image and boots it in a VM. Started by hand: it takes much
-# longer than the pull request checks and downloads a whole system.
+# Builds the live image, then boots and installs it in VMs. Started by hand: it
+# takes much longer than the pull request checks and downloads a whole system.
 name: iso
 
 on:
@@ -13,8 +13,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  live:
-    name: build the live image and boot it
+  image:
+    name: build the live image
     runs-on: ubuntu-latest
     steps:
       # Plain git instead of actions/checkout: the repository uses SHA-256
@@ -42,6 +42,44 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" out
           ls -lh out
 
+      - name: Keep the image
+        uses: actions/upload-artifact@v4
+        with:
+          name: rachios-test-iso
+          path: out/*.iso
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  # Two machines side by side: one boots the image and tries every way to
+  # install from it, the other installs once and works on what was installed.
+  vm:
+    name: ${{ matrix.name }}
+    needs: image
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: boot the image and install from it
+            script: scripts/vmtest-live.sh out/*.iso out/screenshots
+            screenshots: screenshots
+          - name: rachi on an installed system
+            script: scripts/vmtest-core.sh out/*.iso
+    steps:
+      - name: Checkout
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --quiet origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+
+      - name: Fetch the image
+        uses: actions/download-artifact@v4
+        with:
+          name: rachios-test-iso
+          path: out
+
       - name: Open /dev/kvm to the runner user
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
@@ -57,23 +95,15 @@ jobs:
           sudo chmod 0666 /dev/dri/renderD*
           ls -l /dev/dri
 
-      - name: Boot it in a VM
-        run: DEV_SHELL_TTY= scripts/dev-shell.sh scripts/vmtest-live.sh out/*.iso out/screenshots
+      - name: Run the scenarios
+        run: |
+          df -h .
+          DEV_SHELL_TTY= scripts/dev-shell.sh ${{ matrix.script }}
 
-      - name: Keep the screenshot
-        if: always()
+      - name: Keep the screenshots
+        if: always() && matrix.screenshots
         uses: actions/upload-artifact@v4
         with:
-          name: screenshots
+          name: ${{ matrix.screenshots }}
           path: out/screenshots
           if-no-files-found: ignore
-
-      - name: Keep the image
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: rachios-test-iso
-          path: out/*.iso
-          if-no-files-found: ignore
-          retention-days: 3
-          compression-level: 0
