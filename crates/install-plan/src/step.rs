@@ -27,19 +27,21 @@ pub struct MountSpec {
     pub options: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum FstabSource {
     /// The btrfs inside the encrypted container.
     Root,
     /// The boot partition.
     Boot,
+    /// A file of the installed system, by its absolute path.
+    File(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FstabEntry {
     pub source: FstabSource,
-    /// Absolute in the installed system.
+    /// Absolute in the installed system; `none` for what is not mounted.
     pub target: String,
     pub kind: String,
     pub options: String,
@@ -128,7 +130,12 @@ pub enum Step {
         /// The whole configuration of the boot loader.
         config: String,
     },
-    Secureboot,
+    /// The file hibernation writes the memory to.
+    Swapfile {
+        /// Absolute in the installed system.
+        path: String,
+        bytes: u64,
+    },
     Initramfs {
         disk: String,
         root_partition: u32,
@@ -138,7 +145,14 @@ pub enum Step {
         command_line: String,
         /// The unified kernel image, as a path inside the installed system.
         image: String,
+        /// The swap file the machine resumes from after hibernation, as a
+        /// path inside the installed system. Where it starts on the disk is
+        /// known only once it is there: this step asks the disk and puts
+        /// the answer into the command line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resume_from: Option<String>,
     },
+    Secureboot,
     Snapper {
         /// The name of the snapshot configuration.
         config: String,
@@ -150,7 +164,6 @@ pub enum Step {
         /// The description of the snapshot taken of the fresh system.
         first_snapshot: String,
     },
-    Swapfile,
     Persist,
     Browser,
     Services {
@@ -178,10 +191,10 @@ impl Step {
             Self::Hwdrivers { .. } => "hwdrivers",
             Self::Session { .. } => "session",
             Self::Bootloader { .. } => "bootloader",
-            Self::Secureboot => "secureboot",
+            Self::Swapfile { .. } => "swapfile",
             Self::Initramfs { .. } => "initramfs",
+            Self::Secureboot => "secureboot",
             Self::Snapper { .. } => "snapper",
-            Self::Swapfile => "swapfile",
             Self::Persist => "persist",
             Self::Browser => "browser",
             Self::Services { .. } => "services",

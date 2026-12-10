@@ -6,11 +6,14 @@ use crate::paths::TargetPaths;
 use crate::secret::Secret;
 use crate::traits::{
     BlockInfo, Bootloader, Chroot, Crypt, Disks, Files, FirmwareKind, Fs, LuksParams, Mount,
-    Packages, Probe, Result, SysError,
+    Packages, Probe, Result, Swapfile, SysError,
 };
 
 const LOADER_FILE: &str = "EFI/BOOT/BOOTX64.EFI";
 const SWAP_OFFSET: u64 = 533_760;
+const SWAP_MARK: &str = "swap";
+/// What a swap file is before it is finished: space without a signature.
+const UNFINISHED_SWAP: &[u8] = b"allocated";
 
 /// A disk of the fake machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -477,10 +480,35 @@ impl Fs for Fake {
         Ok(())
     }
 
-    fn make_swapfile(&mut self, path: &str, bytes: u64) -> Result<u64> {
+    fn make_swapfile(&mut self, path: &str, bytes: u64) -> Result<()> {
+        // The space is taken first and signed last; a tool stopped half-way
+        // leaves a file that is not a swap file yet.
+        self.put(path, UNFINISHED_SWAP, false);
         self.record(format!("swapfile {path} bytes={bytes}"))?;
-        self.put(path, b"swap", false);
-        Ok(SWAP_OFFSET)
+        // No two files start at the same place.
+        self.counter += 1;
+        let resume_offset = SWAP_OFFSET + 2048 * self.counter;
+        let content = format!("{SWAP_MARK} {bytes} {resume_offset}");
+        self.put(path, content.as_bytes(), false);
+        Ok(())
+    }
+
+    fn swapfile(&mut self, path: &str) -> Result<Option<Swapfile>> {
+        let Some(entry) = self.entry(path) else {
+            return Ok(None);
+        };
+        let content = String::from_utf8_lossy(&entry.content);
+        let mut fields = content.split(' ');
+        if fields.next() != Some(SWAP_MARK) {
+            return Ok(None);
+        }
+        let mut number = || fields.next().and_then(|field| field.parse().ok());
+        Ok(number()
+            .zip(number())
+            .map(|(bytes, resume_offset)| Swapfile {
+                bytes,
+                resume_offset,
+            }))
     }
 }
 
@@ -688,6 +716,30 @@ mod tests {
         assert!(fake.mount(&mapped, "/other", "subvol=@missing").is_err());
         assert!(fake.mount(&format!("{DISK}-part1"), "/boot", "").is_err());
         assert!(fake.partition(DISK, 3).is_err());
+    }
+
+    #[test]
+    fn a_swap_file_made_again_starts_elsewhere_and_a_half_made_one_is_none() {
+        let mut fake = machine();
+        let mapped = encrypted_btrfs(&mut fake);
+        fake.mount(&mapped, "/mnt", "subvol=@").unwrap();
+        assert_eq!(fake.swapfile("/mnt/swapfile").unwrap(), None);
+
+        fake.fail_on("swapfile ");
+        assert!(fake.make_swapfile("/mnt/swapfile", 4096).is_err());
+        assert_eq!(fake.swapfile("/mnt/swapfile").unwrap(), None);
+        assert!(fake.read("/mnt/swapfile").unwrap().is_some());
+
+        fake.make_swapfile("/mnt/swapfile", 4096).unwrap();
+        let first = fake.swapfile("/mnt/swapfile").unwrap().unwrap();
+        assert_eq!(first.bytes, 4096);
+        fake.make_swapfile("/mnt/swapfile", 8192).unwrap();
+        let second = fake.swapfile("/mnt/swapfile").unwrap().unwrap();
+        assert_eq!(second.bytes, 8192);
+        assert_ne!(first.resume_offset, second.resume_offset);
+
+        fake.unmount_under("/mnt").unwrap();
+        assert_eq!(fake.swapfile("/mnt/swapfile").unwrap(), None);
     }
 
     #[test]

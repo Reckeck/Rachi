@@ -28,7 +28,9 @@ steps whose `check` says "not done".
 | `fstab`, `crypttab`, `keyboard`, `session`, `finish` | the file has exactly the content the step would write |
 | `bootloader` | the loader is on the boot file system and its configuration has exactly the planned content |
 | `hwdrivers` | nothing to install, or its marker |
-| `unpack`, `locale`, `users`, `services`, `initramfs`, `snapper` | a marker in the target holding the step's parameters, written after the programs ran |
+| `swapfile` | a finished swap file of the planned size is at its path |
+| `initramfs` | its marker, and the command line file has exactly the content the step would write now |
+| `unpack`, `locale`, `users`, `services`, `snapper` | a marker in the target holding the step's parameters, written after the programs ran |
 
 An interrupted `unpack` is run again as a whole. When the package manager's lock is still in the
 target, it was killed in the middle, and neither its record of installed packages nor the files
@@ -45,6 +47,14 @@ emptied, and every step after it finds its files gone and runs again.
 it: the tool would make its own subvolume inside the root, and the snapshots belong in the
 `@snapshots` subvolume that `mount` already put at `/.snapshots`. It then takes the first
 snapshot, unless the record of snapshot 1 is there from a run that died before the marker.
+
+`swapfile` makes the file, in place of whatever is at its path: a half-made one, or one of
+another size. `initramfs` asks the disk where that file starts and writes
+`resume=UUID=<the btrfs> resume_offset=<pages>` into the command line built into the kernel
+image. Nothing remembers the offset between the two: a file made again starts elsewhere, the
+command line on the disk no longer matches, and `initramfs` is not done until the image is
+built again. So an installation interrupted anywhere ends with the offset of the file that is
+on the disk.
 
 `mount` is the one step that holds something: its `cleanup` unmounts the target and closes the
 container.

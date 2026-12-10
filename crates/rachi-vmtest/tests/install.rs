@@ -178,6 +178,13 @@ fn reboot_to_prompt(scenario: &mut Scenario, mut live: Agent) {
     vm.wait_off(Duration::from_secs(90))
         .expect("the live system powers off");
     vm.eject_image().expect("the medium is taken out");
+    start_to_prompt(scenario);
+}
+
+/// Starts the machine from its disk, up to the passphrase prompt. The
+/// console starts empty with the machine.
+fn start_to_prompt(scenario: &mut Scenario) {
+    let vm = scenario.vm.as_mut();
     vm.start().expect("the machine starts from its disk");
     wait_for_console(
         vm,
@@ -282,6 +289,107 @@ fn install_erase_uefi() {
 
     let failed = ask(&mut agent, "systemctl --failed --no-legend");
     println!("== failed units\n{failed}");
+    assert!(failed.is_empty(), "failed units:\n{failed}");
+    power_off(&mut scenario, agent);
+}
+
+/// The test machines have no TPM: with one, hibernation in a VM fails more
+/// often than not, for reasons that are not the installer's.
+#[test]
+#[ignore = "needs a test image, QEMU and OVMF: the iso workflow runs it"]
+fn install_hibernate_resume() {
+    let (mut scenario, mut live) = live_machine("hibernate");
+    let memory_kib: u64 = ask(&mut live, "awk '/^MemTotal:/ { print $2 }' /proc/meminfo")
+        .parse()
+        .expect("the live system tells its memory");
+    let (code, report) = shell(
+        &mut live,
+        &install_command(scenario.vm.as_ref()),
+        INSTALL_LIMIT,
+    );
+    println!("{report}");
+    assert_eq!(code, Some(0), "the installation failed");
+
+    plant_agent(&mut live);
+    reboot_to_prompt(&mut scenario, live);
+    enter(scenario.vm.as_mut(), PASSPHRASE);
+    let mut agent = agent_of(scenario.vm.as_mut(), "the installed system");
+
+    // The swap file holds the memory the installer saw, in whole mebibytes,
+    // and is in use.
+    let bytes: u64 = ask(&mut agent, "stat -c %s /swap/swapfile")
+        .parse()
+        .expect("the swap file has a size");
+    assert_eq!(bytes, memory_kib.div_ceil(1024) << 20);
+    let active = ask(&mut agent, "swapon --show=NAME,PRIO --noheadings");
+    assert!(
+        active
+            .lines()
+            .any(|line| line.split_whitespace().eq(["/swap/swapfile", "0"])),
+        "the swap file is not in use with priority 0:\n{active}"
+    );
+    let source = ask(&mut agent, "findmnt -no SOURCE /swap");
+    assert!(
+        source.ends_with("[/@swap]"),
+        "/swap is mounted from {source}"
+    );
+
+    // The kernel was told to resume from that very file.
+    let offset = ask(
+        &mut agent,
+        "btrfs inspect-internal map-swapfile -r /swap/swapfile",
+    );
+    assert_eq!(ask(&mut agent, "cat /sys/power/resume_offset"), offset);
+    let command_line = ask(&mut agent, "cat /proc/cmdline");
+    let holder = ask(&mut agent, "findmnt -no UUID /");
+    for argument in [
+        format!("resume=UUID={holder}"),
+        format!("resume_offset={offset}"),
+    ] {
+        assert!(
+            command_line
+                .split_whitespace()
+                .any(|given| given == argument),
+            "no {argument} in the command line: {command_line}"
+        );
+    }
+    let device = ask(
+        &mut agent,
+        "lsblk -no MAJ:MIN /dev/mapper/rachi-root | xargs",
+    );
+    assert_eq!(ask(&mut agent, "cat /sys/power/resume"), device);
+
+    // A process started before hibernation is alive after it, in the same boot.
+    ask(
+        &mut agent,
+        "systemd-run --quiet --unit rachi-hibernation-witness sleep infinity",
+    );
+    let witness = "systemctl show --property MainPID --value rachi-hibernation-witness; \
+                   cat /proc/sys/kernel/random/boot_id";
+    let before = ask(&mut agent, witness);
+    ask(
+        &mut agent,
+        "systemd-run --quiet --on-active=3 systemctl hibernate",
+    );
+    drop(agent);
+    scenario
+        .vm
+        .wait_off(Duration::from_secs(180))
+        .expect("the machine powers off once the memory is on the disk");
+
+    start_to_prompt(&mut scenario);
+    enter(scenario.vm.as_mut(), PASSPHRASE);
+    let mut agent = agent_of(scenario.vm.as_mut(), "the resumed system");
+    assert_eq!(
+        ask(&mut agent, witness),
+        before,
+        "the system started anew instead of resuming"
+    );
+    ask(
+        &mut agent,
+        "kill -0 \"$(systemctl show --property MainPID --value rachi-hibernation-witness)\"",
+    );
+    let failed = ask(&mut agent, "systemctl --failed --no-legend");
     assert!(failed.is_empty(), "failed units:\n{failed}");
     power_off(&mut scenario, agent);
 }

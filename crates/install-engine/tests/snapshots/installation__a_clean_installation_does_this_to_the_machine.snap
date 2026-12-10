@@ -27,7 +27,7 @@ mount /dev/mapper/rachi-root /mnt/swap subvol=@swap,noatime,compress=zstd:1,disc
 mount /dev/disk/by-id/virtio-target-part1 /mnt/efi umask=0077
 packages /mnt from /live/repo: base linux linux-firmware mkinitcpio btrfs-progs cryptsetup snapper dosfstools sudo polkit networkmanager limine niri xwayland-satellite greetd greetd-tuigreet waybar fuzzel mako swaybg swaylock swayidle alacritty xdg-desktop-portal-gtk mesa pipewire wireplumber noto-fonts otf-font-awesome
 write /mnt/var/lib/rachi/install/steps/unpack mode=644 bytes=414
-write /mnt/etc/fstab mode=644 bytes=688
+write /mnt/etc/fstab mode=644 bytes=732
 write /mnt/etc/crypttab.initramfs mode=600 bytes=79
 write /mnt/etc/locale.gen mode=644 bytes=36
 write /mnt/etc/locale.conf mode=644 bytes=17
@@ -46,12 +46,13 @@ write /mnt/var/lib/rachi/install/steps/hwdrivers mode=644 bytes=97
 write /mnt/etc/greetd/config.toml mode=644 bytes=152
 bootloader /mnt/efi
 write /mnt/efi/limine.conf mode=644 bytes=79
+swapfile /mnt/swap/swapfile bytes=8589934592
 write /mnt/etc/mkinitcpio.conf.d/rachios.conf mode=644 bytes=94
-write /mnt/etc/kernel/cmdline mode=644 bytes=115
+write /mnt/etc/kernel/cmdline mode=644 bytes=159
 write /mnt/etc/mkinitcpio.d/linux.preset mode=644 bytes=134
 chroot /mnt: install --directory /efi/EFI/Linux
 chroot /mnt: mkinitcpio --allpresets
-write /mnt/var/lib/rachi/install/steps/initramfs mode=644 bytes=398
+write /mnt/var/lib/rachi/install/steps/initramfs mode=644 bytes=429
 write /mnt/etc/snapper/configs/root mode=640 bytes=547
 write /mnt/etc/conf.d/snapper mode=644 bytes=23
 chroot /mnt: chmod 750 /.snapshots

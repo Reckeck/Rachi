@@ -7,11 +7,15 @@ use install_engine::{EngineError, Summary, run};
 use install_jobs::{Context, Secrets, jobs};
 use install_model::InstallConfig;
 use install_plan::{Facts, InstallPlan, plan};
-use install_sys::{CpuVendor, Fake, FakeDisk, Files, FirmwareKind, GpuVendor, Hardware, Secret};
+use install_sys::{
+    CpuVendor, Crypt, Fake, FakeDisk, Files, FirmwareKind, Fs, GpuVendor, Hardware, LuksParams,
+    Probe, Secret, Swapfile,
+};
 
 const DISK: &str = "/dev/disk/by-id/virtio-target";
 const TARGET: &str = "/mnt";
 const GIB: u64 = 1 << 30;
+const MEMORY: u64 = 8 * GIB;
 /// How the transcript starts the packages of every machine, and those of this one's hardware.
 const SYSTEM_PACKAGES: &str = "packages /mnt from /live/repo: base ";
 const HARDWARE_PACKAGES: &str = "packages /mnt from /live/repo: intel-ucode ";
@@ -44,10 +48,15 @@ fn hardware() -> Hardware {
 }
 
 fn the_plan() -> InstallPlan {
+    plan_for_memory(MEMORY)
+}
+
+fn plan_for_memory(memory_bytes: u64) -> InstallPlan {
     let config = InstallConfig::from_toml(ANSWERS).unwrap();
     let facts = Facts {
         disk_bytes: 64 * GIB,
         rotational: false,
+        memory_bytes,
         uefi: true,
         repository: "/live/repo".to_owned(),
         kernel_args: Vec::new(),
@@ -57,7 +66,7 @@ fn the_plan() -> InstallPlan {
 }
 
 fn machine() -> Fake {
-    Fake::new(FirmwareKind::Uefi, 8 * GIB).with_disk(DISK, FakeDisk::new(64 * GIB))
+    Fake::new(FirmwareKind::Uefi, MEMORY).with_disk(DISK, FakeDisk::new(64 * GIB))
 }
 
 fn secrets() -> Secrets {
@@ -72,6 +81,10 @@ fn secrets() -> Secrets {
 }
 
 fn walk(fake: &mut Fake) -> Result<Summary, EngineError> {
+    walk_plan(fake, &the_plan())
+}
+
+fn walk_plan(fake: &mut Fake, plan: &InstallPlan) -> Result<Summary, EngineError> {
     let secrets = secrets();
     let mut context = Context {
         system: fake,
@@ -79,11 +92,57 @@ fn walk(fake: &mut Fake) -> Result<Summary, EngineError> {
         target: TARGET,
     };
     run(
-        &jobs(&the_plan()),
+        &jobs(plan),
         &mut context,
         &AtomicBool::new(false),
         &mut |_| {},
     )
+}
+
+/// What hibernation depends on, read from the disk of a finished
+/// installation.
+struct Hibernation {
+    /// The command line built into the kernel image.
+    command_line: String,
+    swapfile: Swapfile,
+    /// What the command line has to say for a resume from that file.
+    expected: String,
+}
+
+fn hibernation_of(fake: &mut Fake) -> Hibernation {
+    let params = LuksParams {
+        pbkdf: "argon2id".to_owned(),
+        allow_discards: true,
+    };
+    let mapped = fake
+        .luks_open(
+            &format!("{DISK}-part2"),
+            "rachi-root",
+            &Secret::new("correct horse"),
+            &params,
+        )
+        .unwrap();
+    fake.mount(&mapped, TARGET, "subvol=@").unwrap();
+    fake.mount(&mapped, "/mnt/swap", "subvol=@swap").unwrap();
+    let command_line = fake
+        .read("/mnt/etc/kernel/cmdline")
+        .unwrap()
+        .expect("the command line was written");
+    let swapfile = fake
+        .swapfile("/mnt/swap/swapfile")
+        .unwrap()
+        .expect("the swap file is there");
+    let holder = fake.block_info(&mapped).unwrap().uuid.unwrap();
+    fake.unmount_under(TARGET).unwrap();
+    fake.luks_close("rachi-root").unwrap();
+    Hibernation {
+        command_line: String::from_utf8(command_line).unwrap(),
+        swapfile,
+        expected: format!(
+            " resume=UUID={holder} resume_offset={}\n",
+            swapfile.resume_offset
+        ),
+    }
 }
 
 fn count(fake: &Fake, prefix: &str) -> usize {
@@ -99,8 +158,8 @@ fn a_clean_installation_does_this_to_the_machine() {
     assert_eq!(
         walk(&mut fake),
         Ok(Summary {
-            ran: 16,
-            skipped: 4
+            ran: 17,
+            skipped: 3
         })
     );
     let transcript = fake.transcript().join("\n");
@@ -201,6 +260,71 @@ fn a_first_snapshot_that_was_taken_is_not_taken_again() {
 }
 
 #[test]
+fn the_kernel_image_names_the_swap_file_that_is_on_the_disk() {
+    let mut fake = machine();
+    walk(&mut fake).unwrap();
+    let position = |prefix: &str| {
+        fake.transcript()
+            .iter()
+            .position(|line| line.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no `{prefix}` in the transcript"))
+    };
+    let made = position(&format!("swapfile /mnt/swap/swapfile bytes={MEMORY}"));
+    let named = position("write /mnt/etc/kernel/cmdline ");
+    let built = position("chroot /mnt: mkinitcpio ");
+    assert!(made < named && named < built);
+
+    let found = hibernation_of(&mut fake);
+    assert_eq!(found.swapfile.bytes, MEMORY);
+    assert!(
+        found.command_line.ends_with(&found.expected),
+        "`{}` does not end with `{}`",
+        found.command_line,
+        found.expected
+    );
+}
+
+#[test]
+fn a_swap_file_made_again_gets_the_kernel_image_built_again_with_its_offset() {
+    let mut fake = machine();
+    walk(&mut fake).unwrap();
+    let first = hibernation_of(&mut fake);
+
+    // The same installation walked with a plan for more memory: the file on
+    // the disk is too small, so another one takes its place.
+    fake.clear_transcript();
+    walk_plan(&mut fake, &plan_for_memory(2 * MEMORY)).unwrap();
+    assert_eq!(count(&fake, "swapfile /mnt/swap/swapfile "), 1);
+    assert_eq!(count(&fake, "chroot /mnt: mkinitcpio "), 1);
+    assert_eq!(count(&fake, "packages "), 0);
+    assert_eq!(count(&fake, "mkfs."), 0);
+
+    let second = hibernation_of(&mut fake);
+    assert_eq!(second.swapfile.bytes, 2 * MEMORY);
+    assert_ne!(second.swapfile.resume_offset, first.swapfile.resume_offset);
+    assert!(
+        second.command_line.ends_with(&second.expected),
+        "`{}` does not end with `{}`",
+        second.command_line,
+        second.expected
+    );
+}
+
+#[test]
+fn a_swap_file_left_half_made_is_made_again() {
+    let mut fake = machine();
+    fake.fail_on("swapfile ");
+    assert!(walk(&mut fake).is_err());
+    assert_eq!(count(&fake, "chroot /mnt: mkinitcpio "), 0);
+    fake.clear_transcript();
+    walk(&mut fake).unwrap();
+    assert_eq!(count(&fake, "swapfile /mnt/swap/swapfile "), 1);
+    assert_eq!(count(&fake, "packages "), 0);
+    let found = hibernation_of(&mut fake);
+    assert!(found.command_line.ends_with(&found.expected));
+}
+
+#[test]
 fn packages_interrupted_half_way_go_into_an_emptied_target() {
     let mut fake = machine();
     fake.fail_on("packages ");
@@ -248,6 +372,7 @@ fn a_machine_without_known_hardware_installs_no_hardware_packages() {
     let facts = Facts {
         disk_bytes: 64 * GIB,
         rotational: false,
+        memory_bytes: MEMORY,
         uefi: true,
         repository: "/live/repo".to_owned(),
         kernel_args: Vec::new(),
@@ -269,8 +394,8 @@ fn a_machine_without_known_hardware_installs_no_hardware_packages() {
     assert_eq!(
         summary,
         Ok(Summary {
-            ran: 15,
-            skipped: 5
+            ran: 16,
+            skipped: 4
         })
     );
     assert_eq!(count(&fake, "packages "), 1);
@@ -328,6 +453,16 @@ fn an_installation_interrupted_at_any_call_can_be_resumed() {
                 skipped: 19
             }),
             "after call {index} `{call}`"
+        );
+
+        // Wherever it was interrupted, the machine resumes from the swap
+        // file that is on the disk now.
+        let found = hibernation_of(&mut fake);
+        assert!(
+            found.command_line.ends_with(&found.expected),
+            "call {index} `{call}`: `{}` does not end with `{}`",
+            found.command_line,
+            found.expected
         );
     }
 }

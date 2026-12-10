@@ -6,6 +6,7 @@ use install_model::{Firmware, InstallConfig, LayoutError, erase_layout};
 use crate::hardware::{hardware_packages, initramfs_hooks};
 use crate::step::{FstabEntry, FstabSource, InstallPlan, Luks, MountSpec, PlannedUser, Step};
 
+const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 /// Room for the installed system itself and its first snapshots, before the
 /// user's own data.
@@ -34,6 +35,12 @@ const INITRAMFS_HOOKS: &[&str] = &[
     "filesystems",
     "fsck",
 ];
+
+const SWAP_TARGET: &str = "swap";
+const SWAPFILE: &str = "swapfile";
+/// Compressed memory is the swap of everyday use and has priority 100; the
+/// file is there for hibernation and comes after it.
+const SWAPFILE_OPTIONS: &str = "defaults,pri=0";
 
 const SNAPSHOTS_TARGET: &str = ".snapshots";
 const ROOT_SNAPSHOTS: &str = "root";
@@ -75,7 +82,7 @@ const SUBVOLUMES: &[(&str, &str)] = &[
     ("@var_log", "var/log"),
     ("@var_cache", "var/cache"),
     ("@containers", "var/lib/containers"),
-    ("@swap", "swap"),
+    ("@swap", SWAP_TARGET),
 ];
 
 const BASE_PACKAGES: &[&str] = &[
@@ -119,6 +126,8 @@ const SESSION_PACKAGES: &[&str] = &[
 pub struct Facts {
     pub disk_bytes: u64,
     pub rotational: bool,
+    /// The memory the system sees; hibernation writes all of it to the disk.
+    pub memory_bytes: u64,
     pub uefi: bool,
     /// Where the live medium keeps its package repository.
     pub repository: String,
@@ -172,6 +181,12 @@ fn btrfs_options(rotational: bool) -> String {
     format!("noatime,compress=zstd:1,{medium}")
 }
 
+/// The size of the file hibernation writes the memory to: the memory itself,
+/// in whole mebibytes.
+pub fn swapfile_bytes(memory_bytes: u64) -> u64 {
+    memory_bytes.div_ceil(MIB) * MIB
+}
+
 /// Every package an installation with these compositors puts on the disk.
 /// The live medium carries exactly these, with their dependencies.
 pub fn target_packages(compositors: &[String]) -> Vec<String> {
@@ -202,8 +217,10 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
     }
 
     let user_data = config.sizes.user_data_gib.unwrap_or(DEFAULT_USER_DATA_GIB) * GIB;
-    let layout =
-        erase_layout(facts.disk_bytes, SYSTEM_BYTES + user_data).map_err(PlanError::Layout)?;
+    let swap = swapfile_bytes(facts.memory_bytes);
+    let layout = erase_layout(facts.disk_bytes, SYSTEM_BYTES + user_data + swap)
+        .map_err(PlanError::Layout)?;
+    let swapfile = format!("/{SWAP_TARGET}/{SWAPFILE}");
     let disk = config.disk.target.clone();
     let luks = Luks {
         label: ROOT_LABEL.to_owned(),
@@ -250,6 +267,13 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
         kind: "vfat".to_owned(),
         options: boot.options.clone(),
         pass: 2,
+    });
+    entries.push(FstabEntry {
+        source: FstabSource::File(swapfile.clone()),
+        target: "none".to_owned(),
+        kind: "swap".to_owned(),
+        options: SWAPFILE_OPTIONS.to_owned(),
+        pass: 0,
     });
 
     let packages = target_packages(&config.session.wm);
@@ -341,7 +365,10 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
                 "timeout: 3\n\n/RachiOS\n    protocol: efi\n    path: boot():/{IMAGE}\n"
             ),
         },
-        Step::Secureboot,
+        Step::Swapfile {
+            path: swapfile.clone(),
+            bytes: swap,
+        },
         Step::Initramfs {
             disk: initramfs_disk,
             root_partition: ROOT_PARTITION,
@@ -349,14 +376,15 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
             hooks: initramfs_hooks(owned(INITRAMFS_HOOKS), &facts.hardware),
             command_line,
             image: format!("/{BOOT_TARGET}/{IMAGE}"),
+            resume_from: Some(swapfile),
         },
+        Step::Secureboot,
         Step::Snapper {
             config: ROOT_SNAPSHOTS.to_owned(),
             settings: ROOT_SNAPSHOT_SETTINGS.to_owned(),
             snapshots: format!("/{SNAPSHOTS_TARGET}"),
             first_snapshot: FIRST_SNAPSHOT.to_owned(),
         },
-        Step::Swapfile,
         Step::Persist,
         Step::Browser,
         Step::Services {
@@ -397,10 +425,15 @@ admin = true
         InstallConfig::from_toml(ANSWERS).unwrap()
     }
 
+    fn minimum_for(memory_bytes: u64) -> u64 {
+        install_model::minimum_disk_bytes(SYSTEM_BYTES + DEFAULT_USER_DATA_GIB * GIB + memory_bytes)
+    }
+
     fn facts() -> Facts {
         Facts {
             disk_bytes: 64 * GIB,
             rotational: false,
+            memory_bytes: 8 * GIB,
             uefi: true,
             repository: "/live/repo".to_owned(),
             kernel_args: Vec::new(),
@@ -454,10 +487,10 @@ admin = true
                 "hwdrivers",
                 "session",
                 "bootloader",
-                "secureboot",
-                "initramfs",
-                "snapper",
                 "swapfile",
+                "initramfs",
+                "secureboot",
+                "snapper",
                 "persist",
                 "browser",
                 "services",
@@ -497,6 +530,83 @@ admin = true
         assert_eq!(
             command_line,
             "root=/dev/mapper/rachi-root rootflags=subvol=@ rw"
+        );
+    }
+
+    #[test]
+    fn the_swap_file_is_the_memory_in_whole_mebibytes() {
+        assert_eq!(swapfile_bytes(0), 0);
+        assert_eq!(swapfile_bytes(1), MIB);
+        assert_eq!(swapfile_bytes(MIB), MIB);
+        assert_eq!(swapfile_bytes(16_303_428 * 1024), 15_922 * MIB);
+        assert_eq!(swapfile_bytes(8 * GIB), 8 * GIB);
+    }
+
+    #[test]
+    fn hibernation_gets_a_swap_file_made_before_the_image_that_names_it() {
+        let odd_memory = Facts {
+            memory_bytes: 4 * GIB - 4096,
+            ..facts()
+        };
+        let planned = plan(&config(), &odd_memory).unwrap();
+        let position = |id: &str| {
+            planned
+                .jobs
+                .iter()
+                .position(|step| step.id() == id)
+                .unwrap()
+        };
+        assert!(position("swapfile") < position("initramfs"));
+        assert_eq!(
+            planned.jobs[position("swapfile")],
+            Step::Swapfile {
+                path: "/swap/swapfile".to_owned(),
+                bytes: 4 * GIB,
+            }
+        );
+        let Step::Initramfs { resume_from, .. } = &planned.jobs[position("initramfs")] else {
+            panic!("the initramfs step has parameters")
+        };
+        assert_eq!(resume_from.as_deref(), Some("/swap/swapfile"));
+
+        let Step::Fstab { entries, .. } = &planned.jobs[position("fstab")] else {
+            panic!("the fstab step has parameters")
+        };
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.target == "/swap" && entry.options.starts_with("subvol=@swap,"))
+        );
+        assert_eq!(
+            entries.last(),
+            Some(&FstabEntry {
+                source: FstabSource::File("/swap/swapfile".to_owned()),
+                target: "none".to_owned(),
+                kind: "swap".to_owned(),
+                options: "defaults,pri=0".to_owned(),
+                pass: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn the_disk_has_to_hold_the_memory_too() {
+        let enough = minimum_for(8 * GIB);
+        let fits = Facts {
+            disk_bytes: enough,
+            ..facts()
+        };
+        assert!(plan(&config(), &fits).is_ok());
+        let more_memory = Facts {
+            memory_bytes: 16 * GIB,
+            ..fits
+        };
+        assert_eq!(
+            plan(&config(), &more_memory),
+            Err(PlanError::Layout(LayoutError::DiskTooSmall {
+                needed: minimum_for(16 * GIB),
+                available: enough,
+            }))
         );
     }
 

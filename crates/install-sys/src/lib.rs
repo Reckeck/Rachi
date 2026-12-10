@@ -18,5 +18,5 @@ pub use real::Real;
 pub use secret::Secret;
 pub use traits::{
     BlockInfo, Bootloader, Chroot, Crypt, Disks, Files, FirmwareKind, Fs, LuksParams, Mount,
-    Packages, Probe, Result, SysError, System,
+    Packages, Probe, Result, Swapfile, SysError, System,
 };

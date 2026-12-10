@@ -59,6 +59,15 @@ pub struct LuksParams {
     pub allow_discards: bool,
 }
 
+/// A finished swap file, as it lies on the disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Swapfile {
+    pub bytes: u64,
+    /// Where the file starts on its device, in pages: what the kernel is
+    /// told to resume from. Another file at the same path starts elsewhere.
+    pub resume_offset: u64,
+}
+
 pub trait Probe {
     fn firmware(&mut self) -> Result<FirmwareKind>;
     fn memory_bytes(&mut self) -> Result<u64>;
@@ -107,8 +116,11 @@ pub trait Fs {
     fn mounts_under(&mut self, root: &str) -> Result<Vec<Mount>>;
     /// Unmounts everything at or under `root`, innermost first.
     fn unmount_under(&mut self, root: &str) -> Result<()>;
-    /// Makes a swap file of `bytes` and returns its resume offset.
-    fn make_swapfile(&mut self, path: &str, bytes: u64) -> Result<u64>;
+    /// Makes a swap file of `bytes` at `path`, in place of whatever is there.
+    fn make_swapfile(&mut self, path: &str, bytes: u64) -> Result<()>;
+    /// The swap file at `path`; `None` when nothing is there or what is
+    /// there was never finished.
+    fn swapfile(&mut self, path: &str) -> Result<Option<Swapfile>>;
 }
 
 pub trait Packages {

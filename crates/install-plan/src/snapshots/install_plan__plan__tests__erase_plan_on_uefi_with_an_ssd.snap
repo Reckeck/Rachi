@@ -190,6 +190,15 @@ expression: "plan(&config(), &facts()).unwrap()"
             "kind": "vfat",
             "options": "umask=0077",
             "pass": 2
+          },
+          {
+            "source": {
+              "file": "/swap/swapfile"
+            },
+            "target": "none",
+            "kind": "swap",
+            "options": "defaults,pri=0",
+            "pass": 0
           }
         ]
       }
@@ -257,7 +266,11 @@ expression: "plan(&config(), &facts()).unwrap()"
       }
     },
     {
-      "id": "secureboot"
+      "id": "swapfile",
+      "params": {
+        "path": "/swap/swapfile",
+        "bytes": 8589934592
+      }
     },
     {
       "id": "initramfs",
@@ -282,8 +295,12 @@ expression: "plan(&config(), &facts()).unwrap()"
           "fsck"
         ],
         "command_line": "root=/dev/mapper/rachi-root rootflags=subvol=@ rw",
-        "image": "/efi/EFI/Linux/rachios.efi"
+        "image": "/efi/EFI/Linux/rachios.efi",
+        "resume_from": "/swap/swapfile"
       }
+    },
+    {
+      "id": "secureboot"
     },
     {
       "id": "snapper",
@@ -293,9 +310,6 @@ expression: "plan(&config(), &facts()).unwrap()"
         "snapshots": "/.snapshots",
         "first_snapshot": "fresh installation"
       }
-    },
-    {
-      "id": "swapfile"
     },
     {
       "id": "persist"

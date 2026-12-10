@@ -37,7 +37,8 @@ expression: touched
         "fsck"
       ],
       "command_line": "root=/dev/mapper/rachi-root rootflags=subvol=@ rw",
-      "image": "/efi/EFI/Linux/rachios.efi"
+      "image": "/efi/EFI/Linux/rachios.efi",
+      "resume_from": "/swap/swapfile"
     }
   }
 ]

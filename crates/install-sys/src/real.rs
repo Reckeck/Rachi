@@ -5,7 +5,7 @@
 //! tested here without a disk is the reading of the tools' output.
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -16,7 +16,7 @@ use crate::paths::TargetPaths;
 use crate::secret::Secret;
 use crate::traits::{
     BlockInfo, Bootloader, Chroot, Crypt, Disks, Files, FirmwareKind, Fs, LuksParams, Mount,
-    Packages, Probe, Result, SysError,
+    Packages, Probe, Result, Swapfile, SysError,
 };
 
 const EFI_FIRMWARE_MARK: &str = "/sys/firmware/efi";
@@ -29,6 +29,9 @@ const LOADER_SOURCE: &str = "/usr/share/limine/BOOTX64.EFI";
 const LOADER_FILE: &str = "EFI/BOOT/BOOTX64.EFI";
 const SCRATCH_DIR: &str = "/run/rachi-install";
 const OFFLINE_REPOSITORY: &str = "rachi-offline";
+/// The last bytes of a swap area's first page, written when it is finished.
+const SWAP_SIGNATURE: &[u8] = b"SWAPSPACE2";
+const PAGE_BYTES: u64 = 4096;
 
 /// Runs the system's tools. Needs root.
 #[derive(Debug, Default)]
@@ -146,6 +149,24 @@ fn parse_mounts(table: &str, root: &str) -> Vec<Mount> {
 }
 
 /// The partitions of a disk in `lsblk -lnpo NAME,TYPE` output, in order.
+/// The size of the swap area in the file at `path`; `None` when there is no
+/// file or it does not carry the signature of a finished swap area.
+fn signed_swap_bytes(path: &Path) -> std::io::Result<Option<u64>> {
+    let mut file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let bytes = file.metadata()?.len();
+    if bytes < PAGE_BYTES {
+        return Ok(None);
+    }
+    let mut signature = [0; SWAP_SIGNATURE.len()];
+    file.seek(SeekFrom::Start(PAGE_BYTES - SWAP_SIGNATURE.len() as u64))?;
+    file.read_exact(&mut signature)?;
+    Ok((signature == SWAP_SIGNATURE).then_some(bytes))
+}
+
 fn parse_partitions(listing: &str) -> Vec<String> {
     listing
         .lines()
@@ -358,7 +379,12 @@ impl Fs for Real {
         Ok(())
     }
 
-    fn make_swapfile(&mut self, path: &str, bytes: u64) -> Result<u64> {
+    fn make_swapfile(&mut self, path: &str, bytes: u64) -> Result<()> {
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(io_failure("remove", path)(error)),
+        }
         tool(
             "btrfs",
             &[
@@ -370,17 +396,29 @@ impl Fs for Real {
             ],
             None,
         )?;
+        Ok(())
+    }
+
+    fn swapfile(&mut self, path: &str) -> Result<Option<Swapfile>> {
+        let Some(bytes) = signed_swap_bytes(Path::new(path)).map_err(io_failure("read", path))?
+        else {
+            return Ok(None);
+        };
         let printed = tool(
             "btrfs",
             &["inspect-internal", "map-swapfile", "-r", path],
             None,
         )?;
-        printed.trim().parse().map_err(|_| {
+        let resume_offset = printed.trim().parse().map_err(|_| {
             failure(
                 "swap file offset",
                 format!("`{}` is not an offset", printed.trim()),
             )
-        })
+        })?;
+        Ok(Some(Swapfile {
+            bytes,
+            resume_offset,
+        }))
     }
 }
 
@@ -699,6 +737,25 @@ mod tests {
         assert!(error.message.contains("exit status: 3"), "{error}");
         assert!(error.message.ends_with("first | last"), "{error}");
         assert_eq!(tool("cat", &[], Some(b"fed")).unwrap(), "fed");
+    }
+
+    #[test]
+    fn only_a_file_with_the_signature_in_its_first_page_is_a_swap_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("swapfile");
+        assert_eq!(signed_swap_bytes(&path).unwrap(), None);
+
+        fs::write(&path, b"short").unwrap();
+        assert_eq!(signed_swap_bytes(&path).unwrap(), None);
+
+        let mut area = vec![0_u8; 2 * PAGE_BYTES as usize];
+        fs::write(&path, &area).unwrap();
+        assert_eq!(signed_swap_bytes(&path).unwrap(), None);
+
+        let end = PAGE_BYTES as usize;
+        area[end - SWAP_SIGNATURE.len()..end].copy_from_slice(SWAP_SIGNATURE);
+        fs::write(&path, &area).unwrap();
+        assert_eq!(signed_swap_bytes(&path).unwrap(), Some(2 * PAGE_BYTES));
     }
 
     #[test]

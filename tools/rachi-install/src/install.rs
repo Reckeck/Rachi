@@ -139,7 +139,6 @@ fn load_secrets(system: &mut dyn System, config: &InstallConfig) -> Result<Secre
 
 struct Machine {
     firmware: FirmwareKind,
-    memory: u64,
     facts: Facts,
 }
 
@@ -154,16 +153,13 @@ fn probe(
     let facts = Facts {
         disk_bytes: system.disk_size(disk).map_err(probe_failed)?,
         rotational: system.is_rotational(disk).map_err(probe_failed)?,
+        memory_bytes: system.memory_bytes().map_err(probe_failed)?,
         uefi: firmware == FirmwareKind::Uefi,
         repository: repository.to_owned(),
         kernel_args: kernel_args.to_vec(),
         hardware: system.hardware().map_err(probe_failed)?,
     };
-    Ok(Machine {
-        firmware,
-        memory: system.memory_bytes().map_err(probe_failed)?,
-        facts,
-    })
+    Ok(Machine { firmware, facts })
 }
 
 fn make_plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, AgentError> {
@@ -373,7 +369,7 @@ pub fn run(
     let steps = jobs(&state.plan);
 
     if request.dry_run {
-        let mut model = Fake::new(machine.firmware, machine.memory)
+        let mut model = Fake::new(machine.firmware, machine.facts.memory_bytes)
             .with_disk(&disk, FakeDisk::new(machine.facts.disk_bytes));
         let reports = carry_out(
             &steps,

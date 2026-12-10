@@ -9,6 +9,7 @@ const ADMIN_GROUP: &str = "wheel";
 const GREETER_USER: &str = "greeter";
 /// What the snapshot tool gives the directory of snapshots it makes itself.
 const SNAPSHOTS_MODE: &str = "750";
+const MIB: u64 = 1 << 20;
 
 /// Turns a plan into the steps that carry it out, in the plan's order.
 pub fn jobs(plan: &InstallPlan) -> Vec<Box<dyn Job>> {
@@ -91,6 +92,10 @@ fn fstab_text(context: &mut Context<'_>, step: &Step) -> Result<String> {
         let uuid = match source {
             FstabSource::Root => &root,
             FstabSource::Boot => &boot,
+            FstabSource::File(path) => {
+                text.push_str(&format!("{path}\t{target}\t{kind}\t{options}\t0\t{pass}\n"));
+                continue;
+            }
         };
         let uuid = uuid
             .as_ref()
@@ -126,6 +131,55 @@ fn crypttab_text(context: &mut Context<'_>, step: &Step) -> Result<String> {
         "# Written by the installer.\n{}\tUUID={uuid}\tnone\t{options}\n",
         luks.name
     ))
+}
+
+/// The command line built into the kernel image. `None` while the swap file
+/// it has to name is not there: the line cannot be written yet.
+fn command_line_text(context: &mut Context<'_>, step: &Step) -> Result<Option<String>> {
+    let Step::Initramfs {
+        disk,
+        root_partition,
+        luks,
+        command_line,
+        resume_from,
+        ..
+    } = step
+    else {
+        unreachable!("called for initramfs only")
+    };
+    let device = context.system.partition(disk, *root_partition)?;
+    let container = context
+        .system
+        .block_info(&device)?
+        .uuid
+        .ok_or_else(|| failure(step, "the root container has no identifier"))?;
+    let mut line = format!("rd.luks.name={container}={}", luks.name);
+    if luks.allow_discards {
+        line.push_str(" rd.luks.options=discard");
+    }
+    line.push(' ');
+    line.push_str(command_line);
+    if let Some(swapfile) = resume_from {
+        let paths = TargetPaths::new(context.target);
+        let Some(found) = context.system.swapfile(&paths.at(swapfile))? else {
+            return Ok(None);
+        };
+        let mapped = context
+            .system
+            .luks_opened(&luks.name)?
+            .ok_or_else(|| failure(step, "the root container is not open"))?;
+        let holder = context
+            .system
+            .block_info(&mapped)?
+            .uuid
+            .ok_or_else(|| failure(step, "the root file system has no identifier"))?;
+        line.push_str(&format!(
+            " resume=UUID={holder} resume_offset={}",
+            found.resume_offset
+        ));
+    }
+    line.push('\n');
+    Ok(Some(line))
 }
 
 fn keyboard_files(paths: &TargetPaths, layouts: &[String]) -> [(String, String); 2] {
@@ -261,7 +315,13 @@ impl Job for StepJob {
             Step::Hwdrivers { packages, .. } => {
                 format!("install the hardware packages: {}", packages.join(", "))
             }
-            Step::Secureboot | Step::Swapfile | Step::Persist | Step::Browser => {
+            Step::Swapfile { bytes, .. } => {
+                format!(
+                    "make a swap file of {} MiB for hibernation",
+                    bytes.div_ceil(MIB)
+                )
+            }
+            Step::Secureboot | Step::Persist | Step::Browser => {
                 "nothing to do in this version".to_owned()
             }
         }
@@ -337,7 +397,19 @@ impl Job for StepJob {
                 let installed = context.system.uefi_installed(&paths.at(boot))?;
                 Ok(installed && file_is(context, &paths.loader_config(boot), config)?)
             }
-            Step::Initramfs { .. } | Step::Snapper { .. } => self.marked(context),
+            Step::Swapfile { path, bytes } => Ok(context
+                .system
+                .swapfile(&paths.at(path))?
+                .is_some_and(|found| found.bytes == *bytes)),
+            // The image is done when it was built from the command line the
+            // disk asks for now: a swap file made again starts elsewhere.
+            Step::Initramfs { .. } => {
+                let Some(line) = command_line_text(context, &self.step)? else {
+                    return Ok(false);
+                };
+                Ok(self.marked(context)? && file_is(context, &paths.kernel_command_line(), &line)?)
+            }
+            Step::Snapper { .. } => self.marked(context),
             // A lock nobody holds means a package manager was killed in the
             // target, in this step or in a later one that installs packages:
             // the target is not trusted, so the packages are not there.
@@ -350,7 +422,7 @@ impl Job for StepJob {
                 self.marked(context)
             }
             Step::Hwdrivers { packages, .. } => Ok(packages.is_empty() || self.marked(context)?),
-            Step::Secureboot | Step::Swapfile | Step::Persist | Step::Browser => Ok(true),
+            Step::Secureboot | Step::Persist | Step::Browser => Ok(true),
         }
     }
 
@@ -514,28 +586,15 @@ impl Job for StepJob {
                     .system
                     .write(&paths.loader_config(boot), config.as_bytes(), 0o644)
             }
-            Step::Initramfs {
-                disk,
-                root_partition,
-                luks,
-                hooks,
-                command_line,
-                image,
-            } => {
-                let device = context.system.partition(disk, *root_partition)?;
-                let uuid =
-                    context.system.block_info(&device)?.uuid.ok_or_else(|| {
-                        failure(&self.step, "the root container has no identifier")
-                    })?;
-                let mut container = format!("rd.luks.name={uuid}={}", luks.name);
-                if luks.allow_discards {
-                    container.push_str(" rd.luks.options=discard");
-                }
+            Step::Swapfile { path, bytes } => context.system.make_swapfile(&paths.at(path), *bytes),
+            Step::Initramfs { hooks, image, .. } => {
+                let line = command_line_text(context, &self.step)?.ok_or_else(|| {
+                    failure(&self.step, "the swap file to resume from is not there")
+                })?;
                 let hooks = format!("HOOKS=({})\n", hooks.join(" "));
                 context
                     .system
                     .write(&paths.initramfs_config(), hooks.as_bytes(), 0o644)?;
-                let line = format!("{container} {command_line}\n");
                 context
                     .system
                     .write(&paths.kernel_command_line(), line.as_bytes(), 0o644)?;
@@ -614,7 +673,7 @@ impl Job for StepJob {
                     .install(context.target, repository, packages)?;
                 self.mark(context)
             }
-            Step::Secureboot | Step::Swapfile | Step::Persist | Step::Browser => Ok(()),
+            Step::Secureboot | Step::Persist | Step::Browser => Ok(()),
         }
     }
 
