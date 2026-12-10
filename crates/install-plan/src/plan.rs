@@ -2,6 +2,7 @@ use std::fmt;
 
 use hwprobe::Hardware;
 use install_model::{Firmware, InstallConfig, LayoutError, erase_layout};
+use rachi_boot::BootScheme;
 
 use crate::hardware::{hardware_packages, initramfs_hooks};
 use crate::step::{
@@ -242,8 +243,12 @@ pub fn plan(config: &InstallConfig, facts: &Facts) -> Result<InstallPlan, PlanEr
 
     let user_data = config.sizes.user_data_gib.unwrap_or(DEFAULT_USER_DATA_GIB) * GIB;
     let swap = swapfile_bytes(facts.memory_bytes);
-    let layout = erase_layout(facts.disk_bytes, SYSTEM_BYTES + user_data + swap)
-        .map_err(PlanError::Layout)?;
+    let layout = erase_layout(
+        facts.disk_bytes,
+        SYSTEM_BYTES + user_data + swap,
+        BootScheme::Uefi,
+    )
+    .map_err(PlanError::Layout)?;
     let swapfile = format!("/{SWAP_TARGET}/{SWAPFILE}");
     let disk = config.disk.target.clone();
     let luks = Luks {
@@ -454,7 +459,10 @@ admin = true
     }
 
     fn minimum_for(memory_bytes: u64) -> u64 {
-        install_model::minimum_disk_bytes(SYSTEM_BYTES + DEFAULT_USER_DATA_GIB * GIB + memory_bytes)
+        install_model::minimum_disk_bytes(
+            SYSTEM_BYTES + DEFAULT_USER_DATA_GIB * GIB + memory_bytes,
+            BootScheme::Uefi,
+        )
     }
 
     fn facts() -> Facts {

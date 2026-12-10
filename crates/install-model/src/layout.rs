@@ -1,5 +1,6 @@
 use std::fmt;
 
+use rachi_boot::{BootLayout, BootScheme};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +17,16 @@ const TABLE_RESERVE: u64 = MIB;
 /// kernel images of the current system and of its bootable snapshots.
 const ESP_OWN_DISK: u64 = 2 * GIB;
 const ESP_MINIMUM: u64 = GIB;
+/// Where the firmware has no file system to read, the boot partition holds
+/// one kernel and its initramfs, and a second pair while a rollback is
+/// under way.
+const BOOT_BESIDE_LOADER: u64 = GIB;
+/// The boot loader's second stage, which BIOS firmware cannot find as a file.
+const BIOS_BOOT: u64 = MIB;
+
+const BOOT_NAME: &str = "RACHI_BOOT";
+const ROOT_NAME: &str = "RACHI_ROOT";
+const BIOS_BOOT_NAME: &str = "RACHI_BIOS";
 
 const TYPE_ESP: &str = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B";
 const TYPE_BIOS_BOOT: &str = "21686148-6449-6E6F-744E-656564454649";
@@ -147,47 +158,73 @@ fn align_down(value: u64) -> u64 {
     value / ALIGN * ALIGN
 }
 
-/// The smallest disk the erase scenario fits on, given the room the root
-/// partition needs.
-pub fn minimum_disk_bytes(root_bytes: u64) -> u64 {
-    2 * TABLE_RESERVE + ESP_OWN_DISK + root_bytes.div_ceil(ALIGN) * ALIGN
+/// What comes before the root on a disk the installation owns: the kind,
+/// the name and the size of each partition, the boot partition last.
+fn lead(scheme: BootScheme) -> Vec<(PartKind, &'static str, u64)> {
+    match scheme {
+        BootScheme::Uefi => vec![(PartKind::Esp, BOOT_NAME, ESP_OWN_DISK)],
+        // The boot partition keeps the type of the UEFI one: BIOS firmware
+        // reads no types, and the same partition can take a UEFI loader later.
+        BootScheme::Bios => vec![
+            (PartKind::BiosBoot, BIOS_BOOT_NAME, BIOS_BOOT),
+            (PartKind::Esp, BOOT_NAME, BOOT_BESIDE_LOADER),
+        ],
+    }
 }
 
-/// The layout of an install that takes the whole disk on UEFI firmware: the
-/// boot partition, then an encrypted btrfs to the end.
-pub fn erase_layout(disk_bytes: u64, root_minimum_bytes: u64) -> Result<DiskLayout, LayoutError> {
-    let needed = minimum_disk_bytes(root_minimum_bytes);
+/// The smallest disk the erase scenario fits on, given the room the root
+/// partition needs.
+pub fn minimum_disk_bytes(root_bytes: u64, scheme: BootScheme) -> u64 {
+    let lead_bytes: u64 = lead(scheme).iter().map(|(_, _, size)| size).sum();
+    2 * TABLE_RESERVE + lead_bytes + root_bytes.div_ceil(ALIGN) * ALIGN
+}
+
+/// The layout of an install that takes the whole disk: what the firmware
+/// needs to start the system, then an encrypted btrfs to the end.
+pub fn erase_layout(
+    disk_bytes: u64,
+    root_minimum_bytes: u64,
+    scheme: BootScheme,
+) -> Result<DiskLayout, LayoutError> {
+    let needed = minimum_disk_bytes(root_minimum_bytes, scheme);
     if disk_bytes < needed {
         return Err(LayoutError::DiskTooSmall {
             needed,
             available: disk_bytes,
         });
     }
-    let boot_start = TABLE_RESERVE;
-    let root_start = boot_start + ESP_OWN_DISK;
-    let root_end = align_down(disk_bytes - TABLE_RESERVE);
+    let boot_mount = format!("/{}", BootLayout::of(scheme).mount);
+    let mut partitions = Vec::new();
+    let mut start = TABLE_RESERVE;
+    for (kind, name, size) in lead(scheme) {
+        let holds_files = kind == PartKind::Esp;
+        partitions.push(Partition {
+            start,
+            size,
+            kind,
+            name: name.to_owned(),
+            content: if holds_files {
+                Content::Fat32
+            } else {
+                Content::Keep
+            },
+            encrypted: false,
+            mount: holds_files.then(|| boot_mount.clone()),
+        });
+        start += size;
+    }
+    partitions.push(Partition {
+        start,
+        size: align_down(disk_bytes - TABLE_RESERVE) - start,
+        kind: PartKind::Linux,
+        name: ROOT_NAME.to_owned(),
+        content: Content::Btrfs,
+        encrypted: true,
+        mount: Some("/".to_owned()),
+    });
     Ok(DiskLayout {
         size: disk_bytes,
-        partitions: vec![
-            Partition {
-                start: boot_start,
-                size: ESP_OWN_DISK,
-                kind: PartKind::Esp,
-                name: "RACHI_BOOT".to_owned(),
-                content: Content::Fat32,
-                encrypted: false,
-                mount: Some("/efi".to_owned()),
-            },
-            Partition {
-                start: root_start,
-                size: root_end - root_start,
-                kind: PartKind::Linux,
-                name: "RACHI_ROOT".to_owned(),
-                content: Content::Btrfs,
-                encrypted: true,
-                mount: Some("/".to_owned()),
-            },
-        ],
+        partitions,
     })
 }
 
@@ -197,6 +234,16 @@ impl DiskLayout {
             size,
             partitions: Vec::new(),
         }
+    }
+
+    /// The number the partition table gives the partition mounted at
+    /// `mount`: partitions are numbered from 1 in their order on disk.
+    pub fn number_mounted_at(&self, mount: &str) -> Option<u32> {
+        let index = self
+            .partitions
+            .iter()
+            .position(|partition| partition.mount.as_deref() == Some(mount))?;
+        u32::try_from(index + 1).ok()
     }
 
     fn partition_mut(&mut self, index: usize) -> Result<&mut Partition, LayoutError> {
@@ -239,7 +286,7 @@ impl DiskLayout {
         Ok(())
     }
 
-    /// Checks geometry and the rules of a UEFI install with a btrfs root.
+    /// Checks geometry and the rules of an install with a btrfs root.
     pub fn validate(&self) -> Vec<Issue> {
         let mut issues = Vec::new();
         let usable_end = self.size.saturating_sub(TABLE_RESERVE);
@@ -301,7 +348,20 @@ impl DiskLayout {
         if !boot_ok {
             issues.push(Issue::invalid(
                 "disk.layout",
-                "UEFI needs a FAT32 boot partition of at least 1 GiB",
+                "the system needs a FAT32 boot partition of at least 1 GiB",
+            ));
+        }
+        let loader_only = |partition: &Partition| {
+            partition.content == Content::Keep && partition.mount.is_none() && !partition.encrypted
+        };
+        if self
+            .partitions
+            .iter()
+            .any(|partition| partition.kind == PartKind::BiosBoot && !loader_only(partition))
+        {
+            issues.push(Issue::invalid(
+                "disk.layout",
+                "the BIOS boot partition holds the boot loader and no file system",
             ));
         }
         issues
@@ -393,7 +453,7 @@ mod tests {
 
     #[test]
     fn erase_layout_of_a_64_gib_disk() {
-        let layout = erase_layout(64 * GIB, ROOT_MINIMUM).unwrap();
+        let layout = erase_layout(64 * GIB, ROOT_MINIMUM, BootScheme::Uefi).unwrap();
         assert_eq!(layout.validate(), vec![]);
         insta::assert_snapshot!(layout.to_sfdisk(), @r#"
         label: gpt
@@ -407,20 +467,79 @@ mod tests {
 
     #[test]
     fn a_disk_below_the_minimum_is_refused_with_both_sizes() {
-        let needed = minimum_disk_bytes(ROOT_MINIMUM);
+        for scheme in [BootScheme::Uefi, BootScheme::Bios] {
+            let needed = minimum_disk_bytes(ROOT_MINIMUM, scheme);
+            assert_eq!(
+                erase_layout(needed - 1, ROOT_MINIMUM, scheme),
+                Err(LayoutError::DiskTooSmall {
+                    needed,
+                    available: needed - 1
+                })
+            );
+            assert!(erase_layout(needed, ROOT_MINIMUM, scheme).is_ok());
+        }
+    }
+
+    #[test]
+    fn erase_layout_of_a_64_gib_disk_on_bios() {
+        let layout = erase_layout(64 * GIB, ROOT_MINIMUM, BootScheme::Bios).unwrap();
+        assert_eq!(layout.validate(), vec![]);
+        insta::assert_snapshot!(layout.to_sfdisk(), @r#"
+        label: gpt
+        unit: sectors
+        sector-size: 512
+
+        start=2048, size=2048, type=21686148-6449-6E6F-744E-656564454649, name="RACHI_BIOS"
+        start=4096, size=2097152, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="RACHI_BOOT"
+        start=2101248, size=132114432, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name="RACHI_ROOT"
+        "#);
+        let stage = &layout.partitions[0];
         assert_eq!(
-            erase_layout(needed - 1, ROOT_MINIMUM),
-            Err(LayoutError::DiskTooSmall {
-                needed,
-                available: needed - 1
-            })
+            (stage.content, stage.mount.as_deref()),
+            (Content::Keep, None)
         );
-        assert!(erase_layout(needed, ROOT_MINIMUM).is_ok());
+        let boot = &layout.partitions[1];
+        assert_eq!(
+            (boot.content, boot.mount.as_deref(), boot.size),
+            (Content::Fat32, Some("/boot"), GIB)
+        );
+        assert_eq!(layout.partitions[2].mount.as_deref(), Some("/"));
+    }
+
+    #[test]
+    fn partitions_are_numbered_from_one_in_their_order_on_disk() {
+        let uefi = erase_layout(64 * GIB, ROOT_MINIMUM, BootScheme::Uefi).unwrap();
+        assert_eq!(uefi.number_mounted_at("/efi"), Some(1));
+        assert_eq!(uefi.number_mounted_at("/"), Some(2));
+        let bios = erase_layout(64 * GIB, ROOT_MINIMUM, BootScheme::Bios).unwrap();
+        assert_eq!(bios.number_mounted_at("/boot"), Some(2));
+        assert_eq!(bios.number_mounted_at("/"), Some(3));
+        assert_eq!(bios.number_mounted_at("/efi"), None);
+    }
+
+    #[test]
+    fn a_bios_boot_partition_with_a_file_system_is_an_issue() {
+        let mut layout = erase_layout(64 * GIB, ROOT_MINIMUM, BootScheme::Bios).unwrap();
+        layout
+            .apply(Op::Format {
+                index: 0,
+                content: Content::Fat32,
+            })
+            .unwrap();
+        let messages: Vec<String> = layout
+            .validate()
+            .into_iter()
+            .map(|issue| issue.message)
+            .collect();
+        assert_eq!(
+            messages,
+            ["the BIOS boot partition holds the boot loader and no file system"]
+        );
     }
 
     #[test]
     fn an_unencrypted_or_non_btrfs_root_is_an_issue() {
-        let mut layout = erase_layout(64 * GIB, ROOT_MINIMUM).unwrap();
+        let mut layout = erase_layout(64 * GIB, ROOT_MINIMUM, BootScheme::Uefi).unwrap();
         layout.partitions[1].encrypted = false;
         layout
             .apply(Op::Format {
@@ -441,7 +560,7 @@ mod tests {
 
     #[test]
     fn overlap_misalignment_and_overflow_are_issues() {
-        let mut layout = erase_layout(64 * GIB, ROOT_MINIMUM).unwrap();
+        let mut layout = erase_layout(64 * GIB, ROOT_MINIMUM, BootScheme::Uefi).unwrap();
         layout
             .apply(Op::Resize {
                 index: 0,
@@ -471,7 +590,7 @@ mod tests {
 
     #[test]
     fn deleting_the_boot_partition_is_an_issue_and_a_missing_index_an_error() {
-        let mut layout = erase_layout(64 * GIB, ROOT_MINIMUM).unwrap();
+        let mut layout = erase_layout(64 * GIB, ROOT_MINIMUM, BootScheme::Uefi).unwrap();
         layout.apply(Op::Delete { index: 0 }).unwrap();
         assert_eq!(layout.validate().len(), 1);
         assert_eq!(
@@ -485,18 +604,23 @@ mod tests {
         let dump = "label: gpt\nlabel-id: 0A0B\ndevice: /dev/vda\nunit: sectors\nfirst-lba: 2048\n\n\
                     /dev/vda1 : start=        2048, size=     4194304, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, uuid=AA, name=\"RACHI_BOOT\"\n\
                     /dev/vda2 : start=     4196352, size=   130019328, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, uuid=BB, name=\"RACHI_ROOT\"\n";
-        let expected = erase_layout(64 * GIB, ROOT_MINIMUM).unwrap().geometry();
+        let expected = erase_layout(64 * GIB, ROOT_MINIMUM, BootScheme::Uefi)
+            .unwrap()
+            .geometry();
         assert_eq!(DiskLayout::from_sfdisk(dump, 64 * GIB).unwrap(), expected);
     }
 
     proptest! {
         #[test]
         fn erase_layout_is_valid_on_any_disk_that_is_big_enough(extra in 0u64..(4096 * GIB)) {
-            let disk = minimum_disk_bytes(ROOT_MINIMUM) + extra;
-            let layout = erase_layout(disk, ROOT_MINIMUM).unwrap();
-            prop_assert_eq!(layout.validate(), vec![]);
-            prop_assert!(layout.partitions[1].size >= ROOT_MINIMUM);
-            prop_assert!(disk - layout.partitions[1].end() < TABLE_RESERVE + ALIGN);
+            for scheme in [BootScheme::Uefi, BootScheme::Bios] {
+                let disk = minimum_disk_bytes(ROOT_MINIMUM, scheme) + extra;
+                let layout = erase_layout(disk, ROOT_MINIMUM, scheme).unwrap();
+                prop_assert_eq!(layout.validate(), vec![]);
+                let root = layout.partitions.last().unwrap();
+                prop_assert!(root.size >= ROOT_MINIMUM);
+                prop_assert!(disk - root.end() < TABLE_RESERVE + ALIGN);
+            }
         }
 
         #[test]

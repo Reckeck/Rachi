@@ -401,6 +401,7 @@ version = "0.0.0"
 dependencies = [
  "insta",
  "proptest",
+ "rachi-boot",
  "schemars",
  "serde",
  "serde_json",
@@ -414,6 +415,7 @@ dependencies = [
  "hwprobe",
  "insta",
  "install-model",
+ "rachi-boot",
  "schemars",
  "serde",
  "serde_json",

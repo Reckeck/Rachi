@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+rachi-boot = { workspace = true }
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"

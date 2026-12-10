@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 hwprobe = { workspace = true }
 install-model = { workspace = true }
+rachi-boot = { workspace = true }
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
 
