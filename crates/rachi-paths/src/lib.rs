@@ -122,6 +122,11 @@ impl SystemPaths {
         self.root.join("etc/os-release")
     }
 
+    /// The local user database: one line per user, the fields apart by `:`.
+    pub fn user_database(&self) -> PathBuf {
+        self.root.join("etc/passwd")
+    }
+
     /// Held by the one rachi that is changing the system.
     pub fn lock_file(&self) -> PathBuf {
         self.runtime_dir().join("lock")
@@ -146,6 +151,21 @@ impl SystemPaths {
     pub fn efi_interface(&self) -> PathBuf {
         self.root.join("sys/firmware/efi")
     }
+}
+
+/// The home directory the text of the local user database
+/// ([`SystemPaths::user_database`]) names for `uid`: the sixth field of the
+/// first line whose third field is the uid, when it is an absolute path. A
+/// user the database does not list (one of systemd-homed, of a directory
+/// service, a dynamic user of a service) has no answer here.
+pub fn home_in_database(database: &str, uid: u32) -> Option<PathBuf> {
+    let wanted = uid.to_string();
+    database.lines().find_map(|line| {
+        let fields: Vec<&str> = line.split(':').collect();
+        let (listed, home) = (fields.get(2)?, fields.get(5)?);
+        let home = Path::new(home);
+        (*listed == wanted && home.is_absolute()).then(|| home.to_path_buf())
+    })
 }
 
 /// Per-user locations, resolved from the XDG variables with the standard
@@ -183,6 +203,27 @@ impl UserPaths {
             data_home: under_home("XDG_DATA_HOME", ".local/share")?,
             runtime_dir: absolute("XDG_RUNTIME_DIR"),
             defaults_override: absolute(DEFAULTS_DIR_ENV),
+        })
+    }
+
+    /// [`UserPaths::from_env`] for a process that may have no `HOME`, as a
+    /// system service has none: what the environment says wins, and only
+    /// when it does not say enough is `home` asked for the home directory.
+    pub fn from_env_or_home(home: impl FnOnce() -> Option<PathBuf>) -> Option<Self> {
+        Self::from_lookup_or_home(|name| env::var_os(name), home)
+    }
+
+    /// [`UserPaths::from_env_or_home`] with an explicit variable source.
+    pub fn from_lookup_or_home(
+        lookup: impl Fn(&str) -> Option<OsString>,
+        home: impl FnOnce() -> Option<PathBuf>,
+    ) -> Option<Self> {
+        Self::from_lookup(&lookup).or_else(|| {
+            let home = home()?.into_os_string();
+            Self::from_lookup(|name| match name {
+                "HOME" => Some(home.clone()),
+                other => lookup(other),
+            })
         })
     }
 
@@ -350,5 +391,57 @@ mod tests {
     #[test]
     fn no_home_and_no_xdg_means_no_user_paths() {
         assert_eq!(UserPaths::from_lookup(lookup(&[])), None);
+    }
+
+    const DATABASE: &str = "root:x:0:0::/root:/usr/bin/bash\n\
+        # a comment\n\
+        short:x:7\n\
+        relative:x:8:8::home/relative:/usr/bin/bash\n\
+        tester:x:1000:1000:A Tester,,,:/home/tester:/usr/bin/bash\n\
+        twin:x:1000:1000::/home/twin:/usr/bin/bash\n";
+
+    #[test]
+    fn the_user_database_names_the_home_of_a_uid() {
+        assert_eq!(home_in_database(DATABASE, 0), Some("/root".into()));
+        assert_eq!(
+            home_in_database(DATABASE, 1000),
+            Some("/home/tester".into())
+        );
+        assert_eq!(home_in_database(DATABASE, 7), None);
+        assert_eq!(home_in_database(DATABASE, 8), None);
+        assert_eq!(home_in_database(DATABASE, 4242), None);
+        assert_eq!(
+            SystemPaths::new("/sysroot").user_database(),
+            Path::new("/sysroot/etc/passwd")
+        );
+    }
+
+    #[test]
+    fn without_home_the_user_database_says_where_the_home_is() {
+        let from_database = || Some(PathBuf::from("/root"));
+        let user = UserPaths::from_lookup_or_home(lookup(&[]), from_database).unwrap();
+        assert_eq!(user.config_dir(), Path::new("/root/.config/rachi"));
+        assert_eq!(user.state_dir(), Path::new("/root/.local/state/rachi"));
+
+        let only_config = lookup(&[("XDG_CONFIG_HOME", "/cfg")]);
+        let user = UserPaths::from_lookup_or_home(only_config, from_database).unwrap();
+        assert_eq!(user.config_dir(), Path::new("/cfg/rachi"));
+        assert_eq!(user.state_dir(), Path::new("/root/.local/state/rachi"));
+
+        assert_eq!(UserPaths::from_lookup_or_home(lookup(&[]), || None), None);
+    }
+
+    #[test]
+    fn the_environment_wins_over_the_user_database() {
+        let asked = std::cell::Cell::new(false);
+        let user = UserPaths::from_lookup_or_home(lookup(&[("HOME", "/home/test")]), || {
+            asked.set(true);
+            Some(PathBuf::from("/root"))
+        });
+        assert_eq!(
+            user.unwrap().config_dir(),
+            Path::new("/home/test/.config/rachi")
+        );
+        assert!(!asked.get(), "the database is not even read");
     }
 }

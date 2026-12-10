@@ -63,6 +63,14 @@ impl Sandbox {
         self.put("sandbox/boot-id", "another-boot\n");
     }
 
+    /// The user database of the system names this sandbox's home directory
+    /// as the home of root.
+    pub fn name_home_in_user_database(&self) {
+        let home = self.directory.path().join("home");
+        let line = format!("root:x:0:0::{}:/usr/bin/bash\n", home.display());
+        self.put("etc/passwd", &line);
+    }
+
     pub fn write_user_config(&self, text: &str) {
         let file = self
             .directory

@@ -107,6 +107,20 @@ fn open_transaction_and_refused_user_layer(sandbox: &Sandbox) {
     user_layer_refused_by_the_schema(sandbox);
 }
 
+fn home_named_by_the_user_database(sandbox: &Sandbox) {
+    sandbox.name_home_in_user_database();
+}
+
+fn open_transaction_and_home_in_the_user_database(sandbox: &Sandbox) {
+    open_transaction(sandbox);
+    sandbox.name_home_in_user_database();
+}
+
+fn refused_user_layer_and_home_in_the_user_database(sandbox: &Sandbox) {
+    user_layer_refused_by_the_schema(sandbox);
+    sandbox.name_home_in_user_database();
+}
+
 fn rolled_back_and_not_restarted(sandbox: &Sandbox) {
     sandbox.put("run/rachi/reboot-pending", "");
 }
@@ -140,6 +154,12 @@ const TABLE: &[Row] = &[
     refuses("tx begin", 5, "system.snapshot_boot").on(booted_from_a_snapshot),
     refuses("tx begin", 6, "module.unsupported").with(&["--home"]),
     gives("tx commit", 0).on(open_transaction),
+    gives("tx commit", 0)
+        .on(open_transaction_and_home_in_the_user_database)
+        .without_home(),
+    refuses("tx commit", 1, "internal.error")
+        .on(open_transaction)
+        .without_home(),
     refuses("tx commit", 1, "tx.none"),
     refuses("tx commit", 1, "system.reboot_pending").on(rolled_back_and_not_restarted),
     refuses("tx commit", 2, "input.invalid").with(&["now"]),
@@ -177,9 +197,15 @@ const TABLE: &[Row] = &[
     refuses("config set", 2, "config.unknown_key").with(&["snapshots.no.such", "1"]),
     refuses("config set", 2, "input.invalid").with(&[HOME_KEY, "sometimes"]),
     gives("config validate", 0),
+    gives("config validate", 0)
+        .on(home_named_by_the_user_database)
+        .without_home(),
     refuses("config validate", 1, "internal.error").without_home(),
     refuses("config validate", 2, "input.invalid").with(&["snapshots"]),
     gives("config validate", 4).on(user_layer_refused_by_the_schema),
+    gives("config validate", 4)
+        .on(refused_user_layer_and_home_in_the_user_database)
+        .without_home(),
     gives("config diff", 0),
     refuses("config diff", 1, "internal.error").without_home(),
     refuses("config diff", 2, "input.invalid").with(&["snapshots"]),

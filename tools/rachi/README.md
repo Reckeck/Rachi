@@ -34,7 +34,7 @@ What stands behind a code:
 | 1 | `tx begin` | `tx.busy`: a transaction is open; `tx.open`: one was left open by a crash or a reboot |
 | 1 | `tx commit`, `tx rollback` | `tx.none`: no transaction is open |
 | 1 | `tx begin`, `tx commit`, `tx rollback` | `system.busy`: another `rachi` is changing the system; `system.reboot_pending`: a rollback waits for its reboot |
-| 1 | any | `internal.error`: the snapshots cannot be read, the user's configuration has no place (neither `HOME` nor `XDG_CONFIG_HOME`) |
+| 1 | any | `internal.error`: the snapshots cannot be read, the user's configuration has no place (neither `HOME` nor `XDG_CONFIG_HOME`, and the local user database names no home for the user) |
 | 2 | any | `input.invalid`: an unknown flag, a missing argument, a value outside the list, `--root` without `--fs mem` |
 | 2 | `config get`, `config set`, `config reset` | `config.unknown_key` |
 | 2 | `tx rollback` | `tx.unknown`: no transaction with this id; `input.invalid`: not an id at all |
@@ -86,6 +86,12 @@ flag. The user's layer follows `XDG_CONFIG_HOME`, which the tests point into the
 With `--root` alone the commands `rachi state` asks of the system (`findmnt`, `systemctl`,
 `lspci`) are still the host's own, so those tests assert on what comes from files and only
 compare the rest; with `--fs mem` as well (below) nothing is asked of the host.
+
+Where the user's layer is: `XDG_CONFIG_HOME`, else `HOME`, else the home directory the local user
+database (`/etc/passwd`) names for the effective user, so `rachi tx commit` and `rachi config`
+work from a system service, which has no `HOME`. The database is read as a file: a user it does
+not list (systemd-homed, a directory service, `DynamicUser=`) still needs `HOME` or
+`XDG_CONFIG_HOME`.
 
 `--root` moves files only. `rachi tx` and `rachi doctor` would still ask the machine's own
 snapshot tool and services, so with `--root` they also want the second hidden flag of a debug

@@ -1,5 +1,7 @@
 //! `rachi config`: RachiOS's own configuration files, read and changed by key.
 
+use std::path::PathBuf;
+
 use clap::Subcommand;
 use rachi_agent::{AgentError, DryRunFlag, Report, output_schema};
 use rachi_config::{Applied, Config, Difference, Entry, Issue};
@@ -45,12 +47,21 @@ struct Differences {
     differences: Vec<Difference>,
 }
 
+/// A system service has no `HOME`; the user it runs as still has a home.
+fn home_in_user_database(environment: &Environment) -> Option<PathBuf> {
+    let mut host = environment.reader();
+    let database = host.read(&environment.system.user_database()).ok()??;
+    rachi_paths::home_in_database(&String::from_utf8_lossy(&database), host.effective_uid())
+}
+
 pub(crate) fn configuration(environment: &Environment) -> Result<Config, AgentError> {
-    let user = UserPaths::from_env().ok_or_else(|| {
-        AgentError::internal(
-            "neither HOME nor XDG_CONFIG_HOME says where the user's configuration is",
-        )
-    })?;
+    let user =
+        UserPaths::from_env_or_home(|| home_in_user_database(environment)).ok_or_else(|| {
+            AgentError::internal(
+                "neither HOME nor XDG_CONFIG_HOME says where the user's configuration is, and \
+                 the local user database names no home directory for this user",
+            )
+        })?;
     Ok(Config::new(&user, &environment.system))
 }
 
