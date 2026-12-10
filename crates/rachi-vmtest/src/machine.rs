@@ -61,6 +61,11 @@ pub struct QemuHost {
     pub secure_boot: bool,
     /// Emulate instead of using KVM: slow, for hosts without it.
     pub no_kvm: bool,
+    /// The disk is a throw-away: what the guest flushes reaches the host's
+    /// page cache and is not forced further (`cache=unsafe`). A guest on a
+    /// busy host otherwise waits minutes for one flush. Killing QEMU loses
+    /// nothing the guest flushed; a crash of the host may ruin the disk.
+    pub volatile_disk: bool,
 }
 
 /// A machine, described the same way for every hypervisor: UEFI, one disk,
@@ -123,6 +128,14 @@ pub trait Machine {
 
     /// Cuts the power. Not an error when the machine is already off.
     fn power_off(&mut self) -> Result<()>;
+
+    /// Cuts the power as a pulled plug does: the hypervisor writes nothing
+    /// out on the way. What the guest had not flushed may be lost, as on a
+    /// real machine. Where the hypervisor cannot be told apart from
+    /// [`Machine::power_off`], it is that.
+    fn cut_power(&mut self) -> Result<()> {
+        self.power_off()
+    }
 
     /// Waits until the machine is off by itself, as after a guest's own shutdown.
     fn wait_off(&mut self, timeout: Duration) -> Result<()>;

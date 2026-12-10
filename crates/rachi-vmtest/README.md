@@ -8,9 +8,9 @@ guest what happened; `tools/rachi-vm` is the same interface as a command.
 
 | Part | For |
 |---|---|
-| `Machine` | the interface: `start`, `power_off`, `wait_off`, `eject_image`, `agent`, `console`, `screenshot`, `press`, `type_text`, `snapshot`, `restore`, `delete`, `plan` |
+| `Machine` | the interface: `start`, `power_off`, `cut_power`, `wait_off`, `eject_image`, `agent`, `console`, `screenshot`, `press`, `type_text`, `snapshot`, `restore`, `delete`, `plan` |
 | `machine(hypervisor, spec)` | the factory: the one place that knows which adapters exist |
-| `MachineSpec` | the machine, described once for every hypervisor: UEFI, one disk, a drive, memory, CPUs; `QemuHost::secure_boot` says the firmware code is a Secure Boot build (QEMU only) |
+| `MachineSpec` | the machine, described once for every hypervisor: UEFI, one disk, a drive, memory, CPUs; `QemuHost::secure_boot` says the firmware code is a Secure Boot build, `QemuHost::volatile_disk` that the disk is a throw-away (both QEMU only) |
 | `qemu_machine::QemuMachine` | adapter: a QEMU process driven over QMP, found again through its socket |
 | `virtualbox::VirtualBoxMachine` | adapter: `VBoxManage` commands, behind the `Tool` trait so tests record them; the agent's channel is the second serial port, a socket `agent.sock` in the machine's folder |
 | `keys` | key names shared by both, and their scancodes |
@@ -32,13 +32,31 @@ A new hypervisor is a new adapter and one more arm in the factory; scenarios do 
 | `tests/install.rs` `install_secure_boot` | on a Secure Boot build of OVMF in Setup Mode (`VMTEST_OVMF_SECBOOT_CODE`) the installer enrols the machine's keys; the installed system starts with Secure Boot on, its image carries the signed measurements, and an image changed after signing is not started |
 | `tests/install.rs` `install_luks` | nothing but the boot partition is readable on the disk; a wrong passphrase does not open it, the right one does; the system's own journal records as many refusals as questions came again |
 | `tests/install.rs` `install_resume_after_failure` | the package manager is killed in the middle of a package (after `VMTEST_KILL_AFTER` recorded ones, 30 by default); `--resume` finishes without partitioning or formatting again, and the system boots with every package whole |
+| `tests/core.rs` `doctor_clean` | on a fresh installation `rachi doctor --json` is one document without a critical finding; `rachi state --json` names the root `@`, a disk installation, no failed unit |
 
 All are ignored by default: they need QEMU, firmware images and a guest. `scripts/vmtest.sh`
-runs the self-check and `scripts/vmtest-live.sh <image.iso>` the rest, inside the development
-container; a test filter may follow, and `VMTEST_INSTALLER=1` installs with `rachi-install`
-built from the working copy instead of the one in the image. The installation scenarios plant
-the guest agent in the installed system themselves, after the installer has finished, so that
-they can ask it what happened; the installer knows nothing of it.
+runs the self-check, `scripts/vmtest-live.sh <image.iso>` the live image and the
+installations, `scripts/vmtest-core.sh <image.iso>` the scenarios of `tests/core.rs`, inside
+the development container; a test filter may follow, and `VMTEST_INSTALLER=1` installs with
+`rachi-install` built from the working copy instead of the one in the image. The installation
+scenarios plant the guest agent in the installed system themselves, after the installer has
+finished, so that they can ask it what happened; the installer knows nothing of it.
+
+The scenarios of `tests/core.rs` do not install each for itself. The first one that needs a
+machine installs it, plants the agent and saves the state as `installed`; the others go back
+to that state (`tests/common`, `installed_machine`). `vmtest-core.sh` keeps the machines for
+one run; with `VMTEST_INSTALLED=<directory>` they stay there, and a later run with the same
+image starts from the saved state at once. `rachi` is no package yet, so
+`vmtest-core.sh` builds it (release) and a scenario puts it into the started system; `rachi` runs with `HOME=/root`, as under
+`sudo`.
+
+The scenarios' disks are thrown away with their machines and run with `cache=unsafe`
+(`QemuHost::volatile_disk`): a flush of the guest reaches the host's page cache and is not
+forced to the host's disk. With the default cache a guest on a busy host waited minutes for
+one flush (`/efi` not mounted in 90 s, journald killed by its watchdog). For a power cut made
+by killing QEMU this costs nothing: the page cache of the host outlives the process, and the
+order of the guest's flushes is kept. It would cost the proof only if the host itself lost
+power in the middle, and then the run is lost anyway. `rachi-vm` machines keep the default.
 
 ## Notes
 

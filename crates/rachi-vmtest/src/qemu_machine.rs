@@ -92,6 +92,7 @@ impl QemuMachine {
             Graphics::Framebuffer
         };
         config.disk = Some(self.disk());
+        config.volatile_disk = self.spec.qemu.volatile_disk;
         config.window = self.spec.window;
         config.keep_uefi_vars = true;
         config.secure_boot = self.spec.qemu.secure_boot;
@@ -270,6 +271,18 @@ impl Machine for QemuMachine {
         if let Some(mut child) = self.child.take() {
             let _ = child.wait();
         }
+        Ok(())
+    }
+
+    /// Kills the QEMU process this handle started: nothing QEMU still held
+    /// is written out. A machine found again through its socket can only be
+    /// asked to quit.
+    fn cut_power(&mut self) -> Result<()> {
+        let Some(mut child) = self.child.take() else {
+            return self.power_off();
+        };
+        child.kill().map_err(VmError::io("killing QEMU"))?;
+        child.wait().map_err(VmError::io("waiting for QEMU"))?;
         Ok(())
     }
 

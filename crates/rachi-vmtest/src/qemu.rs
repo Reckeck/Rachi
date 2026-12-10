@@ -56,6 +56,8 @@ pub struct MachineConfig {
     /// A disk next to what the machine boots from, as with a live medium and
     /// the disk it installs on. In the guest: `/dev/disk/by-id/virtio-target`.
     pub disk: Option<PathBuf>,
+    /// Flushes of the guest stop at the host's page cache (`cache=unsafe`).
+    pub volatile_disk: bool,
     /// Show the machine in a window instead of rendering off-screen.
     pub window: bool,
     /// Keep the UEFI variable store between starts instead of resetting it.
@@ -85,6 +87,7 @@ impl MachineConfig {
             accel: Accel::Kvm,
             graphics: Graphics::Framebuffer,
             disk: None,
+            volatile_disk: false,
             window: false,
             keep_uefi_vars: false,
             secure_boot: false,
@@ -147,9 +150,17 @@ impl MachineConfig {
             ]);
         }
         if let Some(disk) = &self.disk {
+            let cache = if self.volatile_disk {
+                ",cache=unsafe"
+            } else {
+                ""
+            };
             push(&[
                 "-drive",
-                &format!("file={},if=none,id=target,format=qcow2", escape(disk)),
+                &format!(
+                    "file={},if=none,id=target,format=qcow2{cache}",
+                    escape(disk)
+                ),
             ]);
             push(&[
                 "-device",
@@ -367,6 +378,16 @@ mod tests {
                 "quiet rd.debug console=ttyS0"
             ]
         );
+    }
+
+    #[test]
+    fn a_volatile_disk_is_not_forced_to_the_hosts_disk() {
+        let mut config = cdrom_config();
+        config.disk = Some(PathBuf::from("disk/target.qcow2"));
+        let drive = "file=disk/target.qcow2,if=none,id=target,format=qcow2";
+        assert!(text(&config).contains(&drive.to_owned()));
+        config.volatile_disk = true;
+        assert!(text(&config).contains(&format!("{drive},cache=unsafe")));
     }
 
     #[test]
