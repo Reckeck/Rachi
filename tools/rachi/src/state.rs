@@ -1,7 +1,7 @@
 //! `rachi state`: what the system is, for an agent that is about to change it.
 
 use rachi_agent::{AgentError, Report};
-use rachi_state::{Hardware, Install, Root, SystemState, Units, Versions};
+use rachi_state::{Boot, Hardware, Install, Root, SystemState, Units, Versions};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -35,6 +35,7 @@ fn render(state: &SystemState) -> String {
         versions_line(&state.versions),
         hardware_line(&state.hardware),
         install_line(state.install.as_ref()),
+        boot_line(state.boot.as_ref()),
         root_line(&state.root),
         units_line(state.units.as_ref()),
     ];
@@ -99,6 +100,13 @@ fn install_line(install: Option<&Install>) -> String {
         parts.push(format!("session {}", install.wm.join(", ")));
     }
     format!("Install: {}", parts.join(", "))
+}
+
+fn boot_line(boot: Option<&Boot>) -> String {
+    match boot {
+        Some(boot) => format!("Boot: {} ({})", word(boot.scheme), boot.caps.join(", ")),
+        None => "Boot: unknown".to_owned(),
+    }
 }
 
 fn root_line(root: &Root) -> String {

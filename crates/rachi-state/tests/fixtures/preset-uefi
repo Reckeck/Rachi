@@ -1,0 +1,4 @@
+ALL_kver="/boot/vmlinuz-linux"
+PRESETS=('default')
+default_image="/boot/initramfs-linux.img"
+default_uki="/efi/EFI/Linux/rachios.efi"

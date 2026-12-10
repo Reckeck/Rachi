@@ -7,7 +7,7 @@ only; the logic lives in the `rachi-*` crates so that other front ends share it.
 
 | Command | Does | Exit codes | Root | Changes |
 |---|---|---|---|---|
-| `rachi state` | describes the system: versions, hardware, how it was installed, the root, failed units (`rachi-state`) | 0, 2 | no | nothing |
+| `rachi state` | describes the system: versions, hardware, how it was installed, how it starts (`boot`: `uefi` or `bios` with the capabilities of that layout, `null` on a machine the installer did not set up), the root, failed units (`rachi-state`) | 0, 2 | no | nothing |
 | `rachi doctor [--fix] [--dry-run]` | runs the checks of `rachi-doctor` and prints the findings, the worst first; `--fix` also applies the repairs marked automatic and lists under `fixed` what is gone afterwards | 0, 2, 3, 4 | only `--fix` | nothing; `--fix` settles an interrupted rollback and completes a decided commit; `--fix --dry-run` repairs nothing |
 | `rachi tx begin [--who user\|agent\|app] [--description <text>] [--home] [--dry-run]` | opens a transaction (`rachi-tx`) | 0, 1, 2, 3, 5, 6 | yes | a pre snapshot of the root (and of the home directories), then the state file |
 | `rachi tx commit [--dry-run]` | checks the configuration as `rachi config validate` does, then keeps the open transaction | 0, 1, 2, 3, 4, 5 | yes | the post snapshots; removes the state file |

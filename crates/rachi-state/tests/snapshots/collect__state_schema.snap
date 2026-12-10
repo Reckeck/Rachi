@@ -4,6 +4,41 @@ expression: "rachi_state::schema()"
 ---
 {
   "$defs": {
+    "Boot": {
+      "description": "How the system starts and what that makes possible.",
+      "properties": {
+        "caps": {
+          "description": "The capabilities of this way of starting, sorted: `boot.uki`,\n`boot.secureboot` and `boot.tpm`, or `boot.bios`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scheme": {
+          "$ref": "#/$defs/BootScheme"
+        }
+      },
+      "required": [
+        "scheme",
+        "caps"
+      ],
+      "type": "object"
+    },
+    "BootScheme": {
+      "description": "How the machine starts.",
+      "oneOf": [
+        {
+          "const": "uefi",
+          "description": "The firmware starts the boot loader as a file; the loader starts one\nsigned image. What was written before there was a choice is this.",
+          "type": "string"
+        },
+        {
+          "const": "bios",
+          "description": "The firmware starts the first sector of the disk; the loader starts a\nkernel and an initramfs it is told about in its configuration.",
+          "type": "string"
+        }
+      ]
+    },
     "CpuVendor": {
       "enum": [
         "intel",
@@ -301,6 +336,17 @@ expression: "rachi_state::schema()"
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
+    "boot": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Boot"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "How the installed system starts; `null` on a machine RachiOS's\ninstaller did not set up, and when its record and the kernel preset\ndo not agree (then `unavailable` says why). What started the machine\nthis time is `hardware.firmware`."
+    },
     "hardware": {
       "$ref": "#/$defs/Hardware"
     },

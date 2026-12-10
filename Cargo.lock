@@ -700,6 +700,7 @@ dependencies = [
  "hwprobe",
  "insta",
  "rachi-agent",
+ "rachi-boot",
  "rachi-host",
  "rachi-paths",
  "schemars",

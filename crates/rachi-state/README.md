@@ -8,7 +8,9 @@ machine was installed, what the root is, which units failed. It is what `rachi s
 | Part | For |
 |---|---|
 | `collect(host, paths)` | takes the snapshot through `rachi-host`; only reads, never fails |
-| `SystemState` | the document: `schema`, `versions`, `hardware`, `install`, `root`, `units`, `unavailable` |
+| `SystemState` | the document: `schema`, `versions`, `hardware`, `install`, `boot`, `root`, `units`, `unavailable` |
+| `installed_boot(host, paths)`, `InstalledBoot` | how the installed system starts, as a `rachi_boot::BootLayout`: `Known`, `NotOurs` (no install record) or `Unclear` with the reason; for callers that go on to read the boot partition (`rachi-doctor`) |
+| `Boot` | `scheme` (`uefi`, `bios`) and `caps` of a known layout |
 | `Install` | the shape of the system from the install record, read leniently: a record of a newer schema keeps what is still understood |
 | `schema()` | the JSON Schema of the document (`rachi schema state`) |
 
@@ -19,8 +21,29 @@ machine was installed, what the root is, which units failed. It is what `rachi s
 | `versions` | the os-release file, the kernel's own release file, the version of this crate |
 | `hardware` | the kernel's processor and memory tables, `lspci -mm -n`, the presence of the EFI interface; parsed by `hwprobe` |
 | `install` | the install record; `null` on a machine RachiOS's installer did not set up |
+| `boot` | the install record and the kernel preset, see "How the system starts"; `null` without a record |
 | `root` | `findmnt --json --output FSTYPE,OPTIONS <root>`, the snapshot-boot and reboot-pending flags |
 | `units` | `systemctl --failed --output=json --no-pager` |
+
+## How the system starts
+
+`boot` is about the installation: what the boot loader was set up to start, whatever firmware
+started the machine this time (`hardware.firmware`). Two files anybody may read are asked, each
+about what it knows:
+
+- the install record says that RachiOS's installer set the machine up;
+- the kernel preset says which of the installer's two layouts is built for the boot loader
+  (`rachi_boot::BootLayout::from_preset`): a unified kernel image is the UEFI layout, an
+  initramfs alone the BIOS one.
+
+A record that names its firmware (`uefi`, `bios`) has to agree with the preset; one that left
+the choice to the installer (`auto`, or no field) leaves it to the preset. Without a record the
+answer is `null` and nothing is assumed: a stock preset builds an initramfs and no unified
+image, so the preset alone would call every machine installed by something else a BIOS
+installation. A record and a preset that disagree, a firmware nobody installs for, a preset
+that builds neither and a missing preset give `null` with the reason under `unavailable`
+(`boot`); when the record itself cannot be read the one gap is `install`. The files of the boot
+loader are not read here: the boot partition is closed to a normal user.
 
 ## Rules
 

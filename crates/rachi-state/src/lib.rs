@@ -5,6 +5,7 @@
 //! sees what is missing from it. Nothing that identifies the machine or its
 //! people is taken: no host name, no user names, no device ids.
 
+mod boot;
 mod install;
 mod probe;
 
@@ -14,6 +15,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::Value;
 
+pub use boot::{Boot, InstalledBoot, installed_boot};
 pub use install::Install;
 
 /// The version of this document's shape; it grows only when a field is
@@ -28,6 +30,11 @@ pub struct SystemState {
     /// How the machine was installed; `null` when RachiOS's installer left no
     /// record here.
     pub install: Option<Install>,
+    /// How the installed system starts; `null` on a machine RachiOS's
+    /// installer did not set up, and when its record and the kernel preset
+    /// do not agree (then `unavailable` says why). What started the machine
+    /// this time is `hardware.firmware`.
+    pub boot: Option<Boot>,
     pub root: Root,
     /// `null` when the service manager could not be asked.
     pub units: Option<Units>,
@@ -135,6 +142,7 @@ pub fn collect(host: &mut dyn Host, paths: &SystemPaths) -> SystemState {
         firmware: probe.firmware(),
     };
     let install = probe.install();
+    let boot = probe.boot();
     let root = probe.root();
     let units = probe.units();
     SystemState {
@@ -142,6 +150,7 @@ pub fn collect(host: &mut dyn Host, paths: &SystemPaths) -> SystemState {
         versions,
         hardware,
         install,
+        boot,
         root,
         units,
         unavailable: probe.into_unavailable(),

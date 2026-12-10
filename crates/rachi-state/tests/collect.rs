@@ -2,9 +2,12 @@
 
 use std::path::PathBuf;
 
+use rachi_boot::{BootImage, BootScheme};
 use rachi_host::{FakeHost, Output};
 use rachi_paths::SystemPaths;
-use rachi_state::{CpuVendor, Firmware, GpuVendor, SystemState, collect};
+use rachi_state::{
+    CpuVendor, Firmware, GpuVendor, InstalledBoot, SystemState, collect, installed_boot,
+};
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -25,6 +28,7 @@ fn installed_machine() -> FakeHost {
     FakeHost::new()
         .with_file(system.os_release(), fixture!("os-release"))
         .with_file(system.install_record(), fixture!("install.toml"))
+        .with_file(system.kernel_preset(), fixture!("preset-uefi"))
         .with_file(root().join("proc/cpuinfo"), fixture!("cpuinfo"))
         .with_file(root().join("proc/meminfo"), fixture!("meminfo"))
         .with_file(root().join("proc/sys/kernel/osrelease"), "6.18.1-arch1-1\n")
@@ -125,6 +129,7 @@ fn a_record_that_does_not_parse_is_named_and_the_rest_is_still_told() {
     assert_eq!(state.install, None);
     assert_eq!(state.unavailable.len(), 1);
     assert_eq!(state.unavailable[0].part, "install");
+    assert_eq!(state.boot, None, "one cause is named once");
     assert_eq!(state.root.subvolume.as_deref(), Some("@"));
 }
 
@@ -190,6 +195,109 @@ fn a_root_mounted_read_only_from_a_snapshot_is_told_as_it_is() {
     let root = state_of(&host).root;
     assert_eq!(root.subvolume.as_deref(), Some("@snapshots/12/snapshot"));
     assert_eq!(root.read_only, Some(true));
+}
+
+fn bios_machine() -> FakeHost {
+    let record = fixture!("install.toml").replace("firmware = \"uefi\"", "firmware = \"bios\"");
+    let host = installed_machine()
+        .with_file(paths().install_record(), record)
+        .with_file(paths().kernel_preset(), fixture!("preset-bios"));
+    host.tree_mut(|tree| tree.remove(&root().join("sys/firmware/efi")));
+    host
+}
+
+fn boot_of(host: &FakeHost) -> serde_json::Value {
+    let state = state_of(host);
+    assert_eq!(state.unavailable, [], "{:?}", state.boot);
+    serde_json::to_value(state.boot).unwrap()
+}
+
+#[test]
+fn a_system_installed_for_uefi_starts_one_image_and_can_do_what_that_allows() {
+    let boot = boot_of(&installed_machine());
+    let expected = serde_json::json!({
+        "scheme": "uefi",
+        "caps": ["boot.secureboot", "boot.tpm", "boot.uki"],
+    });
+    assert_eq!(boot, expected);
+}
+
+#[test]
+fn a_system_installed_for_bios_starts_a_pair_and_has_neither_secure_boot_nor_a_tpm() {
+    let host = bios_machine();
+    assert_eq!(
+        boot_of(&host),
+        serde_json::json!({"scheme": "bios", "caps": ["boot.bios"]})
+    );
+    assert_eq!(state_of(&host).hardware.firmware, Firmware::Bios);
+    let InstalledBoot::Known(layout) = installed_boot(&mut host.clone(), &paths()) else {
+        panic!("the layout of a BIOS installation is known")
+    };
+    assert_eq!(layout.scheme, BootScheme::Bios);
+    assert!(matches!(layout.image, BootImage::Pair { .. }));
+}
+
+#[test]
+fn a_record_that_does_not_name_its_firmware_leaves_the_layout_to_the_preset() {
+    for unnamed in ["", "firmware = \"auto\"\n"] {
+        let record = fixture!("install.toml").replace("firmware = \"uefi\"\n", unnamed);
+        let uefi = installed_machine().with_file(paths().install_record(), &*record);
+        assert_eq!(boot_of(&uefi)["scheme"], "uefi", "{unnamed}");
+        let bios = bios_machine().with_file(paths().install_record(), &*record);
+        assert_eq!(boot_of(&bios)["scheme"], "bios", "{unnamed}");
+    }
+}
+
+#[test]
+fn a_machine_the_installer_did_not_set_up_is_unknown_and_never_bios() {
+    let host = installed_machine().with_file(paths().kernel_preset(), fixture!("preset-stock"));
+    host.tree_mut(|tree| {
+        tree.remove(&paths().install_record());
+        tree.remove(&root().join("sys/firmware/efi"));
+    });
+    assert_eq!(boot_of(&host), serde_json::Value::Null);
+    assert_eq!(
+        installed_boot(&mut host.clone(), &paths()),
+        InstalledBoot::NotOurs
+    );
+}
+
+#[test]
+fn a_record_and_a_preset_that_disagree_decide_nothing_and_are_named() {
+    let stock = installed_machine().with_file(paths().kernel_preset(), fixture!("preset-stock"));
+    let without_preset = installed_machine();
+    without_preset.tree_mut(|tree| tree.remove(&paths().kernel_preset()));
+    let other_firmware = installed_machine().with_file(
+        paths().install_record(),
+        fixture!("install.toml").replace("\"uefi\"", "\"coreboot\""),
+    );
+    let bios_record_uefi_preset =
+        bios_machine().with_file(paths().kernel_preset(), fixture!("preset-uefi"));
+    let nothing_built = installed_machine().with_file(paths().kernel_preset(), "PRESETS=()\n");
+    for (what, host) in [
+        ("a UEFI record with a stock preset", stock),
+        ("no preset", without_preset),
+        ("a firmware nobody installs for", other_firmware),
+        ("a BIOS record with a UEFI preset", bios_record_uefi_preset),
+        ("a preset that builds nothing", nothing_built),
+    ] {
+        let state = state_of(&host);
+        assert_eq!(state.boot, None, "{what}");
+        let parts: Vec<&str> = state
+            .unavailable
+            .iter()
+            .map(|gap| gap.part.as_str())
+            .collect();
+        assert_eq!(parts, ["boot"], "{what}");
+        assert!(state.install.is_some(), "{what}");
+        assert!(
+            matches!(
+                installed_boot(&mut host.clone(), &paths()),
+                InstalledBoot::Unclear(_)
+            ),
+            "{what}"
+        );
+    }
 }
 
 #[test]

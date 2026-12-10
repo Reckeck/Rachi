@@ -147,6 +147,12 @@ impl SystemPaths {
         self.root.join("proc/meminfo")
     }
 
+    /// What the initramfs builder makes for the kernel of the system, and
+    /// where it puts it.
+    pub fn kernel_preset(&self) -> PathBuf {
+        self.root.join("etc/mkinitcpio.d/linux.preset")
+    }
+
     /// Present when the machine was started through UEFI.
     pub fn efi_interface(&self) -> PathBuf {
         self.root.join("sys/firmware/efi")
@@ -327,6 +333,10 @@ mod tests {
         assert_eq!(system.cpu_table(), root.join("proc/cpuinfo"));
         assert_eq!(system.memory_table(), root.join("proc/meminfo"));
         assert_eq!(system.efi_interface(), root.join("sys/firmware/efi"));
+        assert_eq!(
+            system.kernel_preset(),
+            root.join("etc/mkinitcpio.d/linux.preset")
+        );
     }
 
     #[test]

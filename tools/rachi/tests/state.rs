@@ -36,6 +36,9 @@ fs = "btrfs"
 wm = ["niri"]
 "#;
 
+const KERNEL_PRESET: &str = "ALL_kver=\"/boot/vmlinuz-linux\"\nPRESETS=('default')\n\
+     default_image=\"/boot/initramfs-linux.img\"\ndefault_uki=\"/efi/EFI/Linux/rachios.efi\"\n";
+
 fn put(root: &Path, relative: &str, content: &str) {
     let file = root.join(relative);
     fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -46,6 +49,7 @@ fn installed_root() -> TempDir {
     let root = TempDir::new().unwrap();
     put(root.path(), "etc/os-release", OS_RELEASE);
     put(root.path(), "etc/rachi/install.toml", INSTALL_RECORD);
+    put(root.path(), "etc/mkinitcpio.d/linux.preset", KERNEL_PRESET);
     put(root.path(), "proc/cpuinfo", "vendor_id\t: GenuineIntel\n");
     put(root.path(), "proc/meminfo", "MemTotal:        8000000 kB\n");
     put(root.path(), "proc/sys/kernel/osrelease", "6.18.1-arch1-1\n");
@@ -79,6 +83,8 @@ fn state_is_one_json_document_that_describes_the_system() {
     assert_eq!(state["install"]["mode"], "disk");
     assert_eq!(state["install"]["encrypted"], true);
     assert_eq!(state["root"]["snapshot_boot"], false);
+    assert_eq!(state["boot"]["scheme"], "uefi");
+    assert_eq!(state["boot"]["caps"][2], "boot.uki");
     assert!(state["unavailable"].is_array());
 }
 
@@ -153,6 +159,10 @@ fn without_json_state_is_text_for_a_human() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.starts_with("System: RachiOS"), "{text}");
     assert!(text.contains("Install: disk"), "{text}");
+    assert!(
+        text.contains("Boot: uefi (boot.secureboot, boot.tpm, boot.uki)"),
+        "{text}"
+    );
     assert!(serde_json::from_str::<Value>(&text).is_err());
 }
 

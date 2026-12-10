@@ -5,7 +5,8 @@ use rachi_paths::SystemPaths;
 use serde::Deserialize;
 
 use crate::{
-    CpuVendor, FailedUnit, Firmware, GpuVendor, Install, OsRelease, Root, Unavailable, Units,
+    Boot, CpuVendor, FailedUnit, Firmware, GpuVendor, Install, InstalledBoot, OsRelease, Root,
+    Unavailable, Units, installed_boot,
 };
 
 const LIST_MOUNT: &[&str] = &["findmnt", "--json", "--output", "FSTYPE,OPTIONS"];
@@ -182,6 +183,20 @@ impl<'system> Probe<'system> {
             Ok(install) => Some(install),
             Err(reason) => {
                 self.gap("install", format!("{}: {reason}", path.display()));
+                None
+            }
+        }
+    }
+
+    pub fn boot(&mut self) -> Option<Boot> {
+        match installed_boot(&mut *self.host, self.paths) {
+            InstalledBoot::Known(layout) => Some(Boot::of(&layout)),
+            InstalledBoot::NotOurs => None,
+            InstalledBoot::Unclear(reason) => {
+                let record_unread = self.unavailable.iter().any(|gap| gap.part == "install");
+                if !record_unread {
+                    self.gap("boot", reason);
+                }
                 None
             }
         }
