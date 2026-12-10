@@ -189,7 +189,11 @@ impl VirtualBoxMachine {
                 "--vram",
                 "128",
                 "--accelerate-3d",
-                "on",
+                if self.spec.accelerated_3d {
+                    "on"
+                } else {
+                    "off"
+                },
                 "--mouse",
                 "usbtablet",
                 "--usb-xhci",

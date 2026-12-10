@@ -95,24 +95,31 @@ impl AgentClient<UnixStream> {
         Self::connect_with(path, timeout, PING_ATTEMPT_TIMEOUT)
     }
 
+    /// Every attempt is a connection of its own. One that was made before
+    /// the guest was ready may never be answered: a system restored from
+    /// hibernation does not serve the connection its boot kernel saw.
     fn connect_with(path: &Path, timeout: Duration, attempt: Duration) -> Result<Self> {
         let deadline = Instant::now() + timeout;
-        let stream = connect_unix(path, timeout, "the agent socket")?;
-        for result in [
-            stream.set_read_timeout(Some(attempt)),
-            stream.set_write_timeout(Some(SESSION_READ_TIMEOUT)),
-        ] {
-            result.map_err(VmError::io("setting agent socket timeouts"))?;
-        }
-        let control = stream
-            .try_clone()
-            .map_err(VmError::io("cloning the agent socket"))?;
-        let mut client = Self::new(stream);
         loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let stream = connect_unix(path, left, "the agent socket")?;
+            for result in [
+                stream.set_read_timeout(Some(attempt)),
+                stream.set_write_timeout(Some(SESSION_READ_TIMEOUT)),
+            ] {
+                result.map_err(VmError::io("setting agent socket timeouts"))?;
+            }
+            let control = stream
+                .try_clone()
+                .map_err(VmError::io("cloning the agent socket"))?;
+            let mut client = Self::new(stream);
             match client.request(Op::Ping) {
                 Ok(reply) => {
                     Self::check_pong(reply)?;
-                    break;
+                    control
+                        .set_read_timeout(Some(SESSION_READ_TIMEOUT))
+                        .map_err(VmError::io("setting agent read timeout"))?;
+                    return Ok(client);
                 }
                 Err(error) if error.is_io_timeout() => {}
                 Err(VmError::Protocol(_)) => {}
@@ -125,10 +132,6 @@ impl AgentClient<UnixStream> {
                 });
             }
         }
-        control
-            .set_read_timeout(Some(SESSION_READ_TIMEOUT))
-            .map_err(VmError::io("setting agent read timeout"))?;
-        Ok(client)
     }
 }
 
@@ -474,25 +477,28 @@ mod tests {
     }
 
     #[test]
-    fn connect_pings_until_the_agent_wakes_up() {
+    fn connect_tries_new_connections_until_the_agent_answers() {
         let directory = tempfile::tempdir().unwrap();
         let socket = directory.path().join("agent.sock");
         let listener = UnixListener::bind(&socket).unwrap();
         let server = thread::spawn(move || {
+            // Kept open and never answered, as a connection that a
+            // restored system does not serve.
+            let (deaf, _) = listener.accept().unwrap();
+            let (garbled, _) = listener.accept().unwrap();
+            writeln!(&garbled, "garbage").unwrap();
             let (stream, _) = listener.accept().unwrap();
             let mut writer = stream.try_clone().unwrap();
-            for (index, line) in BufReader::new(stream).lines().enumerate() {
+            for line in BufReader::new(stream).lines() {
                 let request: Request = serde_json::from_str(&line.unwrap()).unwrap();
-                match index {
-                    0 => {}
-                    1 => writeln!(writer, "garbage").unwrap(),
-                    _ => send(&mut writer, &pong(request.id)),
-                }
+                send(&mut writer, &pong(request.id));
             }
+            drop((deaf, garbled));
         });
-        let client =
+        let mut client =
             AgentClient::connect_with(&socket, Duration::from_secs(10), Duration::from_millis(100))
                 .unwrap();
+        client.ping().unwrap();
         drop(client);
         server.join().unwrap();
     }

@@ -76,6 +76,11 @@ pub struct MachineSpec {
     pub image: Option<PathBuf>,
     /// Show the machine in a window.
     pub window: bool,
+    /// Give the guest a 3D-capable video card, which a Wayland compositor
+    /// needs to draw. Without it the session still starts and draws nothing.
+    /// A guest that hibernates must do without: Linux refuses to hibernate
+    /// on QEMU's 3D card ("S4 not allowed when VIRGL is enabled").
+    pub accelerated_3d: bool,
     /// Leave the machine running when its handle goes away, as a command
     /// line tool must. Otherwise the handle powers it off.
     pub detached: bool,
@@ -92,6 +97,7 @@ impl MachineSpec {
             disk_gb: 64,
             image: None,
             window: false,
+            accelerated_3d: true,
             detached: false,
             qemu: QemuHost::default(),
         }

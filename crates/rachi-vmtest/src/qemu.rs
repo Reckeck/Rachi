@@ -118,6 +118,11 @@ impl MachineConfig {
         push(&["-m", &self.memory_mb.to_string()]);
         push(&["-smp", &self.cpus.to_string()]);
         push(&["-nodefaults", "-no-reboot", "-nic", "none"]);
+        // The board's watchdog cannot reset the machine. QEMU leaves its
+        // timer unhalted, Linux takes that for a watchdog the firmware
+        // started and feeds it, and a kernel restored from hibernation feeds
+        // it too late: the machine was reset right after every resume.
+        push(&["-global", "ICH9-LPC.noreboot=on"]);
         match (self.graphics, self.window) {
             (Graphics::Framebuffer, false) => push(&["-display", "none", "-device", "virtio-vga"]),
             (Graphics::Framebuffer, true) => push(&["-display", "gtk", "-device", "virtio-vga"]),
@@ -236,6 +241,8 @@ mod tests {
             "-no-reboot",
             "-nic",
             "none",
+            "-global",
+            "ICH9-LPC.noreboot=on",
             "-display",
             "none",
             "-device",

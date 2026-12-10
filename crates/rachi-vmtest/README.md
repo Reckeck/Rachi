@@ -27,7 +27,7 @@ A new hypervisor is a new adapter and one more arm in the factory; scenarios do 
 | `tests/selfcheck.rs` | the harness itself: a kernel and an initramfs with the agent, on BIOS and UEFI |
 | `tests/live.rs` | the live image boots to a niri session with a picture on the screen |
 | `tests/install.rs` `install_erase_uefi` | the installer puts a system on an empty disk from the test answers; it boots from the disk to a niri session, on the planned subvolumes, with no failed unit |
-| `tests/install.rs` `install_hibernate_resume` | the swap file is as large as the memory and in use, the kernel was told to resume from where it starts; the machine hibernates, and after the passphrase it is the same boot with a process from before |
+| `tests/install.rs` `install_hibernate_resume` | the swap file is as large as the memory and in use, the kernel was told to resume from where it starts; the machine hibernates, and after the passphrase it is the same boot with a process from before and the same session; on a machine without the 3D card (see Notes) |
 | `tests/install.rs` `install_luks` | nothing but the boot partition is readable on the disk; a wrong passphrase does not open it, the right one does |
 | `tests/install.rs` `install_resume_after_failure` | the package manager is killed in the middle of a package (after `VMTEST_KILL_AFTER` recorded ones, 30 by default); `--resume` finishes without partitioning or formatting again, and the system boots with every package whole |
 
@@ -43,6 +43,20 @@ they can ask it what happened; the installer knows nothing of it.
 A Wayland compositor in the guest needs `Graphics::Gl`, and QEMU then needs a render node on
 the host. QEMU cannot dump the screen of that card, so such scenarios take their screenshot
 inside the guest.
+
+Two things of QEMU stand in the way of hibernation, and neither is the installed system's:
+
+- Linux refuses to hibernate on the 3D card (`virtio_gpu`: "S4 not allowed when VIRGL is
+  enabled"; `systemctl hibernate` fails and the machine stays up). A scenario that hibernates
+  sets `MachineSpec::accelerated_3d = false`: the session starts, the compositor draws nothing.
+- The board's watchdog (iTCO) reads as running although nothing started it. Linux adopts it
+  and feeds it, a kernel restored from hibernation feeds it too late, and the machine is reset
+  a moment after "hibernation exit" (QMP event `WATCHDOG`, action `reset`). Every QEMU machine
+  here is therefore started with `-global ICH9-LPC.noreboot=on`: the watchdog cannot reset it.
+
+Waiting for the agent makes a new connection for every ping. A connection made before the
+guest was ready may never be answered: one opened while the boot kernel was still loading a
+hibernation image stayed silent, and a new one was answered at once.
 
 ## Check
 

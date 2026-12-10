@@ -66,6 +66,11 @@ struct Scenario {
 
 /// A machine with an empty disk, booted from the live image.
 fn live_machine(name: &str) -> (Scenario, Agent) {
+    live_machine_of(name, |_| {})
+}
+
+/// The same, on a machine that differs from the usual one.
+fn live_machine_of(name: &str, differ: impl FnOnce(&mut MachineSpec)) -> (Scenario, Agent) {
     let work_dir = match env::var_os("VMTEST_WORK_DIR") {
         Some(parent) => tempfile::tempdir_in(parent),
         None => tempfile::tempdir(),
@@ -77,6 +82,7 @@ fn live_machine(name: &str) -> (Scenario, Agent) {
     spec.qemu.firmware_code = required_path("VMTEST_OVMF_CODE");
     spec.qemu.firmware_vars = required_path("VMTEST_OVMF_VARS");
     spec.qemu.no_kvm = env::var_os("VMTEST_NO_KVM").is_some();
+    differ(&mut spec);
     let mut vm = machine(Hypervisor::Qemu, spec);
     vm.start().expect("QEMU starts and answers on QMP");
     let mut agent = agent_of(vm.as_mut(), "the live system");
@@ -294,11 +300,13 @@ fn install_erase_uefi() {
 }
 
 /// The test machines have no TPM: with one, hibernation in a VM fails more
-/// often than not, for reasons that are not the installer's.
+/// often than not, for reasons that are not the installer's. This one has
+/// no 3D card either, because Linux refuses to hibernate on QEMU's: the
+/// session is up across hibernation, with a compositor that draws nothing.
 #[test]
 #[ignore = "needs a test image, QEMU and OVMF: the iso workflow runs it"]
 fn install_hibernate_resume() {
-    let (mut scenario, mut live) = live_machine("hibernate");
+    let (mut scenario, mut live) = live_machine_of("hibernate", |spec| spec.accelerated_3d = false);
     let memory_kib: u64 = ask(&mut live, "awk '/^MemTotal:/ { print $2 }' /proc/meminfo")
         .parse()
         .expect("the live system tells its memory");
@@ -367,6 +375,11 @@ fn install_hibernate_resume() {
     let witness = "systemctl show --property MainPID --value rachi-hibernation-witness; \
                    cat /proc/sys/kernel/random/boot_id";
     let before = ask(&mut agent, witness);
+    let session = "pgrep -x niri";
+    let compositor = ask(
+        &mut agent,
+        &format!("for attempt in $(seq 60); do {session} && exit; sleep 1; done; exit 1"),
+    );
     ask(
         &mut agent,
         "systemd-run --quiet --on-active=3 systemctl hibernate",
@@ -384,6 +397,11 @@ fn install_hibernate_resume() {
         ask(&mut agent, witness),
         before,
         "the system started anew instead of resuming"
+    );
+    assert_eq!(
+        ask(&mut agent, session),
+        compositor,
+        "the session did not come back with the system"
     );
     ask(
         &mut agent,

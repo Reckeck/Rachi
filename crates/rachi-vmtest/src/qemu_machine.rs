@@ -86,7 +86,11 @@ impl QemuMachine {
         let mut config = MachineConfig::new(boot, self.folder());
         config.memory_mb = self.spec.memory_mb;
         config.cpus = self.spec.cpus;
-        config.graphics = Graphics::Gl;
+        config.graphics = if self.spec.accelerated_3d {
+            Graphics::Gl
+        } else {
+            Graphics::Framebuffer
+        };
         config.disk = Some(self.disk());
         config.window = self.spec.window;
         config.keep_uefi_vars = true;
@@ -394,6 +398,16 @@ mod tests {
         assert!(machine.contains("virtio-blk-pci,drive=target,serial=target,bootindex=1"));
         assert!(machine.contains("file=firmware/code.fd"));
         assert!(machine.contains("virtio-vga-gl"));
+    }
+
+    #[test]
+    fn a_machine_without_3d_gets_the_plain_card() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut spec = spec(directory.path());
+        spec.accelerated_3d = false;
+        let plan = QemuMachine::new(spec).plan().concat();
+        assert!(plan.contains("-display none -device virtio-vga "));
+        assert!(!plan.contains("virtio-vga-gl"));
     }
 
     #[test]
