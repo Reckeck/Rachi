@@ -24,8 +24,10 @@ All take `--json`. Under `--dry-run` a command changes nothing and gives the sam
 
 On btrfs only root reads the snapshots (snapper's configuration is root's): there `rachi tx
 list` as a normal user is `auth.required` (3), and `rachi doctor` as a normal user reports the
-checks that read snapshots as `doctor.check_failed` instead of findings. The table above gives
-the codes the contract test reaches, on snapshots in memory.
+checks that read snapshots as `doctor.check_failed` instead of findings. The boot partition is
+closed to a normal user too: the check of the boot loader's configuration is one
+`doctor.check_failed` for them. The table above gives the codes the contract test reaches, on
+snapshots in memory.
 
 What stands behind a code:
 

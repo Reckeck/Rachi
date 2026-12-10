@@ -31,6 +31,10 @@ and, where there is one, a fix. It is what `rachi doctor` runs.
 | `tx.open_stale` | critical | a transaction was opened in another boot and never closed; the user or the agent decides | no |
 | `tx.commit_unfinished` | warning | a commit was decided (its post snapshot exists) and its state file is still there | yes: the commit is completed |
 | `tx.orphan_snapshot` | info | a pre snapshot of a transaction that is neither open nor committed, and not the one a rollback record names (the record of the running root, or, before the reboot that completes a rollback, the copy of the new root's record in the reboot flag): left by a `begin` that was interrupted or by a rollback; one finding per snapshot | no |
+| `boot.loader_config` | critical | the configuration the boot loader reads (`limine.conf`; where, `rachi_boot::BootLayout` says) is not there, cannot be read as one (a file of zeroes), has no entry, or an entry names a file on the boot partition that is not there or, where the entry gives a BLAKE2B checksum, is not the file the checksum was taken of; one finding per problem. A configuration with an entry of a kind the system does not write (another system's loader) is not judged | no |
+| `boot.fallback_config` | warning | only where the layout has a spare configuration (BIOS): it is not there, or differs from the main one | no |
+| `boot.resume_offset` | warning | the kernel command line of the next start (the `.cmdline` section of the unified kernel image, or the entries of `limine.conf`) has a `resume_offset=` that is not the offset of a swap file in use (`btrfs inspect-internal map-swapfile -r`, as root only); without the argument or without a swap file in use nothing is compared | no |
+| `boot.side_files` | info | where the boot loader starts a kernel and an initramfs: files `<name>.rollback-<hexadecimal id>` beside them or beside the configuration while the snapshot layer has no rollback half done (`SnapshotFs::unsettled`); one finding per file. The side image of a unified kernel image is `rollback.stray_image` | no |
 | `journal.errors` | warning | the journal of this boot holds messages of priority `err` or worse; one finding with the count and the five noisiest sources | no |
 | `doctor.check_failed` | warning | a check could not look (its command failed or answered nonsense) | no |
 | `doctor.fix_failed` | warning | an automatic repair was tried and did not work; the original finding stays | no |
@@ -40,6 +44,20 @@ The checks ask the system through `rachi-host`: `systemctl --failed --output=jso
 --no-pager --output=json`; the flags and the rollback record are files `rachi-paths` names;
 snapshots and transactions are read through `rachi-snap` and `rachi-tx`. Evidence and hints
 are English and do not depend on the locale.
+
+The four `boot.*` findings come from one check, `checks::BootPartition`. It asks `rachi-state`
+how the installed system starts (`installed_boot`: the install record and the kernel preset)
+and then reads the boot partition of that layout; `if bios` is written nowhere, and the absence
+of Secure Boot and of a TPM on a BIOS installation is not a finding. A machine the installer
+did not set up has no record: the check looks at nothing and says nothing. A record and a
+preset that disagree are a `doctor.check_failed` with the reason. The boot partition is closed
+to a normal user: the first refused read ends the check as one `doctor.check_failed` that
+names `auth.required`, and nothing is said about what was not seen. Where a normal user can
+read the partition, the offset of the swap file is still not computed for them: that step
+needs root and is a `doctor.check_failed` of its own saying so, beside the other findings; a
+tool that fails to compute it is told the same way. Never run on a real system: the check as
+a whole (the reader of the `.cmdline` section was tried on images made by the tests only; a
+unified image it cannot read gives no finding about the offset).
 
 An interrupted rollback and an unfinished commit are repaired by one call,
 `Transactions::recover` of `rachi-tx`, a stray image by `Transactions::sweep`. Each needs root,
@@ -54,5 +72,6 @@ them is a `doctor.check_failed`.
 cargo test -p rachi-doctor
 ```
 
-The checks run against `FakeHost` and `MemSnapshotFs`, one test per finding; the schemas of a finding and of the report are snapshots in
+The checks run against `FakeHost` and `MemSnapshotFs`, one test per finding (`tests/checks.rs`;
+the boot partition of a UEFI and of a BIOS installation in `tests/boot.rs`); the schemas of a finding and of the report are snapshots in
 `tests/snapshots`.

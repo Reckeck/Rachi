@@ -26,6 +26,17 @@ fn failed(action: &str, path: &Path, cause: impl std::fmt::Display) -> HostError
     HostError::new(format!("{action}: {}", path.display()), cause)
 }
 
+/// A reading call the system refused: for want of rights it is `denied`,
+/// so that the caller can tell a normal user from a broken machine.
+fn unread(action: &str, path: &Path, cause: io::Error) -> HostError {
+    let operation = format!("{action}: {}", path.display());
+    if cause.kind() == io::ErrorKind::PermissionDenied {
+        HostError::denied(operation, cause)
+    } else {
+        HostError::new(operation, cause)
+    }
+}
+
 fn flush_directory(directory: &Path) -> io::Result<()> {
     File::open(directory)?.sync_all()
 }
@@ -111,7 +122,7 @@ impl Host for RealHost {
         match fs::read(path) {
             Ok(content) => Ok(Some(content)),
             Err(cause) if cause.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(cause) => Err(failed("read", path, cause)),
+            Err(cause) => Err(unread("read", path, cause)),
         }
     }
 
@@ -119,7 +130,7 @@ impl Host for RealHost {
         match fs::symlink_metadata(path) {
             Ok(_) => Ok(true),
             Err(cause) if cause.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(cause) => Err(failed("stat", path, cause)),
+            Err(cause) => Err(unread("stat", path, cause)),
         }
     }
 
@@ -127,13 +138,7 @@ impl Host for RealHost {
         let entries = match fs::read_dir(path) {
             Ok(entries) => entries,
             Err(cause) if cause.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(cause) if cause.kind() == io::ErrorKind::PermissionDenied => {
-                return Err(HostError::denied(
-                    format!("list: {}", path.display()),
-                    cause,
-                ));
-            }
-            Err(cause) => return Err(failed("list", path, cause)),
+            Err(cause) => return Err(unread("list", path, cause)),
         };
         let mut names = Vec::new();
         for entry in entries {
@@ -230,6 +235,35 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn what_a_closed_directory_holds_is_denied_and_not_a_failure() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = TempDir::new().unwrap();
+        let closed = root.path().join("closed");
+        fs::create_dir(&closed).unwrap();
+        fs::write(closed.join("file"), b"content").unwrap();
+        let mut host = RealHost;
+        if host.effective_uid() == 0 {
+            return;
+        }
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+        let answers = [
+            host.read(&closed.join("file")).map(|_| ()),
+            host.exists(&closed.join("file")).map(|_| ()),
+            host.list(&closed).map(|_| ()),
+        ];
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+        for answer in answers {
+            assert!(answer.unwrap_err().is_denied());
+        }
+        assert!(
+            !host
+                .read(&root.path().join("closed/file/below"))
+                .unwrap_err()
+                .is_denied()
+        );
     }
 
     #[test]

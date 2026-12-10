@@ -181,6 +181,16 @@ impl Drop for HeldLock {
 }
 
 impl Machine {
+    fn allowed(&self, operation: &str, path: &Path) -> Result<()> {
+        if self.uid != 0 && self.root_only.iter().any(|kept| path.starts_with(kept)) {
+            return Err(HostError::denied(
+                format!("{operation}: {}", path.display()),
+                "permission denied",
+            ));
+        }
+        Ok(())
+    }
+
     fn interrupt(&mut self, line: &str) -> Result<()> {
         if self.fail_at == Some(self.transcript.len()) {
             self.fail_at = None;
@@ -300,7 +310,8 @@ impl FakeHost {
         self.machine.borrow_mut().uid = uid;
     }
 
-    /// Only root may list this directory and what is under it.
+    /// Only root may list this directory, and read or look for anything
+    /// under it.
     pub fn set_root_only(&self, path: impl Into<PathBuf>) {
         self.machine.borrow_mut().root_only.insert(path.into());
     }
@@ -357,6 +368,7 @@ impl Host for FakeHost {
 
     fn read(&mut self, path: &Path) -> Result<Option<Vec<u8>>> {
         let machine = self.machine.borrow();
+        machine.allowed("read", path)?;
         if machine.tree.is_dir(path) {
             return Err(HostError::new(
                 format!("read: {}", path.display()),
@@ -367,17 +379,14 @@ impl Host for FakeHost {
     }
 
     fn exists(&mut self, path: &Path) -> Result<bool> {
-        Ok(self.machine.borrow().tree.exists(path))
+        let machine = self.machine.borrow();
+        machine.allowed("stat", path)?;
+        Ok(machine.tree.exists(path))
     }
 
     fn list(&mut self, path: &Path) -> Result<Option<Vec<String>>> {
         let machine = self.machine.borrow();
-        if machine.uid != 0 && machine.root_only.iter().any(|kept| path.starts_with(kept)) {
-            return Err(HostError::denied(
-                format!("list: {}", path.display()),
-                "permission denied",
-            ));
-        }
+        machine.allowed("list", path)?;
         if machine.tree.file(path).is_some() {
             return Err(HostError::new(
                 format!("list: {}", path.display()),
@@ -561,8 +570,12 @@ mod tests {
         let mut host = FakeHost::new().with_file("/top/image", "");
         host.set_root_only("/top");
         assert!(host.list(path("/top")).is_ok());
+        assert!(host.read(path("/top/image")).is_ok());
         host.set_effective_uid(1000);
         assert!(host.list(path("/top")).unwrap_err().is_denied());
+        assert!(host.read(path("/top/image")).unwrap_err().is_denied());
+        assert!(host.exists(path("/top/absent")).unwrap_err().is_denied());
+        assert_eq!(host.exists(path("/elsewhere")), Ok(false));
     }
 
     #[test]

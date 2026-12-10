@@ -24,6 +24,98 @@ const CHECKSUM: [&str; 2] = ["b2sum", "--"];
 const CHECKSUM_DIGITS: usize = 128;
 const FILE_MODE: u32 = 0o644;
 
+const PROGRAM_HEADER_POINTER: usize = 0x3c;
+const PROGRAM_MARK: &[u8] = b"PE\0\0";
+const SECTION_COUNT_AT: usize = 6;
+const OPTIONAL_HEADER_SIZE_AT: usize = 20;
+const OPTIONAL_HEADER_AT: usize = 24;
+const SECTION_ENTRY_BYTES: usize = 40;
+const SECTION_NAME_BYTES: usize = 8;
+const SECTION_SIZE_AT: usize = 8;
+const SECTION_STORED_SIZE_AT: usize = 16;
+const SECTION_CONTENT_AT: usize = 20;
+const COMMAND_LINE_SECTION: &[u8] = b".cmdline";
+
+fn section<'program>(program: &'program [u8], name: &[u8]) -> Option<&'program [u8]> {
+    let header = signature::number_at::<4>(program, PROGRAM_HEADER_POINTER)?;
+    if program.get(header..header.checked_add(PROGRAM_MARK.len())?)? != PROGRAM_MARK {
+        return None;
+    }
+    let count = signature::number_at::<2>(program, header.checked_add(SECTION_COUNT_AT)?)?;
+    let optional_size =
+        signature::number_at::<2>(program, header.checked_add(OPTIONAL_HEADER_SIZE_AT)?)?;
+    let table = header
+        .checked_add(OPTIONAL_HEADER_AT)?
+        .checked_add(optional_size)?;
+    (0..count).find_map(|index| {
+        let entry = table.checked_add(index.checked_mul(SECTION_ENTRY_BYTES)?)?;
+        let named = program.get(entry..entry.checked_add(SECTION_NAME_BYTES)?)?;
+        let named = named.split(|byte| *byte == 0).next()?;
+        if named != name {
+            return None;
+        }
+        let size = signature::number_at::<4>(program, entry + SECTION_SIZE_AT)?;
+        let stored = signature::number_at::<4>(program, entry + SECTION_STORED_SIZE_AT)?;
+        let start = signature::number_at::<4>(program, entry + SECTION_CONTENT_AT)?;
+        let length = if size == 0 { stored } else { size.min(stored) };
+        program.get(start..start.checked_add(length)?)
+    })
+}
+
+/// The kernel command line a unified kernel image carries: its `.cmdline`
+/// section. `None` for an image without one and for a file that is not
+/// such an image.
+pub fn embedded_command_line(image: &[u8]) -> Option<String> {
+    let content = section(image, COMMAND_LINE_SECTION)?;
+    let text = String::from_utf8_lossy(content);
+    Some(text.trim_matches(['\0', '\n', ' ']).to_owned())
+}
+
+/// An image just large enough to carry `command_line`, for the model of a
+/// machine in a test.
+pub fn image_carrying(command_line: &str) -> Vec<u8> {
+    const HEADER: usize = 0x40;
+    const OPTIONAL_HEADER_BYTES: usize = 240;
+    const WIDE_PROGRAM: u16 = 0x20b;
+    const STORED_IN_BLOCKS_OF: usize = 512;
+    let sections: [(&[u8], &[u8]); 2] = [
+        (b".osrel", b"ID=rachios\n"),
+        (COMMAND_LINE_SECTION, command_line.as_bytes()),
+    ];
+    let table = HEADER + OPTIONAL_HEADER_AT + OPTIONAL_HEADER_BYTES;
+    let mut image = vec![0_u8; table + sections.len() * SECTION_ENTRY_BYTES];
+    let put = |image: &mut Vec<u8>, at: usize, bytes: &[u8]| {
+        image[at..at + bytes.len()].copy_from_slice(bytes);
+    };
+    let four = |number: usize| u32::try_from(number).unwrap_or(u32::MAX).to_le_bytes();
+    put(&mut image, 0, b"MZ");
+    put(&mut image, PROGRAM_HEADER_POINTER, &four(HEADER));
+    put(&mut image, HEADER, PROGRAM_MARK);
+    put(&mut image, HEADER + SECTION_COUNT_AT, &2_u16.to_le_bytes());
+    put(
+        &mut image,
+        HEADER + OPTIONAL_HEADER_SIZE_AT,
+        &240_u16.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        HEADER + OPTIONAL_HEADER_AT,
+        &WIDE_PROGRAM.to_le_bytes(),
+    );
+    for (index, (name, content)) in sections.into_iter().enumerate() {
+        let entry = table + index * SECTION_ENTRY_BYTES;
+        let start = image.len().next_multiple_of(STORED_IN_BLOCKS_OF);
+        let stored = content.len().next_multiple_of(STORED_IN_BLOCKS_OF);
+        image.resize(start + stored, 0);
+        put(&mut image, start, content);
+        put(&mut image, entry, name);
+        put(&mut image, entry + SECTION_SIZE_AT, &four(content.len()));
+        put(&mut image, entry + SECTION_STORED_SIZE_AT, &four(stored));
+        put(&mut image, entry + SECTION_CONTENT_AT, &four(start));
+    }
+    image
+}
+
 /// What building the new generation needs to know of the rollback.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Build {
@@ -551,5 +643,49 @@ impl<H: Host> BootSwitch for PairSwitch<'_, H> {
         } else {
             SwitchState::Settled
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COMMAND_LINE: &str =
+        "root=/dev/mapper/rachi-root rootflags=subvol=@ rw resume_offset=533760";
+
+    #[test]
+    fn the_command_line_of_an_image_is_read_out_of_its_section() {
+        let image = image_carrying(COMMAND_LINE);
+        assert_eq!(embedded_command_line(&image).as_deref(), Some(COMMAND_LINE));
+        assert_eq!(section(&image, b".osrel"), Some(&b"ID=rachios\n"[..]));
+        assert_eq!(section(&image, b".linux"), None);
+    }
+
+    #[test]
+    fn padding_and_a_final_newline_are_not_part_of_the_command_line() {
+        let image = image_carrying(&format!("{COMMAND_LINE}\n\0\0"));
+        assert_eq!(embedded_command_line(&image).as_deref(), Some(COMMAND_LINE));
+
+        let mut unsized_section = image_carrying(COMMAND_LINE);
+        let entry = 0x40 + OPTIONAL_HEADER_AT + 240 + SECTION_ENTRY_BYTES;
+        unsized_section[entry + SECTION_SIZE_AT..entry + SECTION_SIZE_AT + 4].fill(0);
+        assert_eq!(
+            embedded_command_line(&unsized_section).as_deref(),
+            Some(COMMAND_LINE),
+            "a section that gives only its stored size ends where its padding begins"
+        );
+    }
+
+    #[test]
+    fn a_file_that_is_no_image_or_is_cut_short_carries_no_command_line() {
+        let image = image_carrying(COMMAND_LINE);
+        assert_eq!(embedded_command_line(b""), None);
+        assert_eq!(embedded_command_line(&[0_u8; 4096]), None);
+        assert_eq!(embedded_command_line(b"MZ not a program"), None);
+        for kept in [0x40, 0x100, 0x180, image.len() - 600] {
+            assert_eq!(embedded_command_line(&image[..kept]), None, "{kept}");
+        }
+        let signed = signature::program(b"uki", &[]);
+        assert_eq!(embedded_command_line(&signed), None);
     }
 }

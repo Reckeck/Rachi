@@ -178,6 +178,11 @@ A main configuration that is gone after the commit (the boot loader then reads t
 is written again by `finish` from the spare one, and the side pair still gets the usual names:
 `prepare` returns only when that pair is whole and flushed.
 
+`btrfs::boot::embedded_command_line(image)` reads the kernel command line a unified kernel
+image carries (its `.cmdline` section; `None` for a file that is not such an image), for
+`rachi-doctor`; `image_carrying(command_line)` makes a small image for the model of a test.
+Both were tried on each other only, never on an image a real builder made.
+
 `PairSwitch` is not connected to `rollback`: a rollback on such a system is refused
 (`boot_pair`). It was run on the model only (`tests/boot_pair.rs`): the transcript, a failure
 before every changing call of the whole order with the completion or the discard after it, two

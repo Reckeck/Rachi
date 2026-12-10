@@ -43,7 +43,7 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn number_at<const BYTES: usize>(program: &[u8], offset: usize) -> Option<usize> {
+pub(super) fn number_at<const BYTES: usize>(program: &[u8], offset: usize) -> Option<usize> {
     let bytes: [u8; BYTES] = program
         .get(offset..offset.checked_add(BYTES)?)?
         .try_into()

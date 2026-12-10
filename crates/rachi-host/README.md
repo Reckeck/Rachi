@@ -23,7 +23,8 @@ Every changing call adds one line to the transcript (`run: …`, `write: …`, `
 `remove: …`, `rename: … -> …`, `exchange: … <-> …`, `sync: …`); reading calls add none, and
 neither does `lock`, which also puts no file into the tree: a lock is held by one handle and
 seen as taken by every other handle of the same machine until it is dropped.
-`set_root_only(path)` refuses a listing to anybody but root, as `HostError::is_denied` tells.
+`set_root_only(path)` refuses anybody but root a listing of the directory and a look at or a
+read of anything under it, as `HostError::is_denied` tells.
 `fail_on(prefix)` makes the next changing call whose line starts with the prefix fail without
 effect, once: a power cut just before that call. Failing on each line of a clean run's
 transcript in turn walks through every point where an operation can be interrupted.

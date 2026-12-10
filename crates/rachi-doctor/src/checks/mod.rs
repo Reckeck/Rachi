@@ -1,11 +1,13 @@
 //! The checks themselves, one file each.
 
+mod boot;
 mod journal;
 mod snapshots;
 mod space;
 mod tx;
 mod units;
 
+pub use boot::{BootPartition, FALLBACK_CONFIG, LOADER_CONFIG, RESUME_OFFSET, SIDE_FILES};
 pub use journal::{JOURNAL_ERRORS, Journal};
 pub use snapshots::{
     NO_CONFIG, ROLLBACK_DONE, ROLLBACK_INTERRUPTED, ROLLBACK_STRAY_IMAGE, RootRollback,
@@ -31,6 +33,7 @@ pub fn all() -> Vec<Box<dyn Check>> {
         Box::new(RootRollback),
         Box::new(StrayImage),
         Box::new(Transaction),
+        Box::new(BootPartition),
         Box::new(SnapshotSpace),
         Box::new(Units),
         Box::new(RootSpace),
