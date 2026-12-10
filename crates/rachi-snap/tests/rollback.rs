@@ -832,3 +832,198 @@ fn a_rollback_half_done_is_told_without_changing_anything() {
     machine.reboot().unwrap();
     assert!(!machine.btrfs().unsettled().unwrap());
 }
+
+const RECORD: &str = "var/lib/rachi/rollback.json";
+
+/// A rollback whose exchange reached the disk and nothing after it, then a
+/// start: the snapshot is `@`, the root a person used is `@.next`. Returns
+/// the number of that old root.
+fn cut_after_the_exchange(machine: &Machine, id: &SnapshotId) -> u64 {
+    let old_root = machine.identity("@").unwrap();
+    let calls = changing_calls(second_scenario);
+    let exchange = calls
+        .iter()
+        .position(|line| line.starts_with("exchange:"))
+        .unwrap();
+    cut_rollback(machine, id, exchange + 2);
+    machine.reboot().unwrap();
+    assert_eq!(machine.identity(NEXT), Some(old_root));
+    old_root
+}
+
+fn put_on_disk(machine: &Machine, subvolume: &str, content: Option<&str>) {
+    let record = machine.subvolume(subvolume).join(RECORD);
+    machine.host().tree_mut(|tree| match content {
+        Some(content) => tree.put_file(&record, content, 0o600),
+        None => tree.remove(&record),
+    });
+}
+
+fn newer_schema(machine: &Machine, subvolume: &str) -> String {
+    let record = machine.subvolume(subvolume).join(RECORD);
+    let known = String::from_utf8(machine.host().file(record).unwrap()).unwrap();
+    assert!(known.contains("\"schema\":1"), "{known}");
+    known.replace("\"schema\":1", "\"schema\":2")
+}
+
+fn assert_kept(machine: &Machine, old_root: u64, context: &str) {
+    assert!(
+        identities(machine).contains(&old_root),
+        "{context}: the root a person used is gone: {:?}",
+        machine.subvolumes()
+    );
+    assert!(
+        !machine
+            .host()
+            .transcript()
+            .iter()
+            .any(|line| line.contains("subvolume delete")),
+        "{context}: something was deleted"
+    );
+}
+
+/// The old root was itself rolled back to once, so its record says
+/// `previous: null`. When the record of the new `@` cannot be read, "no
+/// record in `@`" would make the old root look like a copy prepared to
+/// replace it.
+#[test]
+fn a_record_in_the_new_root_that_cannot_be_read_never_gets_the_old_root_deleted() {
+    for damage in ["torn", "newer", "empty"] {
+        let (machine, id) = second_scenario();
+        let old_root = cut_after_the_exchange(&machine, &id);
+        let content = match damage {
+            "torn" => "{\"schema\":1,\"id\":\"6b1a".to_owned(),
+            "newer" => newer_schema(&machine, "@"),
+            _ => String::new(),
+        };
+        machine.write(
+            Path::new("/var/lib/rachi/rollback.json"),
+            content.as_bytes(),
+        );
+        put_on_disk(&machine, "@", Some(&content));
+
+        let settled = machine.btrfs().settle();
+        assert_kept(&machine, old_root, damage);
+        assert_ne!(
+            settled.as_ref().ok(),
+            Some(&Settled::Finished),
+            "{damage}: nothing is completed on the word of a record nobody could read"
+        );
+        machine.reboot().unwrap();
+        assert_kept(&machine, old_root, damage);
+    }
+}
+
+/// The record of the new `@` is gone altogether (removed by hand, or `/var`
+/// restored from elsewhere): the records alone say "a copy made for a root
+/// without a record". The numbers btrfs gave the subvolumes say otherwise.
+#[test]
+fn an_old_root_is_never_deleted_when_the_new_root_lost_its_record() {
+    let (machine, id) = second_scenario();
+    let old_root = cut_after_the_exchange(&machine, &id);
+    machine.remove(Path::new("/var/lib/rachi/rollback.json"));
+    put_on_disk(&machine, "@", None);
+
+    assert_eq!(machine.btrfs().settle().unwrap(), Settled::Discarded);
+    assert_kept(&machine, old_root, "record lost");
+    let names = machine.subvolumes();
+    assert!(
+        names
+            .iter()
+            .any(|name| name.starts_with("@backup-unknown-")),
+        "{names:?}"
+    );
+}
+
+/// The old root carries a record this version cannot read (it was rolled
+/// back to by a newer one). The new record then cannot name it, and after a
+/// cut nothing proves which rollback the two names are the middle of.
+#[test]
+fn an_old_root_whose_own_record_cannot_be_read_is_kept() {
+    let (machine, id) = second_scenario();
+    let newer = newer_schema(&machine, "@");
+    machine.write(Path::new("/var/lib/rachi/rollback.json"), newer.as_bytes());
+    assert_eq!(machine.btrfs().last_rollback().unwrap(), None);
+    let old_root = cut_after_the_exchange(&machine, &id);
+
+    let settled = machine.btrfs().settle();
+    assert_kept(&machine, old_root, "old record unreadable");
+    assert_ne!(settled.ok(), Some(Settled::Finished));
+    let kept = machine.subvolumes();
+    let kept = kept
+        .iter()
+        .find(|name| machine.identity(name) == Some(old_root))
+        .unwrap();
+    let record = machine.host().file(machine.subvolume(kept).join(RECORD));
+    assert_eq!(record.as_deref(), Some(newer.as_bytes()), "untouched");
+}
+
+/// A copy that never ran, with a record that cannot be read: it is most
+/// likely this tool's own, but nothing says so. Renamed, not deleted.
+#[test]
+fn a_copy_whose_record_cannot_be_read_is_renamed_not_deleted() {
+    let (machine, id) = scenario();
+    let calls = changing_calls(scenario);
+    let build = calls
+        .iter()
+        .position(|line| line.contains("mkinitcpio"))
+        .unwrap();
+    cut_rollback(&machine, &id, build + 1);
+    machine.reboot().unwrap();
+    let copy = machine.identity(NEXT).unwrap();
+    put_on_disk(&machine, NEXT, Some("not json"));
+
+    assert_eq!(machine.btrfs().settle().unwrap(), Settled::Discarded);
+    assert_kept(&machine, copy, "copy with a damaged record");
+    assert!(!machine.subvolumes().contains(&NEXT.to_owned()));
+}
+
+/// Before the restart the old root still runs, under the side name. With an
+/// unreadable record in `@` nothing is renamed under the running system
+/// either: the error names the state and leaves it.
+#[test]
+fn a_running_old_root_next_to_an_unreadable_record_is_left_alone_and_told() {
+    let (machine, id) = second_scenario();
+    let old_root = machine.identity("@").unwrap();
+    let calls = changing_calls(second_scenario);
+    let exchange = calls
+        .iter()
+        .position(|line| line.starts_with("exchange:"))
+        .unwrap();
+    interrupted_rollback(&machine, &id, exchange + 2, true);
+    assert_eq!(machine.identity(NEXT), Some(old_root));
+    put_on_disk(&machine, "@", Some("{}"));
+    let before = machine.subvolumes();
+
+    let error = machine.btrfs().settle().unwrap_err();
+    assert_eq!(error.id(), "rollback.interrupted");
+    assert_eq!(machine.subvolumes(), before);
+    assert_kept(&machine, old_root, "running old root");
+    assert_eq!(machine.mounts(), Vec::<PathBuf>::new());
+}
+
+/// Every pair of records the two names can carry, with the copy made after
+/// the root or before it: a deletion happens only for a copy that is newer
+/// than `@`, never ran, and names exactly the readable record state of `@`.
+#[test]
+fn only_a_newer_marked_copy_of_a_readable_root_is_ever_deleted() {
+    let (machine, id) = second_scenario();
+    let calls = changing_calls(second_scenario);
+    let build = calls
+        .iter()
+        .position(|line| line.contains("mkinitcpio"))
+        .unwrap();
+    cut_rollback(&machine, &id, build + 1);
+    machine.reboot().unwrap();
+    let (root, copy) = (
+        machine.identity("@").unwrap(),
+        machine.identity(NEXT).unwrap(),
+    );
+    assert!(copy > root);
+    assert_eq!(machine.btrfs().settle().unwrap(), Settled::Discarded);
+    assert!(identities(&machine).contains(&root));
+    assert!(
+        !identities(&machine).contains(&copy),
+        "the unused copy goes"
+    );
+}

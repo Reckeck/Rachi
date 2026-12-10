@@ -83,6 +83,79 @@ impl RollbackRecord {
     }
 }
 
+/// What a subvolume says of the rollback that made it. A record that is
+/// there but cannot be read (damaged, or written by a newer version of this
+/// tool) is not the same as none: nothing may be concluded from it.
+#[derive(Debug, PartialEq, Eq)]
+enum Mark {
+    Absent,
+    Known(RollbackRecord),
+    Unreadable,
+}
+
+impl Mark {
+    fn of(content: Option<&[u8]>) -> Self {
+        match content {
+            None => Self::Absent,
+            Some(content) => RollbackRecord::parse(content).map_or(Self::Unreadable, Self::Known),
+        }
+    }
+
+    fn known(self) -> Option<RollbackRecord> {
+        match self {
+            Self::Known(record) => Some(record),
+            Self::Absent | Self::Unreadable => None,
+        }
+    }
+
+    /// The id of the record, when it is certain what the id is: `None`
+    /// inside means the subvolume certainly has no record.
+    fn certain_id(&self) -> Option<Option<&str>> {
+        match self {
+            Self::Absent => Some(None),
+            Self::Known(record) => Some(Some(&record.id)),
+            Self::Unreadable => None,
+        }
+    }
+}
+
+/// The numbers btrfs gave the subvolumes at the top level. They only grow
+/// and stay with the content through every rename: of two subvolumes the
+/// one with the greater number was made later.
+struct TopLevel(Vec<(String, u64)>);
+
+impl TopLevel {
+    fn parse(listed: &str) -> Self {
+        let found = listed.lines().filter_map(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            match words[..] {
+                ["ID", number, "gen", _, "top", "level", "5", "path", name] => {
+                    Some((name.to_owned(), number.parse().ok()?))
+                }
+                _ => None,
+            }
+        });
+        Self(found.collect())
+    }
+
+    fn number(&self, name: &str) -> Option<u64> {
+        let found = self.0.iter().find(|(known, _)| known == name);
+        found.map(|(_, number)| *number)
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.number(name).is_some()
+    }
+
+    /// Whether `later` was certainly made after `earlier`.
+    fn made_after(&self, later: &str, earlier: &str) -> bool {
+        match (self.number(later), self.number(earlier)) {
+            (Some(later), Some(earlier)) => later > earlier,
+            _ => false,
+        }
+    }
+}
+
 fn refused(reason: &str, message: impl Into<String>) -> AgentError {
     AgentError::new(errors::ROLLBACK_REFUSED, message).detail("reason", reason)
 }
@@ -208,14 +281,15 @@ impl<H: Host> Btrfs<H> {
         subvolume.join(self.below_root(&self.paths.rollback_record()))
     }
 
-    fn record_of(&self, subvolume: &Path) -> Result<Option<RollbackRecord>> {
+    fn mark_of(&self, subvolume: &Path) -> Result<Mark> {
         let content = self.read(&self.record_in(subvolume))?;
-        Ok(content.as_deref().and_then(RollbackRecord::parse))
+        Ok(Mark::of(content.as_deref()))
     }
 
-    /// The record of the rollback that made the running root, if one did.
+    /// The record of the rollback that made the running root, if one did
+    /// and its record can be read.
     pub fn last_rollback(&self) -> Result<Option<RollbackRecord>> {
-        self.record_of(self.paths.root())
+        Ok(self.mark_of(self.paths.root())?.known())
     }
 
     fn write_record(&self, subvolume: &Path, record: &RollbackRecord) -> Result<()> {
@@ -275,11 +349,10 @@ impl<H: Host> Btrfs<H> {
         Ok(())
     }
 
-    fn pending(&self) -> Result<bool> {
+    fn top_level(&self) -> Result<TopLevel> {
         let root = self.paths.root().to_string_lossy().into_owned();
         let printed = self.ask_host(&["btrfs", "subvolume", "list", &root])?;
-        let wanted = format!("top level 5 path {NEXT_SUBVOLUME}");
-        Ok(printed.lines().any(|line| line.ends_with(&wanted)))
+        Ok(TopLevel::parse(&printed))
     }
 
     fn plan(&self, id: &SnapshotId, running: RunningRoot) -> Result<Plan> {
@@ -646,31 +719,35 @@ impl<H: Host> Btrfs<H> {
     }
 
     /// Looks at the two names on the disk and tells which rollback they are
-    /// the middle of. The copy is deleted only when its own record says it
-    /// was made to replace exactly the root that is there, and it is not the
-    /// root that runs; anything unclear is kept under a backup name.
-    fn resolve(&self, running: &RunningRoot) -> Result<Settled> {
+    /// the middle of. The side name is deleted only when all of this holds:
+    /// its own record says it was made to replace exactly the root that is
+    /// there, the record of that root can be read or is certainly absent,
+    /// btrfs made the side subvolume after the root (a root a person used
+    /// is older than the copy that replaced it), and it is not the root
+    /// that runs. A record that cannot be read decides nothing; anything
+    /// unclear is kept under a backup name.
+    fn resolve(&self, running: &RunningRoot, listed: &TopLevel) -> Result<Settled> {
         let top = self.top();
         let (current, next) = (top.join(ROOT_SUBVOLUME), top.join(NEXT_SUBVOLUME));
         if !self.exists(&next)? {
             return Ok(Settled::Nothing);
         }
-        let (of_current, of_next) = (self.record_of(&current)?, self.record_of(&next)?);
-        let id_of = |record: &Option<RollbackRecord>| record.as_ref().map(|found| found.id.clone());
+        let (of_current, of_next) = (self.mark_of(&current)?, self.mark_of(&next)?);
         let next_runs = running.subvolume == NEXT_SUBVOLUME;
 
-        if let Some(record) = &of_current
-            && record.previous == id_of(&of_next)
+        if let (Mark::Known(record), Some(replaced)) = (&of_current, of_next.certain_id())
+            && record.previous.as_deref() == replaced
             && !self.exists(&top.join(&record.backup))?
         {
             self.complete(record)?;
-            if id_of(&self.last_rollback()?) != Some(record.id.clone()) {
+            if self.last_rollback()?.map(|found| found.id).as_ref() != Some(&record.id) {
                 self.flag_reboot()?;
             }
             return Ok(Settled::Finished);
         }
-        if let Some(record) = &of_next
-            && record.previous == id_of(&of_current)
+        if let (Mark::Known(record), Some(replaces)) = (&of_next, of_current.certain_id())
+            && record.previous.as_deref() == replaces
+            && listed.made_after(NEXT_SUBVOLUME, ROOT_SUBVOLUME)
             && !next_runs
         {
             let side = self.in_root(&record.side_image());
@@ -681,8 +758,8 @@ impl<H: Host> Btrfs<H> {
             return Err(AgentError::new(
                 errors::ROLLBACK_INTERRUPTED,
                 format!(
-                    "the running root is named {NEXT_SUBVOLUME} and no record tells why; \
-                     nothing was touched"
+                    "the running root is named {NEXT_SUBVOLUME} and no record that can be read \
+                     tells why; nothing was touched"
                 ),
             ));
         }
@@ -742,7 +819,7 @@ impl<H: Host> Btrfs<H> {
         if self.host.borrow().effective_uid() != 0 {
             return Ok(false);
         }
-        self.pending()
+        Ok(self.top_level()?.has(NEXT_SUBVOLUME))
     }
 
     pub(super) fn settle_rollback(&self) -> Result<Settled> {
@@ -752,12 +829,13 @@ impl<H: Host> Btrfs<H> {
         if running.file_system != "btrfs" {
             return Ok(Settled::Nothing);
         }
-        if !self.pending()? {
+        let listed = self.top_level()?;
+        if !listed.has(NEXT_SUBVOLUME) {
             self.tidy(&running)?;
             return Ok(Settled::Nothing);
         }
         self.mount_top(&running.device)?;
-        let settled = self.resolve(&running);
+        let settled = self.resolve(&running, &listed);
         let unmounted = self.unmount_leftovers();
         let settled = settled?;
         unmounted?;
