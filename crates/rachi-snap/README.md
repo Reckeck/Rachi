@@ -22,7 +22,7 @@ platform crate: system paths and tool names may appear here.
 | `contract` | the cases every implementation must pass: `CASES` by name, `run_all`, and the `Fixture` an implementation is put behind |
 | `btrfs::Btrfs` | the implementation on btrfs: snapshots through the snapper command behind a `Host`, the rollback of the root by an exchange of two subvolume names |
 | `btrfs::RollbackRecord`, `btrfs::EarlierRollback`, `btrfs::errors` | the record a rollback leaves in the new root (`rollback.json`); the ids `rollback.refused` and `rollback.interrupted` (both exit code 1) for the catalogue of a binary |
-| `btrfs::boot` | the boot side of a rollback behind one trait, `BootSwitch` (`prepare`, `commit`, `finish`, `discard`, `state`), and `PairSwitch`, the switch of a kernel and an initramfs through the configuration of the boot loader; see "The boot switch" |
+| `btrfs::boot` | the boot side of a rollback behind one trait, `BootSwitch` (`prepare`, `commit`, `finish`, `discard`, `state`): `UkiSwitch`, the switch of a unified kernel image that the rollback uses, and `PairSwitch`, the switch of a kernel and an initramfs through the configuration of the boot loader; see "The boot switch" |
 | `btrfs::model::Machine` | a model of an installed machine on a `FakeHost` (snapper, subvolumes, mounts, kernel image, signing, restart) for the tests of `Btrfs` |
 
 ## The implementation in memory
@@ -156,6 +156,13 @@ what `prepare` made and refuses once the boot loader starts it; `state` reads ho
 (`Settled`, `Prepared`, `Committed`, `Leftovers`). The caller exchanges the root between
 `prepare` and `commit`. Every step looks before it acts, so an interrupted one is called again.
 
+`UkiSwitch` is the switch of a unified kernel image and the one `rollback` and `settle` use:
+`prepare` is step 4 of the table above (the build inside the copy, the signature, the flush),
+`commit` the rename of step 7, `finish` nothing, `discard` the removal of the side image. The
+calls and their order are the ones the rollback made before the seam existed: the transcript
+snapshot of the rollback did not move, and `tests/boot_uki.rs` finds the calls of `prepare` and
+of `commit` in it as they are.
+
 `PairSwitch` is the switch for a system that starts a kernel and an initramfs named in
 `limine.conf`: the layout of an installation on BIOS (`rachi_boot::BootLayout`). `X` is the id
 of the rollback, the files are on the boot partition.
@@ -264,7 +271,7 @@ subvolume that was there is lost, the result equals a clean rollback — on a fr
 root rolled back before, with another kernel version, with Secure Boot; one failed call at a
 time; the Secure Boot refusals; the modules copy and its removal.
 
-`tests/boot_pair.rs`: the switch of a pair (see "The boot switch").
+`tests/boot_uki.rs`, `tests/boot_pair.rs`: the two switches (see "The boot switch").
 `tests/rollback_pair_refused.rs`: the refusal `boot_pair`.
 
 `tests/contract_btrfs.rs` runs the contract on the model. The same file has an ignored test

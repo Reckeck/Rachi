@@ -11,6 +11,7 @@ use rachi_host::{Host, Output};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::boot::{BootSwitch, Build, UkiSwitch};
 use super::snapper::number_of;
 use super::{Btrfs, NEXT_SUBVOLUME, ROOT_SUBVOLUME, internal, signature};
 use crate::lineage::{self, History, Step};
@@ -198,7 +199,7 @@ impl TopLevel {
     }
 }
 
-fn refused(reason: &str, message: impl Into<String>) -> AgentError {
+pub(super) fn refused(reason: &str, message: impl Into<String>) -> AgentError {
     AgentError::new(errors::ROLLBACK_REFUSED, message).detail("reason", reason)
 }
 
@@ -255,7 +256,8 @@ struct Plan {
 #[derive(Default)]
 struct Progress {
     copy_made: bool,
-    side_image: Option<PathBuf>,
+    /// The record of the rollback, from the moment its boot side is begun.
+    record: Option<RollbackRecord>,
     exchanged: bool,
 }
 
@@ -638,74 +640,14 @@ impl<H: Host> Btrfs<H> {
         }
     }
 
-    fn build_image(&self, plan: &Plan, next: &Path, side_inside: &str) -> Result<()> {
-        let chroot = self.chroot();
-        self.ensure_directory(&chroot)?;
-        let inside = |below: &str| {
-            let path = chroot.join(below.trim_start_matches('/'));
-            path.to_string_lossy().into_owned()
-        };
-        let chroot_text = chroot.to_string_lossy().into_owned();
-        let next_text = next.to_string_lossy().into_owned();
-        let boot_text = plan.boot_mount.to_string_lossy().into_owned();
-        let (process, system, devices, scratch, boot) = (
-            inside("proc"),
-            inside("sys"),
-            inside("dev"),
-            inside("tmp"),
-            inside(&plan.boot_inside),
-        );
-        let mounts: [&[&str]; 6] = [
-            &["--bind", &next_text, &chroot_text],
-            &["-t", "proc", "proc", &process],
-            &["-t", "sysfs", "-o", "ro", "sys", &system],
-            &["-t", "devtmpfs", "dev", &devices],
-            &["-t", "tmpfs", "tmp", &scratch],
-            &["--bind", &boot_text, &boot],
-        ];
-        for words in mounts {
-            let mut argv = MOUNT.to_vec();
-            argv.extend(words);
-            self.run(&argv)?;
-        }
-        self.run(&[
-            "chroot",
-            &chroot_text,
-            "mkinitcpio",
-            "-k",
-            &plan.kernel_inside,
-            "-U",
-            side_inside,
-        ])?;
-        for target in [&boot, &scratch, &devices, &system, &process, &chroot_text] {
-            self.run(&["umount", target])?;
-        }
-        Ok(())
-    }
-
-    /// With Secure Boot the image must carry a signature of the machine's
-    /// key before it may become the one the firmware is given.
-    fn ensure_signed(&self, plan: &Plan, side: &Path) -> Result<()> {
-        let missing = || AgentError::internal("the new kernel image was not written");
-        let Some(certificate) = &plan.certificate else {
-            self.read(side)?.ok_or_else(missing)?;
-            return Ok(());
-        };
-        let built = self.read(side)?.ok_or_else(missing)?;
-        if signature::signed_with(&built, certificate) {
-            return Ok(());
-        }
-        let side_text = side.to_string_lossy().into_owned();
-        self.run(&["sbctl", "sign", &side_text])?;
-        let signed = self.read(side)?.ok_or_else(missing)?;
-        if signature::signed_with(&signed, certificate) {
-            return Ok(());
-        }
-        Err(refused(
-            "secure_boot",
-            "the new kernel image could not be signed with this machine's Secure Boot key; \
-             the firmware would refuse it",
-        ))
+    /// The boot side of the rollback a record stands for.
+    fn switch_of(&self, record: &RollbackRecord) -> UkiSwitch<'_, H> {
+        UkiSwitch::new(
+            &self.host,
+            self.paths.root(),
+            &record.image,
+            &record.side_image(),
+        )
     }
 
     fn carry_out(&self, plan: &Plan, progress: &mut Progress) -> Result<()> {
@@ -738,11 +680,17 @@ impl<H: Host> Btrfs<H> {
             host.remove(&open_transaction).map_err(internal)?;
         }
 
-        let side = self.in_root(&record.side_image());
-        progress.side_image = Some(side.clone());
-        self.build_image(plan, &next, &record.side_image())?;
-        self.ensure_signed(plan, &side)?;
-        self.sync(&side)?;
+        progress.record = Some(record.clone());
+        let switch = self
+            .switch_of(&record)
+            .signed_with(plan.certificate.clone());
+        switch.prepare(&Build {
+            copy: next.clone(),
+            chroot: self.chroot(),
+            boot_mount: plan.boot_mount.clone(),
+            boot_inside: plan.boot_inside.clone(),
+            kernel: plan.kernel_inside.clone(),
+        })?;
         if copy_modules {
             let (from, to) = (
                 running_modules.to_string_lossy().into_owned(),
@@ -768,14 +716,9 @@ impl<H: Host> Btrfs<H> {
     /// loader starts, the replaced root its backup name.
     fn complete(&self, record: &RollbackRecord) -> Result<()> {
         let top = self.top();
-        let (side, image) = (
-            self.in_root(&record.side_image()),
-            self.in_root(&record.image),
-        );
-        if self.exists(&side)? {
-            self.rename(&side, &image)?;
-            self.sync(&image)?;
-        }
+        let switch = self.switch_of(record);
+        switch.commit()?;
+        switch.finish()?;
         let (next, backup) = (top.join(NEXT_SUBVOLUME), top.join(&record.backup));
         if self.exists(&next)? {
             self.rename(&next, &backup)?;
@@ -784,14 +727,9 @@ impl<H: Host> Btrfs<H> {
         Ok(())
     }
 
-    fn delete_copy(&self, side: Option<&Path>) -> Result<()> {
-        if let Some(side) = side
-            && self.exists(side)?
-        {
-            self.host.borrow_mut().remove(side).map_err(internal)?;
-            if let Some(directory) = side.parent() {
-                self.sync(directory)?;
-            }
+    fn delete_copy(&self, prepared: Option<&RollbackRecord>) -> Result<()> {
+        if let Some(record) = prepared {
+            self.switch_of(record).discard()?;
         }
         let top = self.top();
         let next = top.join(NEXT_SUBVOLUME).to_string_lossy().into_owned();
@@ -806,7 +744,7 @@ impl<H: Host> Btrfs<H> {
         let _ = self.unmount_leftovers();
         if progress.copy_made {
             if self.mount_top_again().is_ok() {
-                let _ = self.delete_copy(progress.side_image.as_deref());
+                let _ = self.delete_copy(progress.record.as_ref());
             }
             let _ = self.unmount_leftovers();
         }
@@ -902,8 +840,7 @@ impl<H: Host> Btrfs<H> {
             && listed.made_after(NEXT_SUBVOLUME, ROOT_SUBVOLUME)
             && !next_runs
         {
-            let side = self.in_root(&record.side_image());
-            self.delete_copy(Some(&side))?;
+            self.delete_copy(Some(record))?;
             return Ok(Settled::Discarded);
         }
         if next_runs {

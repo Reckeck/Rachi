@@ -13,7 +13,8 @@ use rachi_agent::AgentError;
 use rachi_boot::{BootLayout, BootScheme, limine};
 use rachi_host::Host;
 
-use super::internal;
+use super::rollback::refused;
+use super::{internal, signature};
 use crate::types::Result;
 
 const MOUNT: [&str; 2] = ["mount", "--make-private"];
@@ -134,6 +135,103 @@ fn build_in_copy<H: Host>(host: &RefCell<H>, build: &Build, builder: &[&str]) ->
         run(host, &["umount", target])?;
     }
     Ok(())
+}
+
+/// The switch of a unified kernel image: the image is built beside the one
+/// the boot loader starts and renamed over it. The rename is the whole
+/// commit, so nothing is left for `finish`.
+pub struct UkiSwitch<'host, H: Host> {
+    host: &'host RefCell<H>,
+    image: PathBuf,
+    side: PathBuf,
+    side_inside: String,
+    certificate: Option<Vec<u8>>,
+}
+
+impl<'host, H: Host> UkiSwitch<'host, H> {
+    /// The switch from `image` to `side_image`, both as the root names
+    /// them, on the system under `root`.
+    pub fn new(host: &'host RefCell<H>, root: &Path, image: &str, side_image: &str) -> Self {
+        let in_root = |inside: &str| root.join(inside.trim_start_matches('/'));
+        Self {
+            host,
+            image: in_root(image),
+            side: in_root(side_image),
+            side_inside: side_image.to_owned(),
+            certificate: None,
+        }
+    }
+
+    /// With Secure Boot: the certificate the new image must be signed with
+    /// before it may become the one the firmware is given.
+    pub fn signed_with(mut self, certificate: Option<Vec<u8>>) -> Self {
+        self.certificate = certificate;
+        self
+    }
+
+    fn ensure_signed(&self) -> Result<()> {
+        let missing = || AgentError::internal("the new kernel image was not written");
+        let Some(certificate) = &self.certificate else {
+            read(self.host, &self.side)?.ok_or_else(missing)?;
+            return Ok(());
+        };
+        let built = read(self.host, &self.side)?.ok_or_else(missing)?;
+        if signature::signed_with(&built, certificate) {
+            return Ok(());
+        }
+        run(self.host, &["sbctl", "sign", &text_of(&self.side)])?;
+        let signed = read(self.host, &self.side)?.ok_or_else(missing)?;
+        if signature::signed_with(&signed, certificate) {
+            return Ok(());
+        }
+        Err(refused(
+            "secure_boot",
+            "the new kernel image could not be signed with this machine's Secure Boot key; \
+             the firmware would refuse it",
+        ))
+    }
+}
+
+impl<H: Host> BootSwitch for UkiSwitch<'_, H> {
+    fn prepare(&self, build: &Build) -> Result<()> {
+        let builder = ["mkinitcpio", "-k", &build.kernel, "-U", &self.side_inside];
+        build_in_copy(self.host, build, &builder)?;
+        self.ensure_signed()?;
+        self.host.borrow_mut().sync(&self.side).map_err(internal)
+    }
+
+    fn commit(&self) -> Result<()> {
+        if !exists(self.host, &self.side)? {
+            return Ok(());
+        }
+        let mut host = self.host.borrow_mut();
+        host.rename(&self.side, &self.image).map_err(internal)?;
+        host.sync(&self.image).map_err(internal)
+    }
+
+    fn finish(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn discard(&self) -> Result<()> {
+        if !exists(self.host, &self.side)? {
+            return Ok(());
+        }
+        let mut host = self.host.borrow_mut();
+        host.remove(&self.side).map_err(internal)?;
+        match self.side.parent() {
+            Some(directory) => host.sync(directory).map_err(internal),
+            None => Ok(()),
+        }
+    }
+
+    fn state(&self) -> Result<SwitchState> {
+        Ok(if exists(self.host, &self.side)? {
+            SwitchState::Prepared
+        } else {
+            SwitchState::Settled
+        })
+    }
 }
 
 /// The files of one generation of a pair, in the running system, and the
