@@ -545,6 +545,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
+name = "rachi"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "insta",
+ "rachi-agent",
+ "rachi-caps",
+ "rachi-config",
+ "rachi-doctor",
+ "rachi-host",
+ "rachi-paths",
+ "rachi-snap",
+ "rachi-state",
+ "rachi-tx",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "rachi-agent"
 version = "0.0.0"
 dependencies = [
@@ -553,6 +574,28 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "rachi-caps"
+version = "0.0.0"
+dependencies = [
+ "rachi-agent",
+]
+
+[[package]]
+name = "rachi-config"
+version = "0.0.0"
+dependencies = [
+ "insta",
+ "proptest",
+ "rachi-agent",
+ "rachi-paths",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]
@@ -569,6 +612,31 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "rachi-doctor"
+version = "0.0.0"
+dependencies = [
+ "insta",
+ "rachi-agent",
+ "rachi-config",
+ "rachi-host",
+ "rachi-paths",
+ "rachi-snap",
+ "rachi-tx",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "rachi-host"
+version = "0.0.0"
+dependencies = [
+ "rustix",
+ "tempfile",
 ]
 
 [[package]]
@@ -594,10 +662,55 @@ name = "rachi-paths"
 version = "0.0.0"
 
 [[package]]
+name = "rachi-snap"
+version = "0.0.0"
+dependencies = [
+ "insta",
+ "rachi-agent",
+ "rachi-caps",
+ "rachi-host",
+ "rachi-paths",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "rachi-state"
+version = "0.0.0"
+dependencies = [
+ "hwprobe",
+ "insta",
+ "rachi-agent",
+ "rachi-host",
+ "rachi-paths",
+ "schemars",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "rachi-testagent"
 version = "0.0.0"
 dependencies = [
  "rachi-vmtest",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "rachi-tx"
+version = "0.0.0"
+dependencies = [
+ "insta",
+ "rachi-agent",
+ "rachi-host",
+ "rachi-paths",
+ "rachi-snap",
+ "schemars",
+ "serde",
  "serde_json",
  "tempfile",
 ]

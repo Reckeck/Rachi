@@ -13,6 +13,14 @@ publish = false
 
 [workspace.dependencies]
 rachi-agent = { path = "crates/rachi-agent", version = "0.0.0" }
+rachi-paths = { path = "crates/rachi-paths", version = "0.0.0" }
+rachi-caps = { path = "crates/rachi-caps", version = "0.0.0" }
+rachi-host = { path = "crates/rachi-host", version = "0.0.0" }
+rachi-snap = { path = "crates/rachi-snap", version = "0.0.0" }
+rachi-tx = { path = "crates/rachi-tx", version = "0.0.0" }
+rachi-config = { path = "crates/rachi-config", version = "0.0.0" }
+rachi-state = { path = "crates/rachi-state", version = "0.0.0" }
+rachi-doctor = { path = "crates/rachi-doctor", version = "0.0.0" }
 rachi-vmtest = { path = "crates/rachi-vmtest", version = "0.0.0" }
 hwprobe = { path = "crates/hwprobe", version = "0.0.0" }
 install-model = { path = "crates/install-model", version = "0.0.0" }

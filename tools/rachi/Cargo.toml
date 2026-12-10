@@ -1,0 +1,30 @@
+[package]
+name = "rachi"
+description = "The RachiOS command line: state, doctor, transactions, configuration"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rachi-agent = { workspace = true }
+rachi-caps = { workspace = true }
+rachi-host = { workspace = true }
+rachi-paths = { workspace = true }
+rachi-snap = { workspace = true }
+rachi-tx = { workspace = true }
+rachi-config = { workspace = true }
+rachi-state = { workspace = true }
+rachi-doctor = { workspace = true }
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+schemars = "1.2.3"
+
+[dev-dependencies]
+insta = { version = "1.49.0", features = ["json"] }
+tempfile = "3.27.0"
