@@ -10,12 +10,15 @@
 
 mod common;
 
+use std::env;
 use std::time::{Duration, Instant};
 
 use rachi_vmtest::{Agent, ExecRequest};
 use serde_json::Value;
 
-use common::{Scenario, ask, boot, installed_machine, power_off, required_path, shell};
+use common::{
+    Scenario, ask, boot, installed_machine, power_off, required_path, restore_installed, shell,
+};
 
 const RACHI: &str = "/usr/local/bin/rachi";
 const CONTRACT: &str = "/usr/local/bin/rachi-snap-contract";
@@ -350,4 +353,257 @@ fn fs_contract_btrfs() {
     );
     ask(&mut agent, "test ! -e /var/lib/rachi-contract");
     finish("fs_contract_btrfs", began, scenario, agent);
+}
+
+/// Where the power is cut during a rollback: after the named step is done
+/// and before the next one starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CutPoint {
+    /// The copy of the snapshot is there, without its record.
+    CopyMade,
+    /// The copy has its record and its kernel image is built beside the
+    /// one that starts.
+    ImageBuilt,
+    /// The copy and the root have changed names: the point of no return.
+    Exchanged,
+    /// The new image has the name the firmware starts; the replaced root
+    /// has not got its backup name yet.
+    ImageRenamed,
+}
+
+const CUT_DIRECTORY: &str = "/tmp/m4-cut";
+
+/// Stands in the way of one command `rachi` runs: the real one is run, and
+/// if it was the awaited call, what it did is brought to the disk and the
+/// command never returns. `rachi` waits for it, stopped between two steps.
+const STAND_IN: &str = r#"#!/bin/sh
+/usr/bin/@command@ "$@" || exit $?
+case "$*" in
+@call@) sync; : > /tmp/m4-cut/reached; exec sleep infinity ;;
+esac
+"#;
+
+/// Watches for a state that no command of `rachi` marks, with what the
+/// shell has built in: starting a process for each look is slower than the
+/// steps that follow. Stops `rachi` the moment the state is seen.
+const WATCHER: &str = r#"#!/bin/bash
+pid=
+until [[ -n $pid ]]; do { read -r pid < /tmp/m4-cut/pid; } 2>/dev/null; done
+seen() {
+    @seen@
+}
+until seen; do :; done
+kill -STOP "$pid"
+: > /tmp/m4-cut/reached
+"#;
+
+/// The running root is called `@.next`: the names were exchanged.
+const SEEN_EXCHANGED: &str = r#"while read -r _ _ _ root target _; do
+        [[ $target == / && $root == /@.next ]] && return 0
+    done < /proc/self/mountinfo
+    return 1"#;
+
+/// The second image was there and is gone: it was given the first one's name.
+const SEEN_IMAGE_RENAMED: &str = r#"set -- /efi/EFI/Linux/*.rollback-*
+    if [[ -e $1 ]]; then built=1; return 1; fi
+    [[ -n $built ]]"#;
+
+impl CutPoint {
+    const ALL: [CutPoint; 4] = [
+        CutPoint::CopyMade,
+        CutPoint::ImageBuilt,
+        CutPoint::Exchanged,
+        CutPoint::ImageRenamed,
+    ];
+
+    /// The file that stops the rollback at this point, and its content.
+    fn trap(self) -> (&'static str, String) {
+        let stand_in = |command: &str, call: &str| {
+            STAND_IN
+                .replace("@command@", command)
+                .replace("@call@", call)
+        };
+        match self {
+            CutPoint::CopyMade => ("bin/btrfs", stand_in("btrfs", "\"subvolume snapshot \"*")),
+            CutPoint::ImageBuilt => ("bin/chroot", stand_in("chroot", "*\" mkinitcpio \"*")),
+            CutPoint::Exchanged => ("watch", WATCHER.replace("@seen@", SEEN_EXCHANGED)),
+            CutPoint::ImageRenamed => ("watch", WATCHER.replace("@seen@", SEEN_IMAGE_RENAMED)),
+        }
+    }
+
+    fn exchanged(self) -> bool {
+        matches!(self, CutPoint::Exchanged | CutPoint::ImageRenamed)
+    }
+
+    /// What the disk must show when the rollback stands at this point: the
+    /// name of the running root, whether the copy is beside it, whether a
+    /// second image is there.
+    fn picture(self) -> (&'static str, bool, bool) {
+        match self {
+            CutPoint::CopyMade => ("/@", true, false),
+            CutPoint::ImageBuilt => ("/@", true, true),
+            CutPoint::Exchanged => ("/@.next", true, true),
+            CutPoint::ImageRenamed => ("/@.next", true, false),
+        }
+    }
+}
+
+/// Starts `rachi tx rollback` with the trap of `point` set and returns
+/// once the rollback stands there.
+fn roll_back_up_to(agent: &mut Agent, point: CutPoint) {
+    let (file, content) = point.trap();
+    ask(agent, &format!("mkdir -p {CUT_DIRECTORY}/bin"));
+    agent
+        .write_file(
+            &format!("{CUT_DIRECTORY}/{file}"),
+            content.as_bytes(),
+            0o755,
+        )
+        .expect("the trap is set");
+    ask(
+        agent,
+        &format!(
+            "cd {CUT_DIRECTORY}; \
+             setsid sh -c 'echo $$ > pid; export HOME=/root PATH={CUT_DIRECTORY}/bin:$PATH; \
+                 exec {RACHI} tx rollback --json > out 2>&1' > /dev/null 2>&1 < /dev/null & \
+             if [ -e watch ]; then setsid ./watch > /dev/null 2>&1 < /dev/null & fi; \
+             until [ -s pid ]; do sleep 0.1; done"
+        ),
+    );
+    let waiting = Instant::now();
+    loop {
+        let state = ask(
+            agent,
+            &format!(
+                "cd {CUT_DIRECTORY}; if [ -e reached ]; then echo reached; \
+                 elif kill -0 \"$(cat pid)\" 2>/dev/null; then echo running; \
+                 else echo gone; cat out; fi"
+            ),
+        );
+        if state == "reached" {
+            break;
+        }
+        assert!(
+            state == "running",
+            "the rollback ended before {point:?}: {state}"
+        );
+        assert!(
+            waiting.elapsed() < RACHI_LIMIT,
+            "the rollback did not come to {point:?}"
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// One power cut: a transaction, its rollback up to `point`, the plug
+/// pulled, and what the system makes of it after the next start.
+fn cut_power_at(scenario: &mut Scenario, point: CutPoint) {
+    let began = Instant::now();
+    let mut agent = ready(scenario);
+    ask(&mut agent, BEFORE);
+    let id = begin(&mut agent);
+    ask(&mut agent, CHANGES);
+
+    roll_back_up_to(&mut agent, point);
+    if point.exchanged() {
+        // The signal may have stopped `rachi` before its own sync of the
+        // step: then a cut would find the disk one step back, by chance.
+        ask(&mut agent, "sync");
+    }
+    let top = top_level(&mut agent);
+    let images = kernel_images(&mut agent);
+    let seen = (
+        running_root(&mut agent),
+        top.iter().any(|name| name == "@.next"),
+        images.len() > 1,
+    );
+    println!(
+        "{point:?}: the root is {}, top level {top:?}, images {images:?}",
+        seen.0
+    );
+    let (root, copy, second_image) = point.picture();
+    assert_eq!(
+        (seen.0.as_str(), seen.1, seen.2),
+        (root, copy, second_image),
+        "the rollback was not stopped at {point:?}"
+    );
+    drop(agent);
+    scenario.vm.cut_power().expect("the power is cut");
+
+    let mut agent = ready(scenario);
+    assert_eq!(
+        running_root(&mut agent),
+        "/@",
+        "the system did not start from @"
+    );
+    assert_no_failed_units(&mut agent);
+    let interrupted = ["rollback.interrupted", "tx.open_stale"];
+    let found = doctor_findings(&mut agent, &interrupted);
+    println!("{point:?}: after the cut doctor finds {found:?}");
+    let repaired = rachi(&mut agent, &["doctor", "--fix", "--json"]);
+    assert!(matches!(repaired.code, Some(0 | 4)), "{repaired}");
+    println!("{point:?}: doctor --fix: {}", repaired.document());
+    assert_nothing_half_way(&mut agent);
+    println!(
+        "{point:?}: top level after the repair {:?}",
+        top_level(&mut agent)
+    );
+
+    if point.exchanged() {
+        // Wholly the new root: the rollback was completed.
+        doctor_findings(&mut agent, &[]);
+        assert_old_content(&mut agent);
+        let kept = backups(&mut agent);
+        assert_eq!(kept.len(), 1, "one replaced root is kept: {kept:?}");
+        assert_backup_holds_the_changes(&mut agent, &kept[0]);
+        assert_eq!(transaction_state(&mut agent, &id), "rolled_back");
+        assert_commit_leaves_a_pair(&mut agent);
+    } else {
+        // Wholly the old root: the transaction is still open, with its
+        // changes, and taking it back again works as the first time would.
+        doctor_findings(&mut agent, &["tx.open_stale"]);
+        assert_eq!(
+            ask(&mut agent, "cat /etc/m4-modified /etc/m4-created"),
+            "Bnew"
+        );
+        assert_eq!(transaction_state(&mut agent, &id), "open");
+        let taken = rachi(&mut agent, &["tx", "rollback", "--json"]).data();
+        assert_eq!(taken["outcome"], "needs_reboot", "{taken}");
+    }
+    let mut agent = agent;
+    agent
+        .poweroff()
+        .expect("the system acknowledges the power-off");
+    scenario
+        .vm
+        .wait_off(Duration::from_secs(90))
+        .expect("the system powers off");
+    println!(
+        "timing: power cut at {point:?} took {} s",
+        began.elapsed().as_secs()
+    );
+}
+
+#[test]
+#[ignore = "needs a test image, QEMU, OVMF and rachi: scripts/vmtest-core.sh runs it"]
+fn tx_rollback_power_cut() {
+    let began = Instant::now();
+    let mut scenario = installed_machine("core", |_| {}, |_, _| {});
+    // VMTEST_CUT_POINTS=Exchanged,ImageRenamed runs some of the points.
+    let chosen = env::var("VMTEST_CUT_POINTS").ok();
+    for point in CutPoint::ALL {
+        let name = format!("{point:?}");
+        if chosen
+            .as_deref()
+            .is_some_and(|names| !names.split(',').any(|given| given == name))
+        {
+            continue;
+        }
+        restore_installed(&mut scenario);
+        cut_power_at(&mut scenario, point);
+    }
+    println!(
+        "timing: tx_rollback_power_cut took {} s",
+        began.elapsed().as_secs()
+    );
 }

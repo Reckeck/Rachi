@@ -35,6 +35,7 @@ A new hypervisor is a new adapter and one more arm in the factory; scenarios do 
 | `tests/core.rs` `doctor_clean` | on a fresh installation `rachi doctor --json` is one document without a critical finding; `rachi state --json` names the root `@`, a disk installation, no failed unit |
 | `tests/core.rs` `tx_rollback_root` | a transaction creates, changes and deletes files in the root and writes to `/home` and `/var/log`; `rachi tx rollback` asks for a reboot and refuses changes until then; after the reboot the root is `@` with the old content, the files outside it are kept, the replaced root is a `@backup-*` with the changes, nothing is left half-way; then a committed transaction leaves a pre/post pair |
 | `tests/core.rs` `fs_contract_btrfs` | the contract tests of the snapshot trait (`rachi-snap`, `contract_btrfs`) pass as root on the guest's own snapper and btrfs, and leave no snapshot behind |
+| `tests/core.rs` `tx_rollback_power_cut` | the power is cut while a rollback stands after one of four steps (the copy, the built image, the exchange of the roots, the renamed image; `VMTEST_CUT_POINTS` picks some): the system starts from `@`, `rachi doctor --fix` leaves wholly the old root (the transaction open, taken back again) or wholly the new one, and no second root, image or mount |
 
 All are ignored by default: they need QEMU, firmware images and a guest. `scripts/vmtest.sh`
 runs the self-check, `scripts/vmtest-live.sh <image.iso>` the live image and the
@@ -52,6 +53,33 @@ image starts from the saved state at once. `rachi` is no package yet, so
 `vmtest-core.sh` builds it (release) and a scenario puts it into the started system, as it
 puts the contract test binary of `rachi-snap` there; `rachi` runs with `HOME=/root`, as under
 `sudo`.
+
+## Power cuts
+
+`tx_rollback_power_cut` stops `rachi tx rollback` between two steps from outside; the product
+has no switch for it.
+
+| Point | How the rollback is stopped there |
+|---|---|
+| the copy of the snapshot is made | a stand-in for `btrfs` first in `PATH`: it runs the real command and never returns from `subvolume snapshot` |
+| the image of the copy is built | the same for `chroot`, which runs `mkinitcpio` |
+| the roots have changed names | a watcher made of bash built-ins reads `/proc/self/mountinfo` until the running root is called `/@.next`, then sends `SIGSTOP` |
+| the new image has the first one's name | the watcher sees the second image on the boot partition and then sees it gone |
+
+A stand-in stops `rachi` exactly: it waits for a command that does not end, and the stand-in
+syncs first, so the disk holds the state the point names. A watcher is as fast as a loop of
+built-ins: the step in flight is over when the signal lands, the next one may have begun, so
+the scenario looks at the disk (the running root's name, `@.next`, the images) and fails when
+the rollback is not where it was to stop. The signal may also land before `rachi` has synced
+the step it just made, and the cut then finds the disk one step back (seen once: the exchange
+was lost and the system came up wholly old); the scenario therefore syncs in the guest before
+it cuts at these two points. Steps that are system calls without a visible trace
+of their own (the record written into the copy, the exchange before its `syncfs` returns, the
+backup's name before its sync) cannot be held from outside.
+
+`Machine::cut_power` kills the QEMU process, so QEMU writes nothing out: what the guest had
+flushed is in the disk file, what it had not may be gone. `power_off` asks QEMU to quit, which
+closes the disk in order and keeps even writes the guest never flushed; that is no power cut.
 
 The scenarios' disks are thrown away with their machines and run with `cache=unsafe`
 (`QemuHost::volatile_disk`): a flush of the guest reaches the host's page cache and is not
