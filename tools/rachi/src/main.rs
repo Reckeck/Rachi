@@ -3,20 +3,79 @@
 mod config;
 mod doctor;
 mod errors;
+#[cfg(debug_assertions)]
+mod sandbox;
 mod state;
 mod tx;
 
+#[cfg(debug_assertions)]
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use rachi_agent::{AgentError, OutputFlags, Report, emit};
+use rachi_host::{Host, RealHost};
 use rachi_paths::SystemPaths;
+use rachi_snap::SnapshotFs;
+use rachi_snap::btrfs::Btrfs;
 use serde_json::Value;
 
-/// Where the system a command works on is.
+/// Which snapshots a command works on (tests only).
+#[cfg(debug_assertions)]
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum FsChoice {
+    /// The snapshots of the installed system
+    Btrfs,
+    /// Snapshots in memory, kept in a file under `--root`; no command of the machine is run
+    Mem,
+}
+
+/// The system a command works on: where it is, and how it is reached.
 pub struct Environment {
     pub system: SystemPaths,
+    relocated: bool,
+    sandboxed: bool,
+    #[cfg(debug_assertions)]
+    uid: Option<u32>,
+}
+
+impl Environment {
+    /// A temporary root moves the files only: the snapshot tool and the
+    /// other commands would still act on the machine itself. A command that
+    /// needs them therefore wants the sandbox as well.
+    fn refuse_half_a_sandbox(&self) -> Result<(), AgentError> {
+        if self.relocated && !self.sandboxed {
+            return Err(AgentError::invalid_input(
+                "--root moves the files only; this command also needs --fs mem",
+            )
+            .detail("argument", "--root")
+            .detail("expected", "--root <dir> --fs mem"));
+        }
+        Ok(())
+    }
+
+    /// The machine the commands run on and the files live on.
+    pub fn host(&self) -> Result<Box<dyn Host>, AgentError> {
+        self.refuse_half_a_sandbox()?;
+        #[cfg(debug_assertions)]
+        if self.sandboxed {
+            return Ok(Box::new(sandbox::SandboxHost::new(
+                self.system.root(),
+                self.uid,
+            )));
+        }
+        Ok(Box::new(RealHost))
+    }
+
+    /// The snapshots of the system.
+    pub fn snapshots(&self) -> Result<Box<dyn SnapshotFs>, AgentError> {
+        self.refuse_half_a_sandbox()?;
+        #[cfg(debug_assertions)]
+        if self.sandboxed {
+            return Ok(Box::new(sandbox::SandboxFs::new(self.system.root())));
+        }
+        Ok(Box::new(Btrfs::new(self.host()?, &self.system)))
+    }
 }
 
 #[derive(Parser)]
@@ -32,26 +91,37 @@ struct Cli {
     #[cfg(debug_assertions)]
     #[arg(long, global = true, hide = true, value_name = "DIR")]
     root: Option<PathBuf>,
+    /// The snapshots to work on (tests only, absent from a release build)
+    #[cfg(debug_assertions)]
+    #[arg(long, global = true, hide = true, value_enum, requires = "root")]
+    fs: Option<FsChoice>,
+    /// The uid the permission checks see (tests only, absent from a release build)
+    #[cfg(debug_assertions)]
+    #[arg(long, global = true, hide = true, value_name = "UID", requires = "fs")]
+    euid: Option<u32>,
     #[command(subcommand)]
     command: Command,
 }
 
 impl Cli {
     #[cfg(debug_assertions)]
-    fn root(&self) -> Option<PathBuf> {
-        self.root.clone()
+    fn environment(&self) -> Environment {
+        let root = self.root.clone();
+        let sandboxed = self.fs == Some(FsChoice::Mem);
+        Environment {
+            relocated: root.is_some(),
+            system: root.map_or_else(SystemPaths::default, SystemPaths::new),
+            sandboxed,
+            uid: self.euid.filter(|_| sandboxed),
+        }
     }
 
     #[cfg(not(debug_assertions))]
-    fn root(&self) -> Option<PathBuf> {
-        None
-    }
-
     fn environment(&self) -> Environment {
         Environment {
-            system: self
-                .root()
-                .map_or_else(SystemPaths::default, SystemPaths::new),
+            relocated: false,
+            system: SystemPaths::default(),
+            sandboxed: false,
         }
     }
 }
@@ -106,7 +176,7 @@ fn main() -> ExitCode {
     let code = match &cli.command {
         Command::State => emit(state::run(&environment), json),
         Command::Doctor(arguments) => emit(doctor::run(arguments), json),
-        Command::Tx { command } => emit(tx::run(command), json),
+        Command::Tx { command } => emit(tx::run(command, &environment), json),
         Command::Config { command } => emit(config::run(command, &environment), json),
         Command::Schema { name } => match schema(*name) {
             Ok(report) => emit(Ok(report), true),

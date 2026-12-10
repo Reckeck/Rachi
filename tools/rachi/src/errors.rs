@@ -7,7 +7,10 @@ use rachi_agent::{AgentError, ErrorCatalog, errors_schema, ids};
 use serde_json::Value;
 
 pub fn catalog() -> ErrorCatalog {
-    ErrorCatalog::core().with(rachi_config::ERRORS)
+    ErrorCatalog::core()
+        .with(rachi_config::ERRORS)
+        .with(rachi_snap::errors::ALL)
+        .with(rachi_tx::errors::ALL)
 }
 
 /// The answer of a command that is declared but not written yet.

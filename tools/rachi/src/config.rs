@@ -45,7 +45,7 @@ struct Differences {
     differences: Vec<Difference>,
 }
 
-fn configuration(environment: &Environment) -> Result<Config, AgentError> {
+pub(crate) fn configuration(environment: &Environment) -> Result<Config, AgentError> {
     let user = UserPaths::from_env().ok_or_else(|| {
         AgentError::internal(
             "neither HOME nor XDG_CONFIG_HOME says where the user's configuration is",

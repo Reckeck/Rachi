@@ -227,12 +227,21 @@ impl<'a, H: Host> Transactions<'a, H> {
     /// The way into every operation that changes something: root, then the
     /// lock of the system, kept by the caller until its last write. Two
     /// programs that both saw "no transaction" would otherwise both open one.
+    fn needs_root() -> AgentError {
+        AgentError::new(ids::AUTH_REQUIRED, "changing the system needs root")
+            .detail("action", "change the system")
+    }
+
+    fn booted_from_a_snapshot() -> AgentError {
+        AgentError::new(
+            errors::SYSTEM_SNAPSHOT_BOOT,
+            "the system is booted from a snapshot",
+        )
+    }
+
     fn enter(&self) -> Result<FileLock> {
         if self.host.borrow().effective_uid() != 0 {
-            return Err(
-                AgentError::new(ids::AUTH_REQUIRED, "changing the system needs root")
-                    .detail("action", "change the system"),
-            );
+            return Err(Self::needs_root());
         }
         let lock = self
             .host
@@ -256,10 +265,7 @@ impl<'a, H: Host> Transactions<'a, H> {
 
     fn settle(&self) -> Result<Settled> {
         if self.flag(self.paths.snapboot_flag())? {
-            return Err(AgentError::new(
-                errors::SYSTEM_SNAPSHOT_BOOT,
-                "the system is booted from a snapshot",
-            ));
+            return Err(Self::booted_from_a_snapshot());
         }
         if self.flag(self.paths.reboot_flag())? {
             return Err(Self::reboot_pending());
@@ -495,19 +501,25 @@ impl<'a, H: Host> Transactions<'a, H> {
         self.finish_commit(&state, posts)
     }
 
-    fn restore_tracked_files(&self, state: &TxState) -> Result<()> {
-        let by_files: Vec<&TxConfig> = state
+    fn restored_by_files(state: &TxState) -> Vec<&TxConfig> {
+        state
             .configs
             .iter()
             .filter(|taking_part| taking_part.config != ConfigId::root())
             .filter(|taking_part| !taking_part.files.is_empty())
-            .collect();
-        if !by_files.is_empty() {
-            self.fs
-                .caps()
-                .require(caps::FILE_RESTORE, self.fs.module())?;
+            .collect()
+    }
+
+    fn require_file_restore(&self, state: &TxState) -> Result<()> {
+        if Self::restored_by_files(state).is_empty() {
+            return Ok(());
         }
-        for taking_part in by_files {
+        self.fs.caps().require(caps::FILE_RESTORE, self.fs.module())
+    }
+
+    fn restore_tracked_files(&self, state: &TxState) -> Result<()> {
+        self.require_file_restore(state)?;
+        for taking_part in Self::restored_by_files(state) {
             self.fs
                 .restore_files(&taking_part.pre, &taking_part.files)?;
         }
@@ -525,6 +537,91 @@ impl<'a, H: Host> Transactions<'a, H> {
             id: state.id.clone(),
             outcome,
         })
+    }
+
+    fn closed_pre(&self, id: &TxId) -> Result<SnapshotId> {
+        let snapshots = self.fs.list(&ConfigId::root())?;
+        snapshots
+            .into_iter()
+            .find(|snapshot| snapshot.kind == SnapKind::Pre && tx_of(snapshot) == Some(id.as_str()))
+            .map(|snapshot| snapshot.id)
+            .ok_or_else(|| {
+                AgentError::new(
+                    errors::TX_UNKNOWN,
+                    format!("no transaction {id} has a snapshot of the root"),
+                )
+                .detail("id", id.as_str())
+            })
+    }
+
+    /// What the operations ask before they change anything, asked without
+    /// changing anything: no lock is taken, nothing is settled. A commit
+    /// that was decided counts as done, as the operation would complete it.
+    fn foresee(&self) -> Result<Condition> {
+        if self.host.borrow().effective_uid() != 0 {
+            return Err(Self::needs_root());
+        }
+        if self.flag(self.paths.snapboot_flag())? {
+            return Err(Self::booted_from_a_snapshot());
+        }
+        if self.flag(self.paths.reboot_flag())? {
+            return Err(Self::reboot_pending());
+        }
+        if self.commit_debt()?.is_some() {
+            return Ok(Condition::None);
+        }
+        self.condition()
+    }
+
+    /// Whether `begin` would open a transaction now, and over which
+    /// configurations. Reads only.
+    pub fn plan_begin(&self, home: bool) -> Result<Vec<ConfigId>> {
+        match self.foresee()? {
+            Condition::None => {}
+            Condition::Open(state) => return Err(Self::busy(&state)),
+            Condition::Stale(state) => return Err(Self::left_open(&state)),
+        }
+        let mut wanted = vec![ConfigId::root()];
+        if home {
+            self.require_config(&ConfigId::home())?;
+            wanted.push(ConfigId::home());
+        }
+        Ok(wanted)
+    }
+
+    /// The transaction `commit` would keep now; the checks are asked, no
+    /// snapshot is taken. Reads only.
+    pub fn plan_commit(&self, checks: &dyn Validate) -> Result<TxState> {
+        if self.host.borrow().effective_uid() != 0 {
+            return Err(Self::needs_root());
+        }
+        let state = match self.condition()? {
+            Condition::Open(state) | Condition::Stale(state) => state,
+            Condition::None => return Err(Self::none_open()),
+        };
+        if self.commit_debt()?.is_none() {
+            self.foresee()?;
+            checks.validate()?;
+        }
+        Ok(state)
+    }
+
+    /// The transaction `rollback` would take back now. Reads only.
+    pub fn plan_rollback(&self, id: Option<&TxId>) -> Result<TxId> {
+        match (self.foresee()?, id) {
+            (Condition::Open(state) | Condition::Stale(state), None) => {
+                self.require_file_restore(&state)?;
+                Ok(state.id)
+            }
+            (Condition::Open(state) | Condition::Stale(state), Some(id)) if &state.id == id => {
+                self.require_file_restore(&state)?;
+                Ok(state.id)
+            }
+            (Condition::Open(state), Some(_)) => Err(Self::busy(&state)),
+            (Condition::Stale(state), Some(_)) => Err(Self::left_open(&state)),
+            (Condition::None, None) => Err(Self::none_open()),
+            (Condition::None, Some(id)) => self.closed_pre(id).map(|_| id.clone()),
+        }
     }
 
     /// Takes the changes back. Without an id, or with the id of the open
@@ -545,20 +642,8 @@ impl<'a, H: Host> Transactions<'a, H> {
             (Condition::Stale(state), Some(_)) => Err(Self::left_open(&state)),
             (Condition::None, None) => Err(Self::none_open()),
             (Condition::None, Some(id)) => {
-                let snapshots = self.fs.list(&ConfigId::root())?;
-                let pre = snapshots
-                    .iter()
-                    .find(|snapshot| {
-                        snapshot.kind == SnapKind::Pre && tx_of(snapshot) == Some(id.as_str())
-                    })
-                    .ok_or_else(|| {
-                        AgentError::new(
-                            errors::TX_UNKNOWN,
-                            format!("no transaction {id} has a snapshot of the root"),
-                        )
-                        .detail("id", id.as_str())
-                    })?;
-                let outcome = self.fs.rollback(&pre.id)?;
+                let pre = self.closed_pre(id)?;
+                let outcome = self.fs.rollback(&pre)?;
                 Ok(RolledBack {
                     id: id.clone(),
                     outcome,

@@ -1,0 +1,439 @@
+---
+source: tools/rachi/tests/tx.rs
+expression: schema
+---
+{
+  "commands": {
+    "begin": {
+      "$defs": {
+        "ConfigId": {
+          "description": "What is snapshotted together: `root`, `home`.",
+          "type": "string"
+        },
+        "SnapshotId": {
+          "description": "One snapshot. What the key means is the implementation's business; a\ncaller only passes the id back. In text it is `<config>/<key>`.",
+          "type": "string"
+        },
+        "Timestamp": {
+          "description": "A moment, to the second, in UTC. In text it is `2026-12-10T04:32:29Z`.",
+          "type": "string"
+        },
+        "TxConfig": {
+          "additionalProperties": false,
+          "description": "One snapshot configuration that takes part in the transaction.",
+          "properties": {
+            "config": {
+              "$ref": "#/$defs/ConfigId"
+            },
+            "files": {
+              "description": "The files the transaction changed, where a rollback restores files\none by one instead of the whole configuration.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "pre": {
+              "$ref": "#/$defs/SnapshotId",
+              "description": "The snapshot taken before the first change."
+            }
+          },
+          "required": [
+            "config",
+            "pre",
+            "files"
+          ],
+          "type": "object"
+        },
+        "TxId": {
+          "description": "The name of one transaction: the moment it was opened and four hexadecimal\ndigits, `20261210-043229-1a2b`. It is kept with every snapshot of the\ntransaction, so it holds only what any snapshot store can keep.",
+          "type": "string"
+        },
+        "TxState": {
+          "additionalProperties": false,
+          "description": "The content of the state file. No file means no transaction.",
+          "properties": {
+            "boot_id": {
+              "description": "The boot the transaction was opened in: found open in another boot,\nit was left behind by a crash or a reboot.",
+              "type": "string"
+            },
+            "configs": {
+              "items": {
+                "$ref": "#/$defs/TxConfig"
+              },
+              "type": "array"
+            },
+            "description": {
+              "type": "string"
+            },
+            "id": {
+              "$ref": "#/$defs/TxId"
+            },
+            "opened_at": {
+              "$ref": "#/$defs/Timestamp"
+            },
+            "schema": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "who": {
+              "$ref": "#/$defs/Who"
+            }
+          },
+          "required": [
+            "schema",
+            "id",
+            "who",
+            "description",
+            "opened_at",
+            "boot_id",
+            "configs"
+          ],
+          "type": "object"
+        },
+        "Who": {
+          "description": "Who opened the transaction.",
+          "enum": [
+            "user",
+            "agent",
+            "app"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What `rachi tx begin` prints.",
+      "properties": {
+        "configs": {
+          "description": "What is snapshotted for the transaction.",
+          "items": {
+            "$ref": "#/$defs/ConfigId"
+          },
+          "type": "array"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "transaction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TxState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The transaction that was opened; `null` under `--dry-run`."
+        }
+      },
+      "required": [
+        "dry_run",
+        "configs"
+      ],
+      "title": "Begun",
+      "type": "object"
+    },
+    "commit": {
+      "$defs": {
+        "CommittedConfig": {
+          "description": "One configuration of a committed transaction.",
+          "properties": {
+            "config": {
+              "$ref": "#/$defs/ConfigId"
+            },
+            "post": {
+              "$ref": "#/$defs/SnapshotId"
+            },
+            "pre": {
+              "$ref": "#/$defs/SnapshotId"
+            }
+          },
+          "required": [
+            "config",
+            "pre",
+            "post"
+          ],
+          "type": "object"
+        },
+        "ConfigId": {
+          "description": "What is snapshotted together: `root`, `home`.",
+          "type": "string"
+        },
+        "SnapshotId": {
+          "description": "One snapshot. What the key means is the implementation's business; a\ncaller only passes the id back. In text it is `<config>/<key>`.",
+          "type": "string"
+        },
+        "TxId": {
+          "description": "The name of one transaction: the moment it was opened and four hexadecimal\ndigits, `20261210-043229-1a2b`. It is kept with every snapshot of the\ntransaction, so it holds only what any snapshot store can keep.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What `rachi tx commit` prints.",
+      "properties": {
+        "dry_run": {
+          "type": "boolean"
+        },
+        "id": {
+          "$ref": "#/$defs/TxId"
+        },
+        "snapshots": {
+          "description": "The pair of snapshots of each configuration; empty under `--dry-run`.",
+          "items": {
+            "$ref": "#/$defs/CommittedConfig"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "dry_run",
+        "id",
+        "snapshots"
+      ],
+      "title": "Kept",
+      "type": "object"
+    },
+    "list": {
+      "$defs": {
+        "ConfigId": {
+          "description": "What is snapshotted together: `root`, `home`.",
+          "type": "string"
+        },
+        "Timestamp": {
+          "description": "A moment, to the second, in UTC. In text it is `2026-12-10T04:32:29Z`.",
+          "type": "string"
+        },
+        "TxId": {
+          "description": "The name of one transaction: the moment it was opened and four hexadecimal\ndigits, `20261210-043229-1a2b`. It is kept with every snapshot of the\ntransaction, so it holds only what any snapshot store can keep.",
+          "type": "string"
+        },
+        "TxRecord": {
+          "description": "One transaction as the snapshots and the state file tell of it.",
+          "properties": {
+            "configs": {
+              "items": {
+                "$ref": "#/$defs/ConfigId"
+              },
+              "type": "array"
+            },
+            "id": {
+              "$ref": "#/$defs/TxId"
+            },
+            "opened_at": {
+              "$ref": "#/$defs/Timestamp"
+            },
+            "state": {
+              "$ref": "#/$defs/TxRecordState"
+            },
+            "who": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Who"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`None` when the snapshots do not say."
+            }
+          },
+          "required": [
+            "id",
+            "state",
+            "configs",
+            "opened_at"
+          ],
+          "type": "object"
+        },
+        "TxRecordState": {
+          "oneOf": [
+            {
+              "enum": [
+                "open",
+                "committed"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "rolled_back",
+              "description": "Rolled back, or given up before it was fully opened: the snapshots\nalone do not tell the two apart.",
+              "type": "string"
+            }
+          ]
+        },
+        "Who": {
+          "description": "Who opened the transaction.",
+          "enum": [
+            "user",
+            "agent",
+            "app"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What `rachi tx list` prints.",
+      "properties": {
+        "transactions": {
+          "description": "Oldest first.",
+          "items": {
+            "$ref": "#/$defs/TxRecord"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "transactions"
+      ],
+      "title": "Listing",
+      "type": "object"
+    },
+    "rollback": {
+      "$defs": {
+        "RollbackOutcome": {
+          "oneOf": [
+            {
+              "const": "applied",
+              "description": "The running system already shows the snapshot's content.",
+              "type": "string"
+            },
+            {
+              "const": "needs_reboot",
+              "description": "The snapshot's content is in place for the next boot.",
+              "type": "string"
+            }
+          ]
+        },
+        "TxId": {
+          "description": "The name of one transaction: the moment it was opened and four hexadecimal\ndigits, `20261210-043229-1a2b`. It is kept with every snapshot of the\ntransaction, so it holds only what any snapshot store can keep.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What `rachi tx rollback` prints.",
+      "properties": {
+        "dry_run": {
+          "type": "boolean"
+        },
+        "id": {
+          "$ref": "#/$defs/TxId"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RollbackOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`applied`: the root already shows the old content. `needs_reboot`: it\ndoes after the next reboot, and nothing changes the system until\nthen. `null` under `--dry-run`."
+        }
+      },
+      "required": [
+        "dry_run",
+        "id"
+      ],
+      "title": "TakenBack",
+      "type": "object"
+    }
+  },
+  "state_file": {
+    "$defs": {
+      "ConfigId": {
+        "description": "What is snapshotted together: `root`, `home`.",
+        "type": "string"
+      },
+      "SnapshotId": {
+        "description": "One snapshot. What the key means is the implementation's business; a\ncaller only passes the id back. In text it is `<config>/<key>`.",
+        "type": "string"
+      },
+      "Timestamp": {
+        "description": "A moment, to the second, in UTC. In text it is `2026-12-10T04:32:29Z`.",
+        "type": "string"
+      },
+      "TxConfig": {
+        "additionalProperties": false,
+        "description": "One snapshot configuration that takes part in the transaction.",
+        "properties": {
+          "config": {
+            "$ref": "#/$defs/ConfigId"
+          },
+          "files": {
+            "description": "The files the transaction changed, where a rollback restores files\none by one instead of the whole configuration.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "pre": {
+            "$ref": "#/$defs/SnapshotId",
+            "description": "The snapshot taken before the first change."
+          }
+        },
+        "required": [
+          "config",
+          "pre",
+          "files"
+        ],
+        "type": "object"
+      },
+      "TxId": {
+        "description": "The name of one transaction: the moment it was opened and four hexadecimal\ndigits, `20261210-043229-1a2b`. It is kept with every snapshot of the\ntransaction, so it holds only what any snapshot store can keep.",
+        "type": "string"
+      },
+      "Who": {
+        "description": "Who opened the transaction.",
+        "enum": [
+          "user",
+          "agent",
+          "app"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "The content of the state file. No file means no transaction.",
+    "properties": {
+      "boot_id": {
+        "description": "The boot the transaction was opened in: found open in another boot,\nit was left behind by a crash or a reboot.",
+        "type": "string"
+      },
+      "configs": {
+        "items": {
+          "$ref": "#/$defs/TxConfig"
+        },
+        "type": "array"
+      },
+      "description": {
+        "type": "string"
+      },
+      "id": {
+        "$ref": "#/$defs/TxId"
+      },
+      "opened_at": {
+        "$ref": "#/$defs/Timestamp"
+      },
+      "schema": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "who": {
+        "$ref": "#/$defs/Who"
+      }
+    },
+    "required": [
+      "schema",
+      "id",
+      "who",
+      "description",
+      "opened_at",
+      "boot_id",
+      "configs"
+    ],
+    "title": "TxState",
+    "type": "object"
+  }
+}

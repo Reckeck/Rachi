@@ -30,7 +30,10 @@ implementation on a disk on purpose: it declares neither `snapshot.send` nor
 for callers with a branch for each answer.
 
 Every changing call adds a line to `transcript()` (`create root pre`, `create root post of
-root/1`, `delete root/1`, `rollback root/1`, `restore_files home/1: 2 files`). `fail_on(prefix)`
+root/1`, `delete root/1`, `rollback root/1`, `restore_files home/1: 2 files`, `settle`). `interrupt_rollback()` leaves it
+as after an interrupted rollback, which `settle` then discards. `dump()` and `restore(document)`
+carry the trees and the snapshots as one JSON document between two runs of a development tool
+(`rachi --fs mem`). `fail_on(prefix)`
 makes the next changing call whose line starts with the prefix fail without effect, once: the
 caller was interrupted just before that call.
 

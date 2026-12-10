@@ -751,3 +751,45 @@ fn recover_decides_nothing_about_a_transaction_that_is_only_open() {
     let _held = held_elsewhere(&world);
     assert_eq!(tx.recover().unwrap_err().id(), "system.busy");
 }
+
+#[test]
+fn a_plan_refuses_as_the_operation_would_and_changes_nothing() {
+    let world = World::with_home(CapSet::of(&[]));
+    let tx = world.tx();
+    assert_eq!(tx.plan_begin(true).unwrap(), [root(), home()]);
+    assert_eq!(tx.plan_commit(&NoChecks).unwrap_err().id(), "tx.none");
+    assert_eq!(tx.plan_rollback(None).unwrap_err().id(), "tx.none");
+    let unknown: TxId = "20260101-000000-0001".parse().unwrap();
+    assert_eq!(
+        tx.plan_rollback(Some(&unknown)).unwrap_err().id(),
+        "tx.unknown"
+    );
+    assert!(world.fs.transcript().is_empty());
+    assert!(world.host.transcript().is_empty());
+
+    let opened = tx.begin(Who::User, "", false).unwrap();
+    let before = (world.fs.transcript(), world.host.transcript());
+    assert_eq!(tx.plan_begin(false).unwrap_err().id(), "tx.busy");
+    assert_eq!(tx.plan_commit(&NoChecks).unwrap(), opened);
+    assert_eq!(tx.plan_commit(&Refusing).unwrap_err().id(), "input.invalid");
+    assert_eq!(tx.plan_rollback(None).unwrap(), opened.id);
+    tx.track(&home(), &["/user/file".into()]).unwrap();
+    let before_plan = (world.fs.transcript(), world.host.transcript());
+    assert_eq!(tx.plan_rollback(None).unwrap_err().code().as_u8(), 6);
+    assert_eq!(
+        (world.fs.transcript(), world.host.transcript()),
+        before_plan
+    );
+    assert_ne!(before, before_plan);
+
+    let _held = held_elsewhere(&world);
+    assert_eq!(tx.plan_commit(&NoChecks).unwrap().id, opened.id);
+    world.host.set_effective_uid(1000);
+    for refusal in [
+        tx.plan_begin(false).unwrap_err(),
+        tx.plan_commit(&NoChecks).unwrap_err(),
+        tx.plan_rollback(None).unwrap_err(),
+    ] {
+        assert_eq!(refusal.id(), "auth.required");
+    }
+}

@@ -120,6 +120,88 @@ expression: schema
       ],
       "id": "module.unsupported",
       "summary": "The module is disabled, not installed or lacks the capability"
+    },
+    {
+      "code": 2,
+      "details": [
+        {
+          "description": "The snapshot configuration that was asked",
+          "name": "config",
+          "required": true
+        },
+        {
+          "description": "The snapshot id that was not found",
+          "name": "snapshot",
+          "required": false
+        }
+      ],
+      "id": "snapshot.unknown",
+      "summary": "There is no such snapshot, or no such snapshot configuration"
+    },
+    {
+      "code": 1,
+      "details": [],
+      "id": "system.busy",
+      "summary": "Another rachi is changing the system; repeat the command when it has finished"
+    },
+    {
+      "code": 1,
+      "details": [],
+      "id": "system.reboot_pending",
+      "summary": "The root was rolled back; nothing changes until the reboot that completes it"
+    },
+    {
+      "code": 5,
+      "details": [],
+      "id": "system.snapshot_boot",
+      "summary": "The system is booted from a snapshot and refuses changes"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "The id of the open transaction",
+          "name": "id",
+          "required": true
+        },
+        {
+          "description": "Who opened it: user, agent or app",
+          "name": "who",
+          "required": true
+        }
+      ],
+      "id": "tx.busy",
+      "summary": "A transaction is open; commit it or roll it back first"
+    },
+    {
+      "code": 1,
+      "details": [],
+      "id": "tx.none",
+      "summary": "No transaction is open"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "The id of the transaction left open",
+          "name": "id",
+          "required": true
+        }
+      ],
+      "id": "tx.open",
+      "summary": "A transaction was left open by a crash or a reboot; nothing changes until it is committed or rolled back"
+    },
+    {
+      "code": 2,
+      "details": [
+        {
+          "description": "The id that was asked",
+          "name": "id",
+          "required": true
+        }
+      ],
+      "id": "tx.unknown",
+      "summary": "No transaction with this id has a snapshot to roll back to"
     }
   ],
   "exit_codes": [

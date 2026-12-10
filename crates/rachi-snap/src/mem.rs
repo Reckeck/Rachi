@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use rachi_agent::AgentError;
 use rachi_caps::{CapSet, fs as caps};
+use serde::{Deserialize, Serialize};
 
 use crate::types::{
     Change, ConfigId, Meta, MountPoint, Result, RollbackOutcome, Settled, SnapKind, Snapshot,
@@ -17,10 +18,20 @@ const CAPACITY: u64 = 1 << 30;
 const FIRST_SNAPSHOT_AT: u64 = 1_767_225_600;
 
 type Tree = BTreeMap<PathBuf, Vec<u8>>;
+type Files = Vec<(PathBuf, Vec<u8>)>;
 
 struct Stored {
     snapshot: Snapshot,
     tree: Tree,
+}
+
+/// The store as one document: what `dump` writes and `restore` reads.
+#[derive(Serialize, Deserialize)]
+struct Dump {
+    trees: Vec<(ConfigId, Files)>,
+    snapshots: Vec<(Snapshot, Files)>,
+    created: u64,
+    rollback_interrupted: bool,
 }
 
 #[derive(Default)]
@@ -95,6 +106,56 @@ impl MemSnapshotFs {
         if let Some(tree) = self.state.borrow_mut().trees.get_mut(config) {
             tree.remove(path.as_ref());
         }
+    }
+
+    /// The trees, the snapshots and the counter as one JSON document, for a
+    /// development tool that keeps the store between two runs. The
+    /// transcript and `fail_on` are not part of it.
+    pub fn dump(&self) -> serde_json::Value {
+        let state = self.state.borrow();
+        let pairs = |tree: &Tree| tree.clone().into_iter().collect();
+        let dump = Dump {
+            trees: state
+                .trees
+                .iter()
+                .map(|(config, tree)| (config.clone(), pairs(tree)))
+                .collect(),
+            snapshots: state
+                .snapshots
+                .iter()
+                .map(|stored| (stored.snapshot.clone(), pairs(&stored.tree)))
+                .collect(),
+            created: state.created,
+            rollback_interrupted: state.rollback_interrupted,
+        };
+        serde_json::to_value(dump).unwrap_or(serde_json::Value::Null)
+    }
+
+    /// The store a `dump` describes, declaring the capabilities of `new`.
+    pub fn restore(document: serde_json::Value) -> Result<Self> {
+        let dump: Dump = serde_json::from_value(document).map_err(|cause| {
+            AgentError::internal(format!("not a dump of snapshots in memory: {cause}"))
+        })?;
+        let restored = Self::new();
+        {
+            let mut state = restored.state.borrow_mut();
+            state.trees = dump
+                .trees
+                .into_iter()
+                .map(|(config, tree)| (config, tree.into_iter().collect()))
+                .collect();
+            state.snapshots = dump
+                .snapshots
+                .into_iter()
+                .map(|(snapshot, tree)| Stored {
+                    snapshot,
+                    tree: tree.into_iter().collect(),
+                })
+                .collect();
+            state.created = dump.created;
+            state.rollback_interrupted = dump.rollback_interrupted;
+        }
+        Ok(restored)
     }
 
     /// Leaves the store as after a rollback that lost power before its point
@@ -321,6 +382,29 @@ impl SnapshotFs for MemSnapshotFs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restored_dump_is_the_same_store() {
+        let fs = MemSnapshotFs::new();
+        fs.write(&root(), "/conf/file", "before");
+        let pre = fs
+            .create(&root(), SnapKind::Pre, &meta(&[("who", "user")]))
+            .unwrap();
+        fs.write(&root(), "/conf/file", "after");
+        fs.interrupt_rollback();
+
+        let restored = MemSnapshotFs::restore(fs.dump()).unwrap();
+        assert_eq!(restored.list(&root()).unwrap(), fs.list(&root()).unwrap());
+        assert_eq!(restored.read(&root(), "/conf/file").unwrap(), b"after");
+        assert!(restored.unsettled().unwrap());
+        restored.rollback(&pre).unwrap();
+        assert_eq!(restored.read(&root(), "/conf/file").unwrap(), b"before");
+        let next = restored
+            .create(&root(), SnapKind::Single, &Meta::new())
+            .unwrap();
+        assert_eq!(next.to_string(), "root/2");
+        assert!(MemSnapshotFs::restore(serde_json::json!({"trees": 1})).is_err());
+    }
 
     #[test]
     fn an_interrupted_rollback_is_seen_and_then_discarded_once() {
