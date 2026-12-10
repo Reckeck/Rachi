@@ -33,10 +33,13 @@ pub struct Scenario {
 }
 
 /// The machine every scenario gets. Its disk is thrown away with it, so
-/// nothing waits for the host's disk to confirm a flush.
+/// nothing waits for the host's disk to confirm a flush. It has the plain
+/// video card: no scenario on an installed system looks at a picture, and
+/// the session starts without one.
 fn usual_spec(name: &str, directory: &Path) -> MachineSpec {
     let mut spec = MachineSpec::new(name, directory);
     spec.disk_gb = 32;
+    spec.accelerated_3d = false;
     spec.qemu.firmware_code = required_path("VMTEST_OVMF_CODE");
     spec.qemu.firmware_vars = required_path("VMTEST_OVMF_VARS");
     spec.qemu.no_kvm = env::var_os("VMTEST_NO_KVM").is_some();

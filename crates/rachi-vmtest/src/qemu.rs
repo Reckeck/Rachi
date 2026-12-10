@@ -42,6 +42,8 @@ pub enum Graphics {
     Framebuffer,
     /// A card with 3D through virgl, rendered off-screen on the host.
     /// Wayland compositors need it: niri refuses a software renderer.
+    /// The off-screen display is QEMU's D-Bus one with nobody connected:
+    /// `egl-headless` crashes QEMU on every exit that is not a kill.
     Gl,
 }
 
@@ -135,7 +137,7 @@ impl MachineConfig {
             (Graphics::Framebuffer, false) => push(&["-display", "none", "-device", "virtio-vga"]),
             (Graphics::Framebuffer, true) => push(&["-display", "gtk", "-device", "virtio-vga"]),
             (Graphics::Gl, false) => {
-                push(&["-display", "egl-headless", "-device", "virtio-vga-gl"])
+                push(&["-display", "dbus,p2p=yes,gl=on", "-device", "virtio-vga-gl"])
             }
             (Graphics::Gl, true) => push(&["-display", "gtk,gl=on", "-device", "virtio-vga-gl"]),
         }
@@ -444,7 +446,7 @@ mod tests {
         assert!(
             arguments
                 .windows(2)
-                .any(|pair| pair == ["-display", "egl-headless"])
+                .any(|pair| pair == ["-display", "dbus,p2p=yes,gl=on"])
         );
         assert!(
             arguments
@@ -452,5 +454,10 @@ mod tests {
                 .any(|pair| pair == ["-device", "virtio-vga-gl"])
         );
         assert!(!arguments.contains(&"virtio-vga".to_owned()));
+        assert!(
+            !arguments
+                .iter()
+                .any(|argument| argument.contains("egl-headless"))
+        );
     }
 }

@@ -94,9 +94,19 @@ power in the middle, and then the run is lost anyway. `rachi-vm` machines keep t
 
 ## Notes
 
-A Wayland compositor in the guest needs `Graphics::Gl`, and QEMU then needs a render node on
-the host. QEMU cannot dump the screen of that card, so such scenarios take their screenshot
-inside the guest.
+A Wayland compositor in the guest needs `Graphics::Gl` to draw, and QEMU then needs a render
+node on the host. QEMU cannot dump the screen of that card, so such scenarios take their
+screenshot inside the guest. Only `tests/live.rs` looks at a picture and asks for the card;
+the machines of the other scenarios have the plain one (`-display none`), where the session
+starts and the compositor draws nothing.
+
+The off-screen display of the 3D card is `-display dbus,p2p=yes,gl=on` with nobody connected,
+not `egl-headless`. With `egl-headless` QEMU 11.1 crashes (SIGSEGV in Mesa, called from
+`ui-opengl.so` while the display is torn down) on every exit that is not a kill: QMP `quit`,
+SIGTERM, a guest that powers off; with or without the 3D card, with a hardware or a software
+renderer. Every such exit left a core dump as large as the guest's memory in use. The D-Bus
+display sets EGL up the same way and exits cleanly; firmware and console screens are still
+dumped through QMP.
 
 Two things of QEMU stand in the way of hibernation, and neither is the installed system's:
 
