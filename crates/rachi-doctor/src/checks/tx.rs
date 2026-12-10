@@ -20,17 +20,28 @@ fn open_state(condition: &Condition) -> Option<&TxState> {
     }
 }
 
-/// The snapshot the root was last rolled back to, as the record names it.
-fn rolled_back_to(context: &mut Context) -> Result<Option<String>, CheckError> {
-    let Some(content) = context.host.read(&context.paths.rollback_record())? else {
-        return Ok(None);
-    };
-    let record: Value = serde_json::from_slice(&content).unwrap_or(Value::Null);
-    Ok(match record.get("snapshot") {
+fn snapshot_named_by(record: &[u8]) -> Option<String> {
+    let record: Value = serde_json::from_slice(record).unwrap_or(Value::Null);
+    match record.get("snapshot") {
         Some(Value::String(key)) => Some(key.clone()),
         Some(Value::Number(number)) => Some(number.to_string()),
         _ => None,
-    })
+    }
+}
+
+/// The snapshots a rollback of the root went back to, as the records name
+/// them: the one that made the running root, and the one that waits for
+/// its reboot. The record of the second lies in the root the next start
+/// runs; the reboot flag holds a copy of it until then.
+fn rolled_back_to(context: &mut Context) -> Result<Vec<String>, CheckError> {
+    let records = [context.paths.rollback_record(), context.paths.reboot_flag()];
+    let mut named = Vec::new();
+    for record in records {
+        if let Some(content) = context.host.read(&record)? {
+            named.extend(snapshot_named_by(&content));
+        }
+    }
+    Ok(named)
 }
 
 fn orphans(context: &mut Context, open: Option<&TxState>) -> Result<Vec<Finding>, CheckError> {
@@ -39,8 +50,10 @@ fn orphans(context: &mut Context, open: Option<&TxState>) -> Result<Vec<Finding>
         .into_iter()
         .flatten()
         .collect();
-    let rolled_back_to =
-        rolled_back_to(context)?.map(|key| [key.clone(), format!("{}/{key}", ConfigId::root())]);
+    let rolled_back_to: Vec<String> = rolled_back_to(context)?
+        .into_iter()
+        .flat_map(|key| [format!("{}/{key}", ConfigId::root()), key])
+        .collect();
     let mut findings = Vec::new();
     for config in context.fs.configs()? {
         for snapshot in context.fs.list(&config)? {
@@ -51,9 +64,7 @@ fn orphans(context: &mut Context, open: Option<&TxState>) -> Result<Vec<Finding>
             let kept_for_a_reason = snapshot.kind != SnapKind::Pre
                 || snapshot.pair.is_some()
                 || in_use.contains(&&snapshot.id)
-                || rolled_back_to
-                    .as_ref()
-                    .is_some_and(|names| names.contains(&name));
+                || rolled_back_to.contains(&name);
             if kept_for_a_reason {
                 continue;
             }

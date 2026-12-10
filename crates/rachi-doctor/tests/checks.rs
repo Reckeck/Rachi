@@ -533,6 +533,62 @@ fn the_snapshot_the_root_was_rolled_back_to_is_not_an_orphan() {
 }
 
 #[test]
+fn before_the_reboot_the_snapshot_just_rolled_back_to_is_not_an_orphan() {
+    let system = System::new();
+    system.host.fail_on("write:");
+    system.tx().begin(Who::User, "", false).unwrap_err();
+    system.tx().begin(Who::User, "", false).unwrap();
+    system.tx().rollback(None).unwrap();
+    let orphans: Vec<String> = system
+        .look(&Transaction)
+        .into_iter()
+        .map(|finding| finding.evidence[..16].to_owned())
+        .collect();
+    assert_eq!(orphans, ["snapshot root/1 ", "snapshot root/2 "]);
+
+    system.host.tree_mut(|tree| {
+        tree.put_file(
+            system.paths.reboot_flag(),
+            r#"{"schema":1,"id":"6b1ae3ba","snapshot":"root/2","previous":null}"#,
+            0o644,
+        );
+    });
+    let finding = only(system.look(&Transaction));
+    assert!(
+        finding.evidence.starts_with("snapshot root/1 "),
+        "the record of the rollback that waits lies in the root the next start runs; \
+         the flag holds its copy: {finding:?}"
+    );
+
+    system
+        .host
+        .tree_mut(|tree| tree.put_file(system.paths.reboot_flag(), "", 0o644));
+    assert_eq!(
+        system.look(&Transaction).len(),
+        2,
+        "an empty flag names nothing"
+    );
+}
+
+#[test]
+fn on_btrfs_a_rollback_leaves_no_orphan_before_the_reboot_nor_after_it() {
+    let machine = rachi_snap::btrfs::model::Machine::installed();
+    let fs = machine.btrfs();
+    let look = || {
+        let mut host = machine.host();
+        let mut context = Context::new(&mut host, machine.paths(), &fs);
+        Transaction.run(&mut context).expect("the check ran")
+    };
+    let tx = Transactions::new(&fs, machine.host(), machine.paths());
+    tx.begin(Who::Agent, "", false).unwrap();
+    tx.rollback(None).unwrap();
+    assert!(machine.host().tree().exists(&machine.paths().reboot_flag()));
+    assert_eq!(look(), [], "the old root still runs");
+    machine.reboot().unwrap();
+    assert_eq!(look(), [], "the new root runs");
+}
+
+#[test]
 fn an_interrupted_rollback_is_critical_and_fix_settles_it() {
     let system = System::new();
     system.fs.interrupt_rollback();

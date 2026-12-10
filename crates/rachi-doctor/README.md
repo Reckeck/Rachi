@@ -29,7 +29,7 @@ and, where there is one, a fix. It is what `rachi doctor` runs.
 | `rollback.done` | info | the rollback record exists: names the snapshot and the backup of the replaced root, read from the record's `snapshot` and `backup` | no |
 | `tx.open_stale` | critical | a transaction was opened in another boot and never closed; the user or the agent decides | no |
 | `tx.commit_unfinished` | warning | a commit was decided (its post snapshot exists) and its state file is still there | yes: the commit is completed |
-| `tx.orphan_snapshot` | info | a pre snapshot of a transaction that is neither open nor committed, and not the one the rollback record names: left by a `begin` that was interrupted or by a rollback; one finding per snapshot | no |
+| `tx.orphan_snapshot` | info | a pre snapshot of a transaction that is neither open nor committed, and not the one a rollback record names (the record of the running root, or, before the reboot that completes a rollback, the copy of the new root's record in the reboot flag): left by a `begin` that was interrupted or by a rollback; one finding per snapshot | no |
 | `journal.errors` | warning | the journal of this boot holds messages of priority `err` or worse; one finding with the count and the five noisiest sources | no |
 | `doctor.check_failed` | warning | a check could not look (its command failed or answered nonsense) | no |
 | `doctor.fix_failed` | warning | an automatic repair was tried and did not work; the original finding stays | no |
