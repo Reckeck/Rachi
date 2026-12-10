@@ -684,7 +684,9 @@ mod tests {
 
     #[test]
     fn qemu_needs_to_be_told_where_the_firmware_is() {
-        let error = run(&cli(&["status"])).err().unwrap();
+        let mut request = cli(&["status"]);
+        request.firmware_dir = None;
+        let error = run(&request).err().unwrap();
         assert_eq!(error.id(), "vm.firmware_required");
     }
 
