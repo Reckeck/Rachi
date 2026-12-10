@@ -392,6 +392,7 @@ dependencies = [
  "install-model",
  "install-plan",
  "install-sys",
+ "rachi-boot",
  "serde_json",
 ]
 
@@ -427,6 +428,7 @@ version = "0.0.0"
 dependencies = [
  "base64",
  "hwprobe",
+ "rachi-boot",
  "tempfile",
 ]
 

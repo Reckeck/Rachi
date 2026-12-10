@@ -3,6 +3,7 @@ use install_plan::{
     FirmwareAccess, FstabEntry, FstabSource, InstallPlan, Luks, MountSpec, PlannedUser, Step,
 };
 use install_sys::{LivePaths, LuksParams, Result, Secret, SysError, TargetPaths};
+use rachi_boot::{BootImage, BootLayout, BootScheme};
 
 use crate::job::{Context, Job};
 
@@ -463,8 +464,9 @@ impl Job for StepJob {
             ),
             Step::Finish { record } => file_is(context, &paths.install_record(), record),
             Step::Bootloader { boot, config } => {
+                let layout = BootLayout::of(BootScheme::Uefi);
                 let installed = context.system.uefi_installed(&paths.at(boot))?;
-                Ok(installed && file_is(context, &paths.loader_config(boot), config)?)
+                Ok(installed && file_is(context, &paths.loader_config(&layout), config)?)
             }
             Step::Swapfile { path, bytes } => Ok(context
                 .system
@@ -675,10 +677,11 @@ impl Job for StepJob {
                 self.mark(context)
             }
             Step::Bootloader { boot, config } => {
+                let layout = BootLayout::of(BootScheme::Uefi);
                 context.system.install_uefi(&paths.at(boot))?;
                 context
                     .system
-                    .write(&paths.loader_config(boot), config.as_bytes(), 0o644)
+                    .write(&paths.loader_config(&layout), config.as_bytes(), 0o644)
             }
             Step::Swapfile { path, bytes } => context.system.make_swapfile(&paths.at(path), *bytes),
             Step::Initramfs { hooks, image, .. } => {
@@ -705,7 +708,7 @@ impl Job for StepJob {
                 context
                     .system
                     .write(&paths.kernel_command_line(), line.as_bytes(), 0o644)?;
-                let preset = TargetPaths::kernel_preset_text(image);
+                let preset = TargetPaths::kernel_preset_text(&BootImage::Uki(image.clone()));
                 context
                     .system
                     .write(&paths.kernel_preset(), preset.as_bytes(), 0o644)?;

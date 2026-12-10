@@ -16,7 +16,9 @@ const SIGNING_CERTIFICATE: &str = "var/lib/sbctl/keys/db/db.pem";
 const SIGNED_BY: &str = "\nsigned by ";
 const IMAGE_BUILDER: &str = "mkinitcpio";
 const IMAGE_PRESET: &str = "etc/mkinitcpio.d/linux.preset";
-const IMAGE_SETTING: &str = "default_uki=";
+/// What a preset can build, the unified image first: a preset that names
+/// one builds nothing else that is kept.
+const IMAGE_SETTINGS: [&str; 2] = ["default_uki=", "default_image="];
 /// What stands in for key material: the fake machine has none.
 const PRIVATE_KEY_STAND_IN: &[u8] = b"not a key";
 const PUBLIC_KEY_STAND_IN: &[u8] =
@@ -276,17 +278,18 @@ impl Fake {
         ))
     }
 
-    /// A new kernel image where the preset of the system at `root` wants
-    /// it: another file than before, without a signature.
+    /// A new kernel image, or a new initramfs, where the preset of the
+    /// system at `root` wants it: another file than before, without a
+    /// signature.
     fn build_image(&mut self, root: &str) {
         let paths = TargetPaths::new(root);
         let Some(preset) = self.entry(&paths.at(IMAGE_PRESET)) else {
             return;
         };
         let preset = String::from_utf8_lossy(&preset.content).into_owned();
-        let Some(image) = preset
-            .lines()
-            .find_map(|line| line.strip_prefix(IMAGE_SETTING))
+        let Some(image) = IMAGE_SETTINGS
+            .iter()
+            .find_map(|setting| preset.lines().find_map(|line| line.strip_prefix(setting)))
         else {
             return;
         };
@@ -1038,6 +1041,31 @@ mod tests {
             fake.transcript(),
             ["replace /mnt/boot/limine.conf mode=644 bytes=5"]
         );
+    }
+
+    #[test]
+    fn building_puts_a_new_file_where_the_preset_of_either_layout_says() {
+        use rachi_boot::{BootLayout, BootScheme};
+        for (scheme, built) in [
+            (BootScheme::Uefi, "/mnt/efi/EFI/Linux/rachios.efi"),
+            (BootScheme::Bios, "/mnt/boot/initramfs-linux.img"),
+        ] {
+            let mut fake = machine();
+            let preset = TargetPaths::kernel_preset_text(&BootLayout::of(scheme).image_in_system());
+            fake.write(
+                &TargetPaths::new("/mnt").kernel_preset(),
+                preset.as_bytes(),
+                0o644,
+            )
+            .unwrap();
+            assert_eq!(fake.read(built).unwrap(), None);
+            fake.run_in("/mnt", &["mkinitcpio", "--allpresets"], None)
+                .unwrap();
+            let first = fake.read(built).unwrap().expect("the build wrote it");
+            fake.run_in("/mnt", &["mkinitcpio", "--allpresets"], None)
+                .unwrap();
+            assert_ne!(fake.read(built).unwrap(), Some(first), "{scheme:?}");
+        }
     }
 
     #[test]

@@ -1,3 +1,5 @@
+use rachi_boot::{BootImage, BootLayout};
+
 /// Where things are in the system being installed. The steps name files
 /// through this, so the layout of the distribution stays in the platform
 /// crate.
@@ -74,9 +76,33 @@ impl TargetPaths {
         self.at("etc/greetd/config.toml")
     }
 
-    /// The boot loader's configuration, on the boot file system mounted at `boot`.
-    pub fn loader_config(&self, boot: &str) -> String {
-        self.at(&format!("{boot}/limine.conf"))
+    /// A file of the boot partition, given relative to the partition.
+    fn on_boot_partition(&self, layout: &BootLayout, file: &str) -> String {
+        self.at(&format!("{}/{file}", layout.mount))
+    }
+
+    /// The configuration the boot loader reads.
+    pub fn loader_config(&self, layout: &BootLayout) -> String {
+        self.on_boot_partition(layout, &layout.loader_config)
+    }
+
+    /// The configuration the boot loader reads when the first one is not
+    /// there, where the layout keeps one.
+    pub fn fallback_loader_config(&self, layout: &BootLayout) -> Option<String> {
+        layout
+            .fallback_config
+            .as_ref()
+            .map(|config| self.on_boot_partition(layout, config))
+    }
+
+    /// The files the boot loader starts the system from.
+    pub fn boot_files(&self, layout: &BootLayout) -> Vec<String> {
+        layout
+            .image
+            .files()
+            .into_iter()
+            .map(|file| self.on_boot_partition(layout, file))
+            .collect()
     }
 
     pub fn initramfs_config(&self) -> String {
@@ -92,12 +118,19 @@ impl TargetPaths {
         self.at("etc/mkinitcpio.d/linux.preset")
     }
 
-    /// The preset that makes one unified kernel image at `image`, a path
-    /// inside the installed system.
-    pub fn kernel_preset_text(image: &str) -> String {
-        format!(
-            "ALL_kver=\"/boot/vmlinuz-linux\"\nPRESETS=('default')\ndefault_image=\"/boot/initramfs-linux.img\"\ndefault_uki=\"{image}\"\n"
-        )
+    /// The preset that builds `image`, given as paths inside the installed
+    /// system: a unified kernel image, or the initramfs alone beside the
+    /// kernel the package put there. `BootLayout::from_preset` tells the
+    /// two apart again.
+    pub fn kernel_preset_text(image: &BootImage) -> String {
+        match image {
+            BootImage::Uki(image) => format!(
+                "ALL_kver=\"/boot/vmlinuz-linux\"\nPRESETS=('default')\ndefault_image=\"/boot/initramfs-linux.img\"\ndefault_uki=\"{image}\"\n"
+            ),
+            BootImage::Pair { kernel, initramfs } => format!(
+                "ALL_kver=\"{kernel}\"\nPRESETS=('default')\ndefault_image=\"{initramfs}\"\n"
+            ),
+        }
     }
 
     /// The boot loader's program on the boot file system, relative to where
@@ -218,7 +251,66 @@ impl LivePaths {
 
 #[cfg(test)]
 mod tests {
+    use rachi_boot::BootScheme;
+
     use super::*;
+
+    #[test]
+    fn the_boot_partition_of_uefi_is_where_it_has_always_been() {
+        let paths = TargetPaths::new("/mnt");
+        let layout = BootLayout::of(BootScheme::Uefi);
+        assert_eq!(paths.loader_config(&layout), "/mnt/efi/limine.conf");
+        assert_eq!(paths.fallback_loader_config(&layout), None);
+        assert_eq!(
+            paths.boot_files(&layout),
+            ["/mnt/efi/EFI/Linux/rachios.efi"]
+        );
+        assert_eq!(
+            TargetPaths::kernel_preset_text(&layout.image_in_system()),
+            "ALL_kver=\"/boot/vmlinuz-linux\"\nPRESETS=('default')\ndefault_image=\"/boot/initramfs-linux.img\"\ndefault_uki=\"/efi/EFI/Linux/rachios.efi\"\n"
+        );
+    }
+
+    #[test]
+    fn the_boot_partition_of_bios_holds_the_pair_and_two_configurations() {
+        let paths = TargetPaths::new("/mnt");
+        let layout = BootLayout::of(BootScheme::Bios);
+        assert_eq!(paths.loader_config(&layout), "/mnt/boot/limine/limine.conf");
+        assert_eq!(
+            paths.fallback_loader_config(&layout).as_deref(),
+            Some("/mnt/boot/limine.conf")
+        );
+        assert_eq!(
+            paths.boot_files(&layout),
+            ["/mnt/boot/vmlinuz-linux", "/mnt/boot/initramfs-linux.img"]
+        );
+        let preset = TargetPaths::kernel_preset_text(&layout.image_in_system());
+        assert_eq!(
+            preset,
+            "ALL_kver=\"/boot/vmlinuz-linux\"\nPRESETS=('default')\ndefault_image=\"/boot/initramfs-linux.img\"\n"
+        );
+        assert_eq!(BootLayout::from_preset(&preset), Some(layout));
+    }
+
+    #[test]
+    fn the_preset_tells_the_layout_it_was_written_for() {
+        for scheme in [BootScheme::Uefi, BootScheme::Bios] {
+            let layout = BootLayout::of(scheme);
+            let preset = TargetPaths::kernel_preset_text(&layout.image_in_system());
+            assert_eq!(BootLayout::from_preset(&preset), Some(layout));
+        }
+    }
+
+    #[test]
+    fn the_side_generation_lies_beside_the_first() {
+        let paths = TargetPaths::new("/");
+        let side = BootLayout::of(BootScheme::Bios).side("6b1a2f3b");
+        assert_eq!(
+            paths.loader_config(&side),
+            "/boot/limine/limine.conf.rollback-6b1a2f3b"
+        );
+        assert_eq!(paths.fallback_loader_config(&side), None);
+    }
 
     #[test]
     fn paths_are_joined_under_the_mount_point() {

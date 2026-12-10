@@ -14,7 +14,7 @@ platform crate: system paths and tool names live here, not in the steps.
 | `Fake` | a model of a machine that records each changing call as a transcript line |
 | `Swapfile` | a finished swap file as it lies on the disk: its size and where it starts, which is what the kernel resumes from; a file made again starts elsewhere, on `Fake` too |
 | `FirmwareKeys` | what the firmware says about Secure Boot: Setup Mode, and whether it checked signatures at this start |
-| `TargetPaths` | where things are in the system being installed |
+| `TargetPaths` | where things are in the system being installed. What lies on the boot partition is asked with a `BootLayout` of `rachi-boot` (`loader_config`, `fallback_loader_config`, `boot_files`), so the same call serves UEFI and BIOS; `kernel_preset_text` writes the preset of a unified image or of a kernel with its initramfs |
 | `Secret` | a passphrase or hash that never reaches a log, a transcript or debug output |
 
 ## The fake
@@ -60,7 +60,8 @@ firmware, not from what a tool prints for people:
 
 No method returns or logs key material: the keys are written by the tools into files, and only
 certificates and the public key are ever read. On `Fake`, building the kernel image
-(`mkinitcpio` in the target) puts a new, unsigned image where the preset says; signing marks a
+(`mkinitcpio` in the target) puts a new, unsigned image where the preset says, or a new
+initramfs when the preset builds no unified image; signing marks a
 file with the keys it was signed with; enrolling needs Setup Mode and ends it, as on a real
 machine. `with_firmware_keys` sets what the firmware reports.
 
