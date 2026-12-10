@@ -9,6 +9,8 @@ mod mem;
 mod types;
 
 pub use mem::MemSnapshotFs;
+/// Capabilities, for callers that ask `caps()` about one.
+pub use rachi_caps as caps;
 pub use types::{
     Change, ConfigId, Meta, MountPoint, Result, RollbackOutcome, Settled, SnapKind, Snapshot,
     SnapshotFs, SnapshotId, Timestamp, Usage, errors,

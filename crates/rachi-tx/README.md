@@ -13,8 +13,33 @@ snapshots. Written against the snapshot trait, so it names no file system and no
 | `TxStore` | the state file at the path `rachi-paths` gives: `load`, `save` (replaced as a whole), `clear`, `condition` |
 | `Condition` | `None`, `Open` (opened in this boot) or `Stale` (opened in another boot: left behind by a crash or a reboot) |
 
+| `Transactions` | the operations over a `SnapshotFs`, a `Host` and the paths of a system: `condition`, `guard_mutation`, `begin`, `track`, `commit`, `rollback`, `list` |
+| `Validate`, `NoChecks` | what a commit asks before its post snapshots; a refusal is passed on as it is and the transaction stays open |
+| `Committed`, `RolledBack`, `TxRecord` | what the operations answer; all serialisable, with a JSON Schema |
+| `errors` | the error ids of the crate for the catalogue of a binary: `tx.busy`, `tx.open`, `tx.none` (1), `tx.unknown` (2), `system.snapshot_boot` (5), `system.reboot_pending` (1) |
+
 No file means no transaction. A file that cannot be read, or one of another schema number, is
 an `internal.error` that names the file: nothing is guessed about a transaction.
+
+## The operations
+
+Every operation that changes something first asks, in this order: root (`auth.required`, 3), not
+booted from a snapshot (5), no reboot pending after a rollback, and lets the snapshot layer
+`settle` an interrupted rollback. `guard_mutation` is that same question for the commands
+outside this crate, plus the refusal `tx.open` for a transaction left open by another boot.
+
+| Operation | Steps, in order | Interrupted |
+|---|---|---|
+| `begin` | pre snapshot of `root` (and of `home` when asked), then the state file | no state file, so no transaction; the pre snapshot is an orphan and `list` shows it as rolled back |
+| `track` | pre snapshot of a configuration that joins on its first file, then the state file with the files added | the state file is as before |
+| `commit` | the checks, a post snapshot per configuration, then the state file is removed | before the first post snapshot: still open. After it the commit is decided: `commit` again, or any other changing operation, takes the missing post snapshots and removes the file |
+| `rollback` | the tracked files of the other configurations (needs `snapshot.file_restore`, refused with 6 before any change), the rollback of `root`, then the state file is removed | still open; repeating it ends the same |
+
+`rollback` with the id of a closed transaction rolls `root` back to that transaction's pre
+snapshot and is allowed only while none is open. `list` reads the history from the snapshots
+(`rachi-tx=<id>` and `who=<…>` kept with each): a pre with a post is committed, a pre alone is
+open when the state file names it and rolled back otherwise. Home files of a closed transaction
+are not known any more: their list lived in the state file.
 
 ## Check
 
@@ -24,3 +49,5 @@ cargo test -p rachi-tx
 
 `tests/tx_state_schema.rs` is the snapshot of the state file's JSON Schema: a change of the
 format shows up in review.
+`tests/model.rs` runs the operations on `MemSnapshotFs` and `FakeHost`, and interrupts each of
+them before every one of its changing steps.

@@ -453,6 +453,10 @@ impl MountPoint {
 /// Snapshots of a file system. Callers see ids and `meta` only; what differs
 /// between implementations is told by `caps`.
 pub trait SnapshotFs {
+    /// The module id of the implementation, `fs.<id>`: what a refusal for a
+    /// missing capability names.
+    fn module(&self) -> &'static str;
+
     fn caps(&self) -> &CapSet;
 
     /// The configurations that can be snapshotted, in the order of their names.

@@ -158,6 +158,10 @@ fn kind_words(kind: &SnapKind) -> String {
 }
 
 impl SnapshotFs for MemSnapshotFs {
+    fn module(&self) -> &'static str {
+        MODULE
+    }
+
     fn caps(&self) -> &CapSet {
         &self.caps
     }

@@ -404,6 +404,7 @@ fn files_are_restored_or_refused_by_caps(fixture: &dyn Fixture) {
         assert_eq!(error.id(), "module.unsupported", "{case}");
         assert_eq!(error.code().as_u8(), 6, "{case}");
         assert_eq!(error.details()["cap"], "snapshot.file_restore", "{case}");
+        assert_eq!(error.details()["module"], fixture.fs().module(), "{case}");
         assert_eq!(
             fixture.read(&named).as_deref(),
             Some(&b"after"[..]),

@@ -8,12 +8,13 @@ platform crate: system paths and tool names may appear here.
 
 | Part | For |
 |---|---|
-| `SnapshotFs` | the trait: `caps`, `configs`, `create`, `list`, `diff`, `delete`, `mount_ro`, `rollback`, `restore_files`, `usage`, `settle` |
+| `SnapshotFs` | the trait: `module` (`fs.<id>`), `caps`, `configs`, `create`, `list`, `diff`, `delete`, `mount_ro`, `rollback`, `restore_files`, `usage`, `settle` |
 | `ConfigId`, `SnapshotId` | what is snapshotted together (`root`, `home`) and one snapshot of it; an id is `<config>/<key>` in text and its key means something to the implementation only |
 | `SnapKind`, `Snapshot`, `Meta` | single, pre or post; a listed snapshot with the other half of its pair; the text pairs kept with it (keys and values without `,` and `=`, so any implementation can store them) |
 | `Change`, `Usage`, `MountPoint` | one difference between two snapshots, space in bytes, where a snapshot can be read |
 | `RollbackOutcome`, `Settled` | `Applied` or `NeedsReboot`; what `settle` did with an interrupted rollback |
 | `Timestamp` | a moment in UTC to the second, `2026-12-10T04:32:29Z` in text; built on `std` alone |
+| `caps` | the `rachi-caps` crate, re-exported for callers that ask about one capability |
 | `errors` | the error ids of the crate (`snapshot.unknown`, exit code 2) for the catalogue of a binary |
 | `MemSnapshotFs` | snapshots of file trees kept in memory, for the tests of every caller |
 | `contract` | the cases every implementation must pass: `CASES` by name, `run_all`, and the `Fixture` an implementation is put behind |
