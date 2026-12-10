@@ -687,3 +687,340 @@ fn an_installation_interrupted_at_any_call_can_be_resumed() {
         );
     }
 }
+
+const BIOS_LOADER_CALL: &str = "bootloader-bios /mnt/boot /dev/disk/by-id/virtio-target";
+const BUILD: &str = "chroot /mnt: mkinitcpio ";
+const MENU: &str = "/mnt/boot/limine/limine.conf";
+const SPARE_MENU: &str = "/mnt/boot/limine.conf";
+const PUT_MENU: &str = "replace /mnt/boot/limine/limine.conf ";
+const PUT_SPARE_MENU: &str = "replace /mnt/boot/limine.conf ";
+/// What only a machine with Secure Boot and a unified image is asked to do.
+const UEFI_ONLY_CALLS: &[&str] = &[
+    "bootloader /mnt",
+    "signing-keys ",
+    "policy-keys ",
+    "sign ",
+    "enroll-keys ",
+    "loader-config-checksum ",
+    "write /mnt/etc/kernel/",
+];
+
+fn bios_plan_for_memory(memory_bytes: u64) -> InstallPlan {
+    let config = InstallConfig::from_toml(ANSWERS).unwrap();
+    let facts = Facts {
+        disk_bytes: 64 * GIB,
+        rotational: false,
+        memory_bytes,
+        uefi: false,
+        setup_mode: false,
+        secure_boot: false,
+        repository: "/live/repo".to_owned(),
+        kernel_args: Vec::new(),
+        hardware: hardware(),
+    };
+    plan(&config, &facts).unwrap()
+}
+
+fn bios_plan() -> InstallPlan {
+    bios_plan_for_memory(MEMORY)
+}
+
+fn bios_machine() -> Fake {
+    Fake::new(FirmwareKind::Bios, MEMORY).with_disk(DISK, FakeDisk::new(64 * GIB))
+}
+
+/// What a BIOS machine starts from, read from the disk of a released
+/// installation.
+#[derive(Debug, PartialEq, Eq)]
+struct BiosStart {
+    loader_installed: bool,
+    kernel_there: bool,
+    initramfs_there: bool,
+    menu: Option<String>,
+    spare_menu: Option<String>,
+    /// The menu a machine with this disk has to find: the container, the
+    /// file system and the swap file that are on it now.
+    wanted_menu: String,
+    preset: Option<String>,
+}
+
+impl BiosStart {
+    fn is_whole(&self) -> bool {
+        self.loader_installed
+            && self.kernel_there
+            && self.initramfs_there
+            && self.menu.as_deref() == Some(&self.wanted_menu)
+            && self.spare_menu == self.menu
+    }
+}
+
+fn text_at(fake: &mut Fake, path: &str) -> Option<String> {
+    fake.read(path)
+        .unwrap()
+        .map(|content| String::from_utf8(content).unwrap())
+}
+
+fn bios_start_of(fake: &mut Fake) -> BiosStart {
+    let before = fake.transcript().to_vec();
+    let params = LuksParams {
+        pbkdf: "argon2id".to_owned(),
+        allow_discards: true,
+    };
+    let container = format!("{DISK}-part3");
+    let mapped = fake
+        .luks_open(
+            &container,
+            "rachi-root",
+            &Secret::new("correct horse"),
+            &params,
+        )
+        .unwrap();
+    fake.mount(&mapped, TARGET, "subvol=@").unwrap();
+    fake.mount(&mapped, "/mnt/swap", "subvol=@swap").unwrap();
+    fake.mount(&format!("{DISK}-part2"), "/mnt/boot", "umask=0077")
+        .unwrap();
+    let container = fake.block_info(&container).unwrap().uuid.unwrap();
+    let holder = fake.block_info(&mapped).unwrap().uuid.unwrap();
+    let offset = fake
+        .swapfile("/mnt/swap/swapfile")
+        .unwrap()
+        .map_or(0, |swapfile| swapfile.resume_offset);
+    let found = BiosStart {
+        loader_installed: fake.bios_installed("/mnt/boot", DISK).unwrap(),
+        kernel_there: fake.read("/mnt/boot/vmlinuz-linux").unwrap().is_some(),
+        initramfs_there: fake
+            .read("/mnt/boot/initramfs-linux.img")
+            .unwrap()
+            .is_some(),
+        menu: text_at(fake, MENU),
+        spare_menu: text_at(fake, SPARE_MENU),
+        wanted_menu: format!(
+            "timeout: 3\n\n/RachiOS\n    protocol: linux\n    path: boot():/vmlinuz-linux\n    \
+             module_path: boot():/initramfs-linux.img\n    cmdline: \
+             rd.luks.name={container}=rachi-root rd.luks.options=discard \
+             root=/dev/mapper/rachi-root rootflags=subvol=@ rw resume=UUID={holder} \
+             resume_offset={offset}\n"
+        ),
+        preset: text_at(fake, "/mnt/etc/mkinitcpio.d/linux.preset"),
+    };
+    fake.unmount_under(TARGET).unwrap();
+    fake.luks_close("rachi-root").unwrap();
+    assert!(fake.transcript().starts_with(&before));
+    found
+}
+
+/// The start of a machine without what differs from disk to disk.
+fn shape_of(start: &BiosStart) -> (bool, bool, bool, bool, bool, Option<String>) {
+    (
+        start.loader_installed,
+        start.kernel_there,
+        start.initramfs_there,
+        start.menu.as_deref() == Some(&start.wanted_menu),
+        start.spare_menu == start.menu,
+        start.preset.clone(),
+    )
+}
+
+#[test]
+fn a_clean_installation_on_bios_does_this_to_the_machine() {
+    let mut fake = bios_machine();
+    assert_eq!(
+        walk_plan(&mut fake, &bios_plan()),
+        Ok(Summary {
+            ran: 17,
+            skipped: 3
+        })
+    );
+    let transcript = fake.transcript().join("\n");
+    assert!(!transcript.contains("correct horse"));
+    assert!(!transcript.contains("$y$j9T"));
+    insta::assert_snapshot!(transcript);
+    for call in UEFI_ONLY_CALLS {
+        assert_eq!(count(&fake, call), 0, "`{call}` on BIOS");
+    }
+    let said: Vec<String> = jobs(&bios_plan())
+        .iter()
+        .filter_map(|job| job.note())
+        .collect();
+    assert!(said.is_empty(), "{said:?}");
+    let start = bios_start_of(&mut fake);
+    assert!(start.is_whole(), "{start:?}");
+    assert_eq!(
+        start.preset.as_deref(),
+        Some(
+            "ALL_kver=\"/boot/vmlinuz-linux\"\nPRESETS=('default')\ndefault_image=\"/boot/initramfs-linux.img\"\n"
+        )
+    );
+}
+
+#[test]
+fn on_bios_the_menu_comes_after_everything_it_names() {
+    let mut fake = bios_machine();
+    walk_plan(&mut fake, &bios_plan()).unwrap();
+    let position = |prefix: &str| {
+        fake.transcript()
+            .iter()
+            .position(|line| line.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no `{prefix}` in the transcript"))
+    };
+    let mounted = position("mount /dev/disk/by-id/virtio-target-part2 /mnt/boot ");
+    let kernel = position(SYSTEM_PACKAGES);
+    let loader = position(BIOS_LOADER_CALL);
+    let swapfile = position(&format!("swapfile /mnt/swap/swapfile bytes={MEMORY}"));
+    let built = position(BUILD);
+    let menu = position(PUT_MENU);
+    let spare = position(PUT_SPARE_MENU);
+    assert!(mounted < kernel && kernel < loader && loader < swapfile);
+    assert!(swapfile < built && built < menu && menu < spare);
+    assert_eq!(
+        spare + 1,
+        position("write /mnt/var/lib/rachi/install/steps/initramfs ")
+    );
+    // The disk is told to start the loader only on BIOS, and only once.
+    assert_eq!(count(&fake, "bootloader-bios "), 1);
+    assert_eq!(count(&fake, "replace "), 2);
+}
+
+#[test]
+fn walking_a_finished_bios_installation_again_only_mounts_it() {
+    let mut fake = bios_machine();
+    walk_plan(&mut fake, &bios_plan()).unwrap();
+    fake.clear_transcript();
+    assert_eq!(
+        walk_plan(&mut fake, &bios_plan()),
+        Ok(Summary {
+            ran: 1,
+            skipped: 19
+        })
+    );
+    for call in [
+        "partition ",
+        "mkfs.",
+        "packages ",
+        "write ",
+        "replace ",
+        "chroot ",
+        "bootloader",
+    ] {
+        assert_eq!(count(&fake, call), 0, "`{call}` repeated");
+    }
+}
+
+#[test]
+fn a_bios_installation_that_failed_at_the_loader_goes_on_from_the_loader() {
+    let mut fake = bios_machine();
+    fake.fail_on("bootloader-bios ");
+    let Err(EngineError::Step { id, .. }) = walk_plan(&mut fake, &bios_plan()) else {
+        panic!("the injected failure was not met")
+    };
+    assert_eq!(id, "bootloader");
+    assert_eq!(count(&fake, "replace "), 0);
+
+    fake.clear_transcript();
+    walk_plan(&mut fake, &bios_plan()).unwrap();
+    assert_eq!(count(&fake, "partition "), 0);
+    assert_eq!(count(&fake, "packages "), 0);
+    assert_eq!(count(&fake, "bootloader-bios "), 1);
+    let start = bios_start_of(&mut fake);
+    assert!(start.is_whole(), "{start:?}");
+}
+
+#[test]
+fn a_bios_installation_that_failed_while_the_menu_was_made_builds_and_writes_it_again() {
+    for call in [BUILD, PUT_MENU, PUT_SPARE_MENU] {
+        let mut fake = bios_machine();
+        fake.fail_on(call);
+        let Err(EngineError::Step { id, .. }) = walk_plan(&mut fake, &bios_plan()) else {
+            panic!("the injected failure was not met")
+        };
+        assert_eq!(id, "initramfs", "{call}");
+        // Whatever menu the machine would find names files that are there.
+        let left = bios_start_of(&mut fake);
+        if left.menu.is_some() || left.spare_menu.is_some() {
+            assert!(
+                left.kernel_there && left.initramfs_there,
+                "{call}: {left:?}"
+            );
+        }
+        assert!(!left.is_whole(), "{call}");
+
+        fake.clear_transcript();
+        walk_plan(&mut fake, &bios_plan()).unwrap();
+        assert_eq!(count(&fake, "bootloader-bios "), 0, "{call}");
+        assert_eq!(count(&fake, "swapfile "), 0, "{call}");
+        assert_eq!(count(&fake, BUILD), 1, "{call}");
+        assert_eq!(count(&fake, PUT_MENU), 1, "{call}");
+        assert_eq!(count(&fake, PUT_SPARE_MENU), 1, "{call}");
+        let start = bios_start_of(&mut fake);
+        assert!(start.is_whole(), "{call}: {start:?}");
+    }
+}
+
+#[test]
+fn on_bios_a_swap_file_made_again_gets_the_menu_written_again_with_its_offset() {
+    let mut fake = bios_machine();
+    walk_plan(&mut fake, &bios_plan()).unwrap();
+    let first = bios_start_of(&mut fake);
+
+    fake.clear_transcript();
+    walk_plan(&mut fake, &bios_plan_for_memory(2 * MEMORY)).unwrap();
+    assert_eq!(count(&fake, "swapfile /mnt/swap/swapfile "), 1);
+    assert_eq!(count(&fake, PUT_MENU), 1);
+    assert_eq!(count(&fake, PUT_SPARE_MENU), 1);
+    assert_eq!(count(&fake, "bootloader-bios "), 0);
+    assert_eq!(count(&fake, "packages "), 0);
+    let second = bios_start_of(&mut fake);
+    assert!(second.is_whole(), "{second:?}");
+    assert_ne!(second.menu, first.menu);
+}
+
+#[test]
+fn a_bios_installation_interrupted_at_any_call_ends_in_the_same_system() {
+    let mut reference = bios_machine();
+    walk_plan(&mut reference, &bios_plan()).unwrap();
+    let calls: Vec<String> = reference
+        .transcript()
+        .iter()
+        .map(|line| line.lines().next().unwrap().to_owned())
+        .collect();
+    let wanted = bios_start_of(&mut reference);
+    assert!(wanted.is_whole());
+
+    for (index, call) in calls.iter().enumerate() {
+        let mut fake = bios_machine();
+        fake.fail_on(call);
+        let first = walk_plan(&mut fake, &bios_plan());
+        fake.clear_transcript();
+        let resumed = walk_plan(&mut fake, &bios_plan());
+        assert!(
+            resumed.is_ok(),
+            "call {index} `{call}`: the resumed run failed: {resumed:?}"
+        );
+        for destructive in ["partition ", "luks-format ", SYSTEM_PACKAGES] {
+            assert!(
+                count(&fake, destructive) <= 1,
+                "call {index} `{call}`: `{destructive}` repeated"
+            );
+        }
+        for call in UEFI_ONLY_CALLS {
+            assert_eq!(count(&fake, call), 0, "`{call}` on BIOS");
+        }
+        if first.is_ok() {
+            // Releasing the finished installation was what failed.
+            assert!(call.starts_with("umount ") || call.starts_with("luks-close "));
+        }
+
+        fake.clear_transcript();
+        assert_eq!(
+            walk_plan(&mut fake, &bios_plan()),
+            Ok(Summary {
+                ran: 1,
+                skipped: 19
+            }),
+            "after call {index} `{call}`"
+        );
+        let start = bios_start_of(&mut fake);
+        assert!(start.is_whole(), "call {index} `{call}`: {start:?}");
+        assert_eq!(shape_of(&start), shape_of(&wanted), "call {index} `{call}`");
+    }
+}

@@ -19,5 +19,8 @@ steps that are done say so themselves.
 cargo test -p install-engine
 ```
 
-`tests/installation.rs` runs a whole installation against the fake machine: the transcript of
-a clean run is a snapshot, and the run is interrupted at every single call and resumed.
+`tests/installation.rs` runs a whole installation against the fake machine, once started by
+UEFI firmware and once by BIOS: the transcript of a clean run is a snapshot, and the run is
+interrupted at every single call and resumed. On BIOS the resumed run has to end with what the
+machine starts from in place: the loader, the kernel, the initramfs, and a menu and its spare
+that name them with the offset of the swap file on the disk.
