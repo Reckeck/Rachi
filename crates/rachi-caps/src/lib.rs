@@ -1,1 +1,194 @@
 //! Capabilities: what a module can do, asked before it is used.
+//!
+//! A module declares a set of capabilities; a caller that needs one asks for
+//! it first and refuses with exit code 6 when it is missing. Nothing is tried
+//! and rolled back: the refusal comes before any change.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use rachi_agent::{AgentError, ids};
+
+/// One capability by its registry name, `<area>.<what>` in lowercase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Cap(&'static str);
+
+impl Cap {
+    /// # Panics
+    /// When the name is not `<area>.<what>` in lowercase letters, digits and
+    /// `_`: a misspelt capability would never match and never be noticed.
+    pub const fn new(name: &'static str) -> Self {
+        assert!(is_registry_name(name), "a capability is <area>.<what>");
+        Self(name)
+    }
+
+    pub const fn name(self) -> &'static str {
+        self.0
+    }
+}
+
+impl fmt::Display for Cap {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.0)
+    }
+}
+
+const fn is_registry_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let mut index = 0;
+    let mut dots = 0;
+    let mut segment_length = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte == b'.' {
+            if segment_length == 0 {
+                return false;
+            }
+            dots += 1;
+            segment_length = 0;
+        } else if byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' {
+            segment_length += 1;
+        } else {
+            return false;
+        }
+        index += 1;
+    }
+    dots == 1 && segment_length > 0
+}
+
+/// The capabilities one module declares.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CapSet(BTreeSet<Cap>);
+
+impl CapSet {
+    /// A module that can do nothing optional.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn of(caps: &[Cap]) -> Self {
+        caps.iter().copied().collect()
+    }
+
+    pub fn with(mut self, cap: Cap) -> Self {
+        self.0.insert(cap);
+        self
+    }
+
+    pub fn without(mut self, cap: Cap) -> Self {
+        self.0.remove(&cap);
+        self
+    }
+
+    pub fn has(&self, cap: Cap) -> bool {
+        self.0.contains(&cap)
+    }
+
+    /// The capabilities in the order of their names.
+    pub fn iter(&self) -> impl Iterator<Item = Cap> + '_ {
+        self.0.iter().copied()
+    }
+
+    /// Refuses with `module.unsupported` (exit code 6) when `module`, a
+    /// `<kind>.<id>`, does not declare `cap`.
+    pub fn require(&self, cap: Cap, module: &str) -> Result<(), AgentError> {
+        if self.has(cap) {
+            return Ok(());
+        }
+        Err(
+            AgentError::new(ids::MODULE_UNSUPPORTED, format!("{module} cannot do {cap}"))
+                .detail("module", module)
+                .detail("cap", cap.name()),
+        )
+    }
+}
+
+impl FromIterator<Cap> for CapSet {
+    fn from_iter<Caps: IntoIterator<Item = Cap>>(caps: Caps) -> Self {
+        Self(caps.into_iter().collect())
+    }
+}
+
+/// Capabilities of the modules of kind `fs`.
+pub mod fs {
+    use super::Cap;
+
+    /// Snapshots can be compressed.
+    pub const COMPRESS: Cap = Cap::new("snapshot.compress");
+    /// A snapshot can be sent as a stream.
+    pub const SEND: Cap = Cap::new("snapshot.send");
+    /// Single files can be restored from a snapshot.
+    pub const FILE_RESTORE: Cap = Cap::new("snapshot.file_restore");
+    /// The system can be booted into a snapshot.
+    pub const BOOT: Cap = Cap::new("snapshot.boot");
+
+    /// Every capability of the kind, in the order of the registry.
+    pub const ALL: [Cap; 4] = [COMPRESS, SEND, FILE_RESTORE, BOOT];
+}
+
+#[cfg(test)]
+mod tests {
+    use rachi_agent::ExitCode;
+
+    use super::*;
+
+    #[test]
+    fn a_missing_capability_is_refused_as_unsupported() {
+        let caps = CapSet::of(&[fs::COMPRESS, fs::BOOT]);
+        let error = caps.require(fs::FILE_RESTORE, "fs.mem").unwrap_err();
+        assert_eq!(error.id(), "module.unsupported");
+        assert_eq!(error.code(), ExitCode::Unsupported);
+        assert_eq!(error.code().as_u8(), 6);
+        assert_eq!(error.details()["module"], "fs.mem");
+        assert_eq!(error.details()["cap"], "snapshot.file_restore");
+        assert!(error.missing_details().is_empty());
+    }
+
+    #[test]
+    fn a_declared_capability_is_granted() {
+        let caps = CapSet::of(&fs::ALL);
+        for cap in fs::ALL {
+            assert!(caps.has(cap));
+            assert_eq!(caps.require(cap, "fs.btrfs"), Ok(()));
+        }
+    }
+
+    #[test]
+    fn an_empty_set_has_nothing() {
+        let caps = CapSet::new();
+        assert!(!caps.has(fs::SEND));
+        assert!(caps.require(fs::SEND, "fs.mem").is_err());
+    }
+
+    #[test]
+    fn with_and_without_change_one_capability() {
+        let caps = CapSet::of(&fs::ALL).without(fs::SEND);
+        assert!(!caps.has(fs::SEND));
+        assert!(caps.has(fs::FILE_RESTORE));
+        assert!(caps.with(fs::SEND).has(fs::SEND));
+    }
+
+    #[test]
+    fn capabilities_are_listed_by_name() {
+        let names: Vec<&str> = CapSet::of(&fs::ALL).iter().map(Cap::name).collect();
+        assert_eq!(
+            names,
+            [
+                "snapshot.boot",
+                "snapshot.compress",
+                "snapshot.file_restore",
+                "snapshot.send"
+            ]
+        );
+    }
+
+    #[test]
+    fn registry_names_are_area_dot_what() {
+        assert!(is_registry_name("snapshot.file_restore"));
+        assert!(!is_registry_name("snapshot"));
+        assert!(!is_registry_name("Snapshot.send"));
+        assert!(!is_registry_name("snapshot."));
+        assert!(!is_registry_name(".send"));
+        assert!(!is_registry_name("fs.snapshot.send"));
+    }
+}
