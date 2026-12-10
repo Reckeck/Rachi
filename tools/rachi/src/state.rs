@@ -1,7 +1,6 @@
 //! `rachi state`: what the system is, for an agent that is about to change it.
 
 use rachi_agent::{AgentError, Report};
-use rachi_host::RealHost;
 use rachi_state::{Hardware, Install, Root, SystemState, Units, Versions};
 use serde::Serialize;
 use serde_json::Value;
@@ -9,7 +8,7 @@ use serde_json::Value;
 use crate::Environment;
 
 pub fn run(environment: &Environment) -> Result<Report<SystemState>, AgentError> {
-    let state = rachi_state::collect(&mut RealHost, &environment.system);
+    let state = rachi_state::collect(&mut *environment.reader(), &environment.system);
     let text = render(&state);
     Ok(Report::ok(state, text))
 }

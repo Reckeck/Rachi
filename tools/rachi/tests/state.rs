@@ -200,3 +200,32 @@ fn every_id_the_configuration_can_raise_is_in_the_catalogue() {
         assert!(ids.contains(&spec.id), "{} is not published", spec.id);
     }
 }
+
+#[test]
+fn in_the_sandbox_state_asks_the_sandbox_and_never_the_machine() {
+    let root = installed_root();
+    let directory = root.path().to_str().unwrap();
+    let arguments = ["state", "--json", "--root", directory, "--fs", "mem"];
+
+    let silent = assert_json_ok(&rachi(&arguments, "C"), ExitCode::Ok);
+    assert_eq!(silent["hardware"]["gpu_vendors"], Value::Null);
+    assert_eq!(silent["units"], Value::Null);
+    let gaps: Vec<&str> = silent["unavailable"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|gap| gap["part"].as_str())
+        .collect();
+    assert!(gaps.contains(&"hardware.gpu_vendors"), "{gaps:?}");
+
+    put(
+        root.path(),
+        "sandbox/replies/lspci",
+        "00:02.0 \"0300\" \"10de\" \"1c82\" \"10de\" \"11bf\"\n",
+    );
+    let answered = assert_json_ok(&rachi(&arguments, "C"), ExitCode::Ok);
+    assert_eq!(
+        answered["hardware"]["gpu_vendors"],
+        serde_json::json!(["nvidia"])
+    );
+}

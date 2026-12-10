@@ -83,8 +83,9 @@ written in `rachi-snap`; the table above lists what `tests/contract.rs` proves.
 A debug build has a hidden global flag `--root <dir>`: the system paths then hang off that
 directory, so a test describes a system in a temporary one. A release build does not have the
 flag. The user's layer follows `XDG_CONFIG_HOME`, which the tests point into the same place.
-Commands the state asks of the system (`findmnt`, `systemctl`, `lspci`) are still the host's
-own, so the tests assert on what comes from files and only compare the rest.
+With `--root` alone the commands `rachi state` asks of the system (`findmnt`, `systemctl`,
+`lspci`) are still the host's own, so those tests assert on what comes from files and only
+compare the rest; with `--fs mem` as well (below) nothing is asked of the host.
 
 `--root` moves files only. `rachi tx` and `rachi doctor` would still ask the machine's own
 snapshot tool and services, so with `--root` they also want the second hidden flag of a debug

@@ -57,14 +57,18 @@ impl Environment {
     /// The machine the commands run on and the files live on.
     pub fn host(&self) -> Result<Box<dyn Host>, AgentError> {
         self.refuse_half_a_sandbox()?;
+        Ok(self.reader())
+    }
+
+    /// The machine for a command that only reads it. A temporary root alone
+    /// moves the files and the questions still go to the machine; in the
+    /// sandbox none does.
+    pub fn reader(&self) -> Box<dyn Host> {
         #[cfg(debug_assertions)]
         if self.sandboxed {
-            return Ok(Box::new(sandbox::SandboxHost::new(
-                self.system.root(),
-                self.uid,
-            )));
+            return Box::new(sandbox::SandboxHost::new(self.system.root(), self.uid));
         }
-        Ok(Box::new(RealHost))
+        Box::new(RealHost)
     }
 
     /// The snapshots of the system.
