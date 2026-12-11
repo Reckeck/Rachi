@@ -232,6 +232,7 @@ pub enum FailureKind {
     Signature,
     Network,
     NotRoot,
+    Cancelled,
     Unknown,
 }
 
@@ -344,7 +345,7 @@ pub struct State {
 }
 
 /// Whether a failed change left the system as it was: the same list of
-/// packages and a clean `-Dk`.
+/// packages and no problem in `-Dk` that was not there before.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
     NothingChanged,
@@ -381,10 +382,14 @@ pub fn verdict(before: &State, after: &State) -> Verdict {
             what.push(format!("{name} {version} was removed"));
         }
     }
-    if !after.problems.is_empty() {
+    let new_problems: Vec<&DatabaseProblem> = after
+        .problems
+        .iter()
+        .filter(|problem| !before.problems.contains(problem))
+        .collect();
+    if !new_problems.is_empty() {
         what.push(format!(
-            "the package database has problems: {:?}",
-            after.problems
+            "the package database has new problems: {new_problems:?}"
         ));
     }
     if what.is_empty() {
@@ -448,7 +453,9 @@ pub fn install_files<H: Host + ?Sized>(
 }
 
 /// Observes, runs the command watched, and on failure observes again to say
-/// what was left behind.
+/// what was left behind. A cancelled command is a failure whatever its
+/// status: pacman finishes the package it is at, leaves the others and exits
+/// with 0.
 fn change<H: Host + ?Sized>(
     host: &mut H,
     argv: &[String],
@@ -456,11 +463,18 @@ fn change<H: Host + ?Sized>(
 ) -> Result<Output, AgentError> {
     let before = observe(host)?;
     let words: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let output = host.follow(&words, watch).map_err(host_failure)?;
-    if output.success() {
-        return Ok(output);
-    }
-    let classified = classify(&output);
+    let classified = match host.follow(&words, watch) {
+        Ok(_) if watch.cancelled() => Classified {
+            kind: FailureKind::Cancelled,
+            error: failed("cancelled".to_owned()),
+        },
+        Ok(output) if output.success() => return Ok(output),
+        Ok(output) => classify(&output),
+        Err(error) => Classified {
+            kind: FailureKind::Unknown,
+            error: host_failure(error),
+        },
+    };
     let verdict = match observe(host) {
         Ok(after) => verdict(&before, &after),
         Err(error) => Verdict::Changed {

@@ -74,14 +74,22 @@ fn a_name_that_looks_like_an_option_is_refused_before_anything_runs() {
 }
 
 #[test]
-fn a_cancel_is_recorded() {
+fn a_cancelled_change_is_no_success_though_pacman_exits_with_zero() {
     let mut host = host_with("env LC_ALL=C pacman -S", recorded("S-b", 0));
     let mut watch = Silent { stop: true };
-    change::install(&mut host, &["b"], &mut watch).unwrap();
-    assert_eq!(
-        host.transcript().last().unwrap(),
-        &format!("interrupt: {}", transcript_command(&host))
+    let error = change::install(&mut host, &["b"], &mut watch).unwrap_err();
+    assert!(
+        host.transcript()
+            .contains(&format!("interrupt: {}", transcript_command(&host)))
     );
+    assert_eq!(error.id(), "pkg.failed");
+    assert_eq!(error.details()["reason"], "cancelled");
+    assert_eq!(error.details()["changed"], false);
+
+    let lists = ["a 1.0-1\n", "a 1.0-1\nb 1.0-1\n"];
+    let mut host = host_that_changes(lists, Output::ok(CLEAN), recorded("S-b", 0));
+    let error = change::install(&mut host, &["b", "c"], &mut watch).unwrap_err();
+    assert_eq!(error.details()["changed"], true, "one package was finished");
 }
 
 fn transcript_command(host: &FakeHost) -> String {
@@ -273,6 +281,30 @@ fn the_verdict_compares_lists_and_problems() {
     host.reply(LIST, Output::ok("a 2.0-1\nc 1.0-1\n"));
     let after = change::observe(&mut host).unwrap();
     insta::assert_debug_snapshot!(change::verdict(&before, &after));
+}
+
+#[test]
+fn a_problem_that_was_there_before_is_not_the_work_of_the_change() {
+    let missing = |names: &[&str]| {
+        let lines: String = names
+            .iter()
+            .map(|name| format!("error: missing '{name}' dependency for 'a'\n"))
+            .collect();
+        typed(1, "", &lines)
+    };
+    let observed = |problems: Output| {
+        let mut host = FakeHost::new();
+        host.reply(LIST, Output::ok("a 1.0-1\n"));
+        host.reply(CHECK, problems);
+        change::observe(&mut host).unwrap()
+    };
+    let before = observed(missing(&["old"]));
+    assert_eq!(change::verdict(&before, &before), Verdict::NothingChanged);
+    let after = observed(missing(&["old", "new"]));
+    let Verdict::Changed { what } = change::verdict(&before, &after) else {
+        panic!("a new problem is a change");
+    };
+    assert!(what.contains("'new'") && !what.contains("'old'"), "{what}");
 }
 
 #[test]
