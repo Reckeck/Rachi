@@ -36,6 +36,7 @@ mise run check     # format, clippy, both rules, links, tests
 mise run affected  # what the current change touches
 mise run vmtest    # boot a VM in the development container and run the scenarios
 RELEASE_DRY_RUN=1 scripts/release.sh 0.1.0   # what a release would do
+scripts/pkg-fixtures.sh            # out/pkg-fixtures.img: offline packages of every source for VM scenarios (--force, --check)
 ```
 
 See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for the workflow and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
