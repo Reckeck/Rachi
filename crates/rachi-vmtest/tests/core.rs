@@ -397,6 +397,14 @@ fn menu_option<'menu>(menu: &'menu str, option: &str) -> &'menu str {
 /// menu is the one the system was started with, and the kernel on the
 /// partition is the one whose modules the root holds.
 fn assert_boot_settled(agent: &mut Agent) {
+    let running = ask(agent, "uname -r");
+    assert_boot_settled_on(agent, &running);
+}
+
+/// The same when the next start is of the kernel `release` and another one
+/// may run: a rollback settled after a cut is complete on the disk while
+/// the machine still runs the kernel the cut started.
+fn assert_boot_settled_on(agent: &mut Agent, release: &str) {
     if !on_bios() {
         assert_eq!(kernel_images(agent), [IMAGE], "a second image is left");
         return;
@@ -421,7 +429,7 @@ fn assert_boot_settled(agent: &mut Agent) {
     ask(
         agent,
         &format!(
-            "cmp {BOOT}/{KERNEL} /usr/lib/modules/$(uname -r)/vmlinuz && test -s {BOOT}/{INITRAMFS}"
+            "cmp {BOOT}/{KERNEL} /usr/lib/modules/{release}/vmlinuz && test -s {BOOT}/{INITRAMFS}"
         ),
     );
 }
@@ -442,10 +450,16 @@ fn initramfs_is_marked(agent: &mut Agent) -> bool {
 /// Nothing of a rollback is left half-way: no second root, no second
 /// image, nothing mounted for it.
 fn assert_nothing_half_way(agent: &mut Agent) {
+    let running = ask(agent, "uname -r");
+    assert_nothing_half_way_on(agent, &running);
+}
+
+/// The same when the next start is of the kernel `release`.
+fn assert_nothing_half_way_on(agent: &mut Agent, release: &str) {
     let top = top_level(agent);
     assert!(top.iter().any(|name| name == "@"), "no @ among {top:?}");
     assert!(!top.iter().any(|name| name == "@.next"), "@.next is left");
-    assert_boot_settled(agent);
+    assert_boot_settled_on(agent, release);
     let mounted = ask(agent, "findmnt -rn -o TARGET | grep '^/run/rachi'; true");
     assert!(mounted.is_empty(), "left mounted:\n{mounted}");
 }
@@ -603,14 +617,61 @@ fn install_other_kernel(agent: &mut Agent) {
     assert_eq!(code, Some(0), "the other kernel was not installed");
 }
 
-/// A rollback to a snapshot whose kernel is another one than the kernel on
-/// the boot partition. `VMTEST_OTHER_KERNEL` is a package `linux` of
-/// another version than the image's: a transaction installs it, the system
-/// restarts with it, and the transaction is taken back. Before the restart
-/// the rollback is refused: the kernel that runs is not the one that would
-/// start. After the rollback the machine starts the snapshot's kernel with
-/// its own modules; the modules that bridged one start are removed when the
-/// next transaction opens (doctor finds nothing to repair before that).
+/// What the root holds of a rollback's bridge once the new root runs its
+/// own kernel: the modules of the replaced kernel, told by doctor as
+/// `rollback.spare_modules` and removed by `doctor --fix`.
+fn assert_doctor_removes_the_bridge(agent: &mut Agent, own: &str, bridge: &str) {
+    let carried = kernels_with_modules(agent);
+    println!("modules after the rollback: {carried:?}");
+    assert!(carried.iter().any(|version| version == own), "{carried:?}");
+    assert!(
+        carried.iter().any(|version| version == bridge),
+        "{carried:?}"
+    );
+    let found = doctor_findings(agent, &[]);
+    assert!(
+        found.iter().any(|id| id == "rollback.spare_modules"),
+        "{found:?}"
+    );
+    let repaired = rachi(agent, &["doctor", "--fix", "--json"]);
+    assert_eq!(repaired.code, Some(0), "{repaired}");
+    println!("doctor --fix: {}", repaired.document());
+    assert_eq!(kernels_with_modules(agent), [own]);
+    let found = doctor_findings(agent, &[]);
+    assert!(
+        !found.iter().any(|id| id == "rollback.spare_modules"),
+        "{found:?}"
+    );
+}
+
+/// What a rollback depends on of the kernel that runs once its modules
+/// directory is gone from the root: printed for the log of the run.
+fn print_what_the_running_kernel_still_has(agent: &mut Agent) {
+    let facts = ask(
+        agent,
+        "echo \"runs $(uname -r), modules of: $(ls /usr/lib/modules | tr '\\n' ' ')\"; \
+         findmnt -rn -o TARGET,FSTYPE,OPTIONS /boot /efi 2>/dev/null; \
+         echo \"loaded: $(lsmod | grep -cv '^Module') modules, vfat: $(lsmod | grep -c '^vfat')\"; \
+         grep -c vfat /proc/filesystems; \
+         modprobe -n loop 2>&1 | head -n 1; true",
+    );
+    println!("== before the rollback\n{facts}");
+}
+
+/// A rollback across a change of the kernel. `VMTEST_OTHER_KERNEL` is a
+/// package `linux` of another version than the image's.
+///
+/// First the case a rollback is for: a transaction installs the other
+/// kernel and is taken back at once, with no restart between. The kernel
+/// that runs has no modules in the root any more and is not the one on
+/// the boot partition; the rollback works all the same, and the restart
+/// brings the snapshot's kernel with its own modules. The modules of the
+/// other kernel were carried over for one start; doctor names them and
+/// `doctor --fix` removes them.
+///
+/// Then the same with a restart between: the transaction is committed,
+/// the system restarts with the other kernel, and the transaction is
+/// taken back by its id.
 #[test]
 #[ignore = "needs a test image, QEMU, rachi and a second kernel package: VMTEST_OTHER_KERNEL"]
 fn tx_rollback_other_kernel() {
@@ -624,28 +685,53 @@ fn tx_rollback_other_kernel() {
     assert_eq!(kernels_with_modules(&mut agent), [first.as_str()]);
 
     ask(&mut agent, BEFORE);
-    let Opened { id, .. } = begin(&mut agent);
+    begin(&mut agent);
     ask(&mut agent, CHANGES);
     install_other_kernel(&mut agent);
     let installed = kernels_with_modules(&mut agent);
     println!("modules after the update: {installed:?}");
-    assert!(
-        !installed.contains(&first),
-        "the package manager kept {first}"
-    );
+    let [second] = installed.as_slice() else {
+        panic!("the package manager kept {first}: {installed:?}");
+    };
+    let second = second.clone();
+    assert_ne!(second, first);
+    print_what_the_running_kernel_still_has(&mut agent);
 
-    // The kernel that runs has no modules in the root any more and is not
-    // the one on the boot partition: a root rolled back to could not start.
     let reply = rachi(&mut agent, &["tx", "rollback", "--json"]);
     println!("{reply}");
-    let refused = reply.refused(1);
-    assert_eq!(refused["id"], "rollback.refused", "{refused}");
-    assert_eq!(refused["details"]["reason"], "kernel_updated", "{refused}");
-    rachi(&mut agent, &["tx", "commit", "--json"]).data();
+    let taken = reply.data();
+    assert_eq!(taken["outcome"], "needs_reboot", "{taken}");
+    if on_bios() {
+        assert_eq!(pair_side_files(&mut agent), Vec::<String>::new());
+        ask(&mut agent, &format!("cd {BOOT} && cmp {MENU} {SPARE_MENU}"));
+    }
 
     power_off(&mut scenario, agent);
     let mut agent = ready(&mut scenario);
-    let second = ask(&mut agent, "uname -r");
+    assert_eq!(
+        ask(&mut agent, "uname -r"),
+        first,
+        "not the snapshot's kernel"
+    );
+    assert_eq!(running_root(&mut agent), "/@");
+    assert_old_content(&mut agent);
+    assert_nothing_half_way(&mut agent);
+    assert_boot_settled(&mut agent);
+    ask(
+        &mut agent,
+        "modprobe -v zram && lsmod | grep -q '^zram' && modprobe -r zram",
+    );
+    assert_no_failed_units(&mut agent);
+    assert_doctor_removes_the_bridge(&mut agent, &first, &second);
+
+    // With a restart between the update and the rollback.
+    let Opened { id, .. } = begin(&mut agent);
+    ask(&mut agent, CHANGES);
+    install_other_kernel(&mut agent);
+    rachi(&mut agent, &["tx", "commit", "--json"]).data();
+    power_off(&mut scenario, agent);
+    let mut agent = ready(&mut scenario);
+    assert_eq!(ask(&mut agent, "uname -r"), second);
     println!("the system started {second} after {first}");
     assert_eq!(kernels_with_modules(&mut agent), [second.as_str()]);
     assert_boot_settled(&mut agent);
@@ -670,22 +756,16 @@ fn tx_rollback_other_kernel() {
     assert_nothing_half_way(&mut agent);
     // The modules of the kernel that runs are the root's own, and the boot
     // partition is mounted with one of them.
+    let mounted = if on_bios() { BOOT } else { "/efi" };
     ask(
         &mut agent,
-        &format!("findmnt -n {BOOT} && modprobe -v zram && lsmod | grep -q '^zram'"),
+        &format!("findmnt -n {mounted} && modprobe -v zram && lsmod | grep -q '^zram'"),
     );
     assert_no_failed_units(&mut agent);
     let carried = kernels_with_modules(&mut agent);
-    println!("modules after the rollback: {carried:?}");
+    println!("modules after the second rollback: {carried:?}");
     assert!(carried.contains(&first) && carried.contains(&second));
-    doctor_findings(&mut agent, &[]);
-    let repaired = rachi(&mut agent, &["doctor", "--fix", "--json"]);
-    assert!(matches!(repaired.code, Some(0 | 4)), "{repaired}");
-    println!("doctor --fix: {}", repaired.document());
-    println!(
-        "modules after doctor --fix: {:?}",
-        kernels_with_modules(&mut agent)
-    );
+    // The next transaction removes the bridge as well.
     assert_commit_leaves_a_pair(&mut agent);
     assert_eq!(
         kernels_with_modules(&mut agent),
@@ -744,6 +824,11 @@ enum CutPoint {
     SideWritten,
     /// The copy and the root have changed names: the point of no return.
     Exchanged,
+    /// The same point, with a kernel the transaction installed and no
+    /// restart since: the kernel on the boot partition is not the one that
+    /// runs, and it is the one the new root is started with after the cut.
+    /// Only with `VMTEST_OTHER_KERNEL`.
+    ExchangedKernelNotStarted,
     /// The new image has the name the firmware starts; the replaced root
     /// has not got its backup name yet.
     ImageRenamed,
@@ -823,7 +908,7 @@ const SEEN_IMAGE_RENAMED: &str = r#"set -- /efi/EFI/Linux/*.rollback-*
 impl CutPoint {
     /// The points a rollback passes on the firmware of this run.
     fn all() -> &'static [CutPoint] {
-        const WITH_A_PAIR: [CutPoint; 7] = [
+        const WITH_A_PAIR: [CutPoint; 8] = [
             CutPoint::CopyMade,
             CutPoint::ImageBuilt,
             CutPoint::SideWritten,
@@ -831,18 +916,21 @@ impl CutPoint {
             CutPoint::MenuRenamed,
             CutPoint::Finished,
             CutPoint::KernelCopied,
+            CutPoint::ExchangedKernelNotStarted,
         ];
-        if on_bios() && env::var_os("VMTEST_OTHER_KERNEL").is_some() {
-            &WITH_A_PAIR
-        } else if on_bios() {
-            &WITH_A_PAIR[..6]
-        } else {
-            &[
-                CutPoint::CopyMade,
-                CutPoint::ImageBuilt,
-                CutPoint::Exchanged,
-                CutPoint::ImageRenamed,
-            ]
+        const WITH_AN_IMAGE: [CutPoint; 5] = [
+            CutPoint::CopyMade,
+            CutPoint::ImageBuilt,
+            CutPoint::Exchanged,
+            CutPoint::ImageRenamed,
+            CutPoint::ExchangedKernelNotStarted,
+        ];
+        let other_kernel = env::var_os("VMTEST_OTHER_KERNEL").is_some();
+        match (on_bios(), other_kernel) {
+            (true, true) => &WITH_A_PAIR,
+            (true, false) => &WITH_A_PAIR[..6],
+            (false, true) => &WITH_AN_IMAGE,
+            (false, false) => &WITH_AN_IMAGE[..4],
         }
     }
 
@@ -856,7 +944,9 @@ impl CutPoint {
         match self {
             CutPoint::CopyMade => ("bin/btrfs", stand_in("btrfs", "\"subvolume snapshot \"*")),
             CutPoint::ImageBuilt => ("bin/chroot", stand_in("chroot", "*\" mkinitcpio \"*")),
-            CutPoint::Exchanged => ("watch", WATCHER.replace("@seen@", SEEN_EXCHANGED)),
+            CutPoint::Exchanged | CutPoint::ExchangedKernelNotStarted => {
+                ("watch", WATCHER.replace("@seen@", SEEN_EXCHANGED))
+            }
             CutPoint::ImageRenamed => ("watch", WATCHER.replace("@seen@", SEEN_IMAGE_RENAMED)),
             CutPoint::SideWritten => {
                 let seen = format!("set -- {BOOT}/{MENU}{SIDE}*\n    [[ -e $1 ]]");
@@ -897,7 +987,7 @@ impl CutPoint {
         match self {
             CutPoint::CopyMade => "menus:same",
             CutPoint::ImageBuilt => "side:initramfs-linux.img menus:same",
-            CutPoint::SideWritten | CutPoint::Exchanged => {
+            CutPoint::SideWritten | CutPoint::Exchanged | CutPoint::ExchangedKernelNotStarted => {
                 "side:limine/limine.conf side:vmlinuz-linux side:initramfs-linux.img menus:same"
             }
             CutPoint::MenuRenamed | CutPoint::KernelCopied => {
@@ -916,9 +1006,10 @@ impl CutPoint {
             CutPoint::CopyMade => ("/@", true, false),
             CutPoint::ImageBuilt => ("/@", true, true),
             CutPoint::SideWritten => ("/@", true, true),
-            CutPoint::Exchanged | CutPoint::MenuRenamed | CutPoint::KernelCopied => {
-                ("/@.next", true, true)
-            }
+            CutPoint::Exchanged
+            | CutPoint::ExchangedKernelNotStarted
+            | CutPoint::MenuRenamed
+            | CutPoint::KernelCopied => ("/@.next", true, true),
             CutPoint::ImageRenamed | CutPoint::Finished => ("/@.next", true, false),
         }
     }
@@ -989,9 +1080,16 @@ fn cut_power_at(scenario: &mut Scenario, point: CutPoint) {
         power_off(scenario, agent);
         agent = ready(scenario);
         roll_back_up_to(&mut agent, point, Some(&id));
+    } else if point == CutPoint::ExchangedKernelNotStarted {
+        install_other_kernel(&mut agent);
+        roll_back_up_to(&mut agent, point, None);
     } else {
         roll_back_up_to(&mut agent, point, None);
     }
+    let (ran, on_partition) = (
+        ask(&mut agent, "uname -r"),
+        kernels_with_modules(&mut agent),
+    );
     if point.stopped_by_signal() {
         // The signal may have stopped `rachi` before its own sync of the
         // step: then a cut would find the disk one step back, by chance.
@@ -1045,6 +1143,19 @@ fn cut_power_at(scenario: &mut Scenario, point: CutPoint) {
         "/@",
         "the system did not start from @"
     );
+    if point == CutPoint::ExchangedKernelNotStarted {
+        // The boot loader was not switched: the new root is started with
+        // the kernel the transaction installed, and finds its modules.
+        let started = ask(&mut agent, "uname -r");
+        println!("{point:?}: {ran} ran, the cut started {started}");
+        assert_ne!(started, ran, "the kernel on the partition was not started");
+        assert_eq!(on_partition, [started.as_str()]);
+        ask(
+            &mut agent,
+            "test -d /usr/lib/modules/$(uname -r) && modprobe -v zram \
+             && lsmod | grep -q '^zram' && modprobe -r zram",
+        );
+    }
     assert_no_failed_units(&mut agent);
     let interrupted = ["rollback.interrupted", "tx.open_stale"];
     let found = doctor_findings(&mut agent, &interrupted);
@@ -1052,7 +1163,12 @@ fn cut_power_at(scenario: &mut Scenario, point: CutPoint) {
     let repaired = rachi(&mut agent, &["doctor", "--fix", "--json"]);
     assert!(matches!(repaired.code, Some(0 | 4)), "{repaired}");
     println!("{point:?}: doctor --fix: {}", repaired.document());
-    assert_nothing_half_way(&mut agent);
+    if point == CutPoint::ExchangedKernelNotStarted {
+        // Settled, and the snapshot's kernel waits for the next start.
+        assert_nothing_half_way_on(&mut agent, &ran);
+    } else {
+        assert_nothing_half_way(&mut agent);
+    }
     println!(
         "{point:?}: top level after the repair {:?}",
         top_level(&mut agent)
@@ -1067,6 +1183,16 @@ fn cut_power_at(scenario: &mut Scenario, point: CutPoint) {
         assert_backup_holds_the_changes(&mut agent, &kept[0]);
         assert_eq!(transaction_state(&mut agent, &id), "rolled_back");
         assert_commit_leaves_a_pair(&mut agent);
+        if point == CutPoint::ExchangedKernelNotStarted {
+            // The restart after the repair brings the snapshot's kernel;
+            // the bridge is spare from then on.
+            power_off(scenario, agent);
+            agent = ready(scenario);
+            assert_eq!(ask(&mut agent, "uname -r"), ran);
+            assert_boot_settled(&mut agent);
+            assert_no_failed_units(&mut agent);
+            assert_doctor_removes_the_bridge(&mut agent, &ran, &on_partition[0]);
+        }
     } else {
         // Wholly the old root: the transaction is still open, with its
         // changes, and taking it back again works as the first time would.

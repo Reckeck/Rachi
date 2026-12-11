@@ -8,7 +8,7 @@ platform crate: system paths and tool names may appear here.
 
 | Part | For |
 |---|---|
-| `SnapshotFs` | the trait: `module` (`fs.<id>`), `caps`, `configs`, `create`, `list`, `diff`, `delete`, `mount_ro`, `rollback`, `restore_files`, `usage`, `descent`, `settle`, `unsettled` (whether an interrupted rollback waits for `settle`; reads only, `false` unless an implementation says otherwise), `litter` and `sweep` (files a rollback left that no rollback owns: named, reading only, and removed; empty unless an implementation says otherwise) |
+| `SnapshotFs` | the trait: `module` (`fs.<id>`), `caps`, `configs`, `create`, `list`, `diff`, `delete`, `mount_ro`, `rollback`, `restore_files`, `usage`, `descent`, `settle`, `unsettled` (whether an interrupted rollback waits for `settle`; reads only, `false` unless an implementation says otherwise), `litter` and `sweep` (files a rollback left that no rollback owns: named, reading only, and removed; empty unless an implementation says otherwise), `spare_modules` (a directory of kernel modules a rollback carried over that nothing needs any more; reads only, `settle` removes it; `None` unless an implementation says otherwise) |
 | the lock | `rollback` and `settle` are called by `rachi-tx` while it holds the lock of the system (`SystemPaths::lock_file`); an implementation takes no lock of its own, a second one on the same file would be refused |
 | `ConfigId`, `SnapshotId` | what is snapshotted together (`root`, `home`) and one snapshot of it; an id is `<config>/<key>` in text and its key means something to the implementation only |
 | `SnapKind`, `Snapshot`, `Meta` | single, pre or post; a listed snapshot with the other half of its pair; the text pairs kept with it (keys and values without `,` and `=`, so any implementation can store them) |
@@ -100,7 +100,7 @@ rollback (the time in hexadecimal). The caller holds the lock; none is taken her
 | 2 | `btrfs subvolume snapshot /.snapshots/N/snapshot T/@.next` | a copy without a record | renames it to `@backup-unknown-<time>`; never deletes it |
 | 3 | write `var/lib/rachi/rollback.json` into the copy; remove the open transaction's file from it | a copy with its record | deletes the copy (`btrfs subvolume delete --recursive`) |
 | 4 | bind the copy to `/run/rachi/next-root` with `/proc`, `/sys` (ro), `/dev`, `/tmp`, the boot partition; `chroot … mkinitcpio -k <kernel of the preset> -U <image>.rollback-X`; unmount; with Secure Boot make sure the image is signed; flush the image | the copy and a side image | removes the image, then the copy |
-| 5 | copy the running kernel's modules into the copy if it lacks them (`cp -a --reflink=always`); flush | the same | the same |
+| 5 | copy the modules of the kernel that lies on the boot partition from the root being left into the copy if it lacks them (`cp -a --reflink=always`); flush | the same | the same |
 | 6 | **exchange `T/@` and `T/@.next`**, then flush (two calls) | before the flush: as after 5. After it: the snapshot is the root, started by the old image | completes: steps 7 and 8 |
 | 7 | rename the side image to the image the boot loader starts, then flush (two calls) | new root, new image, the old root still named `@.next` | step 8 |
 | 8 | rename `T/@.next` to `T/@backup-<UTC>-X`, flush | everything in place | — |
@@ -109,7 +109,7 @@ rollback (the time in hexadecimal). The caller holds the lock; none is taken her
 A failure before the exchange undoes what was done (mounts, side image, copy) and returns the
 error; the running system is as before. A failure after it returns `rollback.interrupted` and the
 next `settle` completes the rollback. `rollback.refused` (detail `reason`: `snapshot_boot`,
-`reboot_pending`, `kernel_updated`, `image_unknown`, `loader_config`, `boot_space`,
+`reboot_pending`, `kernel_unreadable`, `modules_missing`, `image_unknown`, `loader_config`, `boot_space`,
 `secure_boot`, `measurement_keys`) means a check of step 0 did not hold and nothing was changed.
 
 The table is the order on a system that starts a unified kernel image. The kernel preset of
@@ -119,11 +119,21 @@ which boot switch does steps 4 and 7 (see "The boot switch") and which checks of
 | Check of step 0 | Unified image (UEFI) | Kernel and initramfs (BIOS) |
 |---|---|---|
 | `image_unknown` | the preset builds neither kind; the snapshot's preset builds another image; the image is not there or not on a partition of its own | the same for the pair, and: the preset builds its initramfs elsewhere than `/boot/initramfs-linux.img`; the snapshot does not hold exactly one kernel of the package `linux` (a directory `usr/lib/modules/<version>` with `vmlinuz` and `pkgbase` = `linux`; the directory an earlier rollback carried over, named in the snapshot's own record, does not count) |
-| `kernel_updated` | the root has no `usr/lib/modules/<uname -r>`: the kernel package was updated and the system not restarted, so the image on the partition is of another kernel than the modules a rollback would carry over. Not told, and not refused: an image rebuilt for another kernel while the modules of the running one are still in the root | the same, and: `usr/lib/modules/<uname -r>/vmlinuz` is another file than `vmlinuz-linux` on the partition. Not told, and not refused: the modules are there without their `vmlinuz` |
+| `kernel_unreadable` | the release of the kernel in the image the firmware starts cannot be read: neither its `.uname` section nor the header of the kernel in its `.linux` section gives one (`btrfs::boot::image_kernel_version`) | the header of `vmlinuz-linux` on the partition gives none (`btrfs::boot::kernel_version`: the mark `HdrS` and the field `kernel_version` of the x86 boot protocol) |
+| `modules_missing` | neither the snapshot nor the running root holds `usr/lib/modules/<that release>` | the same |
 | `loader_config` | — | the main `limine.conf` is not exactly what this system writes, or names another pair (`PairSwitch::config_refusal`) |
 | `boot_space` | free room below 5/4 of the present image | free room below `btrfs::boot::pair_room`: the kernel of the snapshot + 5/4 of the present initramfs + the configuration (the side files), plus the largest of the three once more (the temporary copy `finish` writes before each rename), plus 1 MiB for rounding |
 | `secure_boot` | with the capability `boot.secureboot` of the layout | never: the layout has no such capability, keys in the root decide nothing |
 | `measurement_keys` | with the capability `boot.tpm` | never |
+
+Step 5 bridges one start. A power cut between the exchange (6) and the switch of the boot
+loader (7) starts the new root with the kernel that lies on the boot partition at that moment.
+That is not always the kernel that runs: after an update of the kernel package and before a
+restart, which is when a rollback is wanted most, the partition holds the new kernel and the
+root holds only its modules. So the release is read from the file on the partition, never
+taken from `uname -r`, and its modules are copied from the root being left unless the snapshot
+has them itself. The rollback needs nothing of the running kernel's modules directory: the
+image builder runs in the copy with the copy's kernel and modules.
 
 On a pair system step 4 is `PairSwitch::prepare` (the image builder gets the version of the
 snapshot's kernel and `-g`), step 7 is `commit` followed by `finish`, and the record carries
@@ -144,7 +154,10 @@ root. Anything else is never deleted: it is renamed to `@backup-unknown-<time>`,
 the running root, left alone with `rollback.interrupted`. With nothing half done, `settle` removes
 the modules directory a rollback copied — exactly the directory the record of the running root
 names, and only when it is one directory under `usr/lib/modules` and not that of the running
-kernel — and clears the field.
+kernel — and clears the field. `spare_modules` names that directory, reading only, from the
+moment `settle` would remove it: the new root has started (no restart is waited for), another
+kernel than theirs runs, no rollback is half done; `rachi-doctor` reports it as
+`rollback.spare_modules`.
 
 `unsettled` answers whether `settle` has something to do, reading only (`findmnt`, `btrfs
 subvolume list`). Without root the subvolumes cannot be listed, so only a running root that
@@ -221,11 +234,13 @@ before every changing call of the whole order with the completion or the discard
 failures in a row while completing and while discarding, a lost main configuration. After
 every failure the configuration the boot loader would read (the main one, the spare one when
 the main one is gone) names two files that exist and, where it gives checksums, have them. The
-whole rollback was run on the model too (`tests/rollback_bios.rs`). The model makes every call
-whole or not at all; never run for real: the order as a whole on a machine, a write torn
-inside one call on FAT, a boot loader that reads a main configuration that is damaged rather
-than gone, `b2sum` against the checksum Limine computes, the image builder with `-g` inside
-the copy, `pkgbase` as the mark of the snapshot's kernel. Known gap: a main configuration
+whole rollback was run on the model too (`tests/rollback_bios.rs`) and in a VM with SeaBIOS: the
+order with a power cut at eight points, the image builder with `-g` inside the copy, `pkgbase` as
+the mark of the snapshot's kernel, `b2sum` against the checksum Limine computes. Limine stops on a
+file with a wrong checksum and tries no other entry. The model makes every call whole or not at
+all; never run for real: a write torn inside one call on FAT, the spare configuration after the
+main one was lost, a boot loader that reads a main configuration that is damaged rather than
+gone. Known gap: a main configuration
 lost a second time, inside `finish` between the two copies, leaves the spare configuration
 naming a new kernel with the old initramfs.
 
@@ -291,9 +306,10 @@ unsigned file); it shows whose signature is there, not that the firmware accepts
 The tests here run on `btrfs::model::Machine`. `scripts/vmtest-core.sh` runs the same code on an
 installed system in a VM: a rollback of an open and of a closed transaction with a restart after
 each, the contract, a power cut after the copy, after the image, after the exchange and after
-the renaming of the image, a rollback under a firmware that enforces Secure Boot, and the
-refusal of a snapshot without the machine's keys. Never run for real: a pair of kernel versions
-(`modules_copy` was always `null`), an image builder that outlives its `rachi`, hibernation
+the renaming of the image, a rollback right after a kernel update without a restart and one
+after it (`tx_rollback_other_kernel`, a second kernel package), a cut after the exchange in
+that state, a rollback under a firmware that enforces Secure Boot, and the
+refusal of a snapshot without the machine's keys. Never run for real: an image builder that outlives its `rachi`, hibernation
 after a rollback, a torn write on the boot partition, a power cut of real hardware.
 
 ## The model and the contract on btrfs
@@ -315,8 +331,12 @@ root rolled back before, with another kernel version, with Secure Boot; one fail
 time; the Secure Boot refusals; the modules copy and its removal.
 
 `tests/boot_uki.rs`, `tests/boot_pair.rs`: the two switches (see "The boot switch").
-`tests/rollback_kernel_updated.rs`: the refusal `kernel_updated` on both layouts, and the case
-that cannot be told.
+`tests/rollback_kernel_not_started.rs`: a kernel updated and not started yet, on both layouts:
+the rollback works, the modules carried over are those of the kernel on the partition, a cut
+right after the exchange starts the new root with that kernel, `spare_modules` names the
+directory only once the new root runs another kernel; the refusals `kernel_unreadable` and
+`modules_missing`. The cut before every changing call in that state is in `tests/rollback.rs`
+and `tests/rollback_bios.rs`.
 
 `tests/rollback_bios.rs`: the rollback on the BIOS machine of the model. The transcript of a
 clean rollback; a power cut before every changing call, then restart, `settle`, a repeated

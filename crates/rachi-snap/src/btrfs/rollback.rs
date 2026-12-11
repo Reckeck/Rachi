@@ -13,7 +13,10 @@ use rachi_host::{Host, Output};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::boot::{BootSwitch, Build, PairSwitch, SwitchState, UkiSwitch, pair_room};
+use super::boot::{
+    BootSwitch, Build, PairSwitch, SwitchState, UkiSwitch, image_kernel_version, kernel_version,
+    pair_room,
+};
 use super::snapper::number_of;
 use super::{Btrfs, NEXT_SUBVOLUME, ROOT_SUBVOLUME, internal, signature};
 use crate::lineage::{self, History, Step};
@@ -32,7 +35,7 @@ pub mod errors {
         summary: "The root cannot be rolled back to this snapshot now; nothing was changed",
         details: &[DetailField::required(
             "reason",
-            "snapshot_boot, reboot_pending, kernel_updated, image_unknown, loader_config, boot_space, secure_boot or measurement_keys",
+            "snapshot_boot, reboot_pending, kernel_unreadable, modules_missing, image_unknown, loader_config, boot_space, secure_boot or measurement_keys",
         )],
     };
 
@@ -264,7 +267,9 @@ struct Plan {
     build_kernel: String,
     boot_mount: PathBuf,
     boot_inside: String,
-    running_kernel: String,
+    /// The modules, relative to a root, of the kernel that lies on the boot
+    /// partition now, when the snapshot has none of its own for it.
+    bridge_modules: Option<String>,
     certificate: Option<Vec<u8>>,
     previous: Option<String>,
     newest_snapshot: u64,
@@ -549,17 +554,7 @@ impl<H: Host> Btrfs<H> {
             })?);
         }
 
-        let running_kernel = self.ask_host(&["uname", "-r"])?.trim().to_owned();
-        if self.kernel_updated(&running_kernel, &present)? {
-            return Err(refused(
-                "kernel_updated",
-                format!(
-                    "the kernel was updated since the system started: the kernel {running_kernel} \
-                     runs and is not the one the next start uses; restart the system first, then \
-                     roll back"
-                ),
-            ));
-        }
+        let bridge_modules = self.bridge_modules(&source, &started[0], &present)?;
 
         let image = self.in_root(&started[0]);
         let image_text = image.to_string_lossy().into_owned();
@@ -652,7 +647,7 @@ impl<H: Host> Btrfs<H> {
             image_inside: started[0].clone(),
             build_kernel,
             boot_mount,
-            running_kernel,
+            bridge_modules,
             certificate,
             previous,
             newest_snapshot,
@@ -737,25 +732,52 @@ impl<H: Host> Btrfs<H> {
         }
     }
 
-    /// Whether the kernel that runs is certainly not the one the boot
-    /// partition holds, as after an update of the kernel package that no
-    /// restart followed. The modules a rollback carries over are those of
-    /// the running kernel, so the root rolled back to could not be started
-    /// by the kernel on the partition. Told by reading only: the modules of
-    /// the running kernel are gone from the root, or, where the kernel is a
-    /// file of its own (`present` is the kernel and the initramfs), the
-    /// kernel kept with those modules is another file than the one on the
-    /// partition. Where neither can be read the answer is no.
-    fn kernel_updated(&self, running_kernel: &str, present: &[Vec<u8>]) -> Result<bool> {
-        let own = self.in_root(MODULES).join(running_kernel);
-        if !self.exists(&own)? {
-            return Ok(true);
-        }
-        let [on_partition, _] = present else {
-            return Ok(false);
+    /// The modules that must be carried into the copy of the snapshot. A
+    /// power cut between the exchange of the roots and the switch of the
+    /// boot loader starts the new root with the kernel that lies on the
+    /// boot partition now, whichever kernel runs: after an update of the
+    /// kernel package that no restart followed they are not the same. Its
+    /// release is read from the file itself (`present` is the unified
+    /// image, or the kernel and the initramfs). `None` when the snapshot
+    /// holds the modules of that kernel itself; otherwise they come from
+    /// the root that is being left, and without them the rollback is
+    /// refused.
+    fn bridge_modules(
+        &self,
+        source: &Path,
+        started: &str,
+        present: &[Vec<u8>],
+    ) -> Result<Option<String>> {
+        let version = match present {
+            [kernel, _] => kernel_version(kernel),
+            [image] => image_kernel_version(image),
+            _ => None,
         };
-        let kept = self.read(&own.join(KERNEL_IN_MODULES))?;
-        Ok(kept.is_some_and(|kept| kept != *on_partition))
+        let modules = version.map(|version| format!("{MODULES}/{version}"));
+        let Some(modules) = modules.filter(|modules| modules_version(modules).is_some()) else {
+            return Err(refused(
+                "kernel_unreadable",
+                format!(
+                    "the version of the kernel in {started} cannot be read: it is not known \
+                     which modules the snapshot would need if it were started with that kernel"
+                ),
+            ));
+        };
+        if self.exists(&source.join(&modules))? {
+            return Ok(None);
+        }
+        if self.exists(&self.in_root(&modules))? {
+            return Ok(Some(modules));
+        }
+        Err(refused(
+            "modules_missing",
+            format!(
+                "neither the snapshot nor the running system holds /{modules}, the modules of \
+                 the kernel in {started}: started with that kernel after an interruption, the \
+                 snapshot could not load a module; reinstall the kernel package or restore the \
+                 directory, then roll back"
+            ),
+        ))
     }
 
     /// The version of the kernel a snapshot would be started with where
@@ -808,12 +830,11 @@ impl<H: Host> Btrfs<H> {
         self.run(&["btrfs", "subvolume", "snapshot", &source_text, &next_text])?;
         progress.copy_made = true;
 
-        let modules = format!("{MODULES}/{}", plan.running_kernel);
-        let running_modules = top.join(&plan.running).join(&modules);
-        let copy_modules = modules_version(&modules).is_some()
-            && !self.exists(&next.join(&modules))?
-            && self.exists(&running_modules)?;
-        let record = self.new_record(plan, copy_modules.then(|| modules.clone()))?;
+        let carried = match &plan.bridge_modules {
+            Some(modules) if !self.exists(&next.join(modules))? => Some(modules.clone()),
+            _ => None,
+        };
+        let record = self.new_record(plan, carried.clone())?;
         self.write_record(&next, &record)?;
         let open_transaction = next.join(self.below_root(&self.paths.tx_state_file()));
         if self.exists(&open_transaction)? {
@@ -830,10 +851,11 @@ impl<H: Host> Btrfs<H> {
             boot_inside: plan.boot_inside.clone(),
             kernel: plan.build_kernel.clone(),
         })?;
-        if copy_modules {
+        if let Some(modules) = &carried {
+            let (from, to) = (top.join(&plan.running).join(modules), next.join(modules));
             let (from, to) = (
-                running_modules.to_string_lossy().into_owned(),
-                next.join(&modules).to_string_lossy().into_owned(),
+                from.to_string_lossy().into_owned(),
+                to.to_string_lossy().into_owned(),
             );
             self.run(&["cp", "-a", "--reflink=always", &from, &to])?;
         }
@@ -1024,34 +1046,58 @@ impl<H: Host> Btrfs<H> {
 
     /// With no rollback half done: asks for the restart a finished rollback
     /// still waits for, and removes the modules a rollback carried over once
-    /// their kernel no longer runs.
+    /// the new root has started with another kernel than theirs.
     fn tidy(&self, running: &RunningRoot) -> Result<()> {
         let flagged = self.exists(&self.paths.reboot_flag())?;
         if running.subvolume.starts_with(BACKUP_PREFIX) && !flagged {
             return self.flag_reboot(None);
         }
-        if flagged || running.subvolume != ROOT_SUBVOLUME {
-            return Ok(());
-        }
-        let Some(mut record) = self.last_rollback()? else {
+        let Some((mut record, directory)) = self.carried_over(running)? else {
             return Ok(());
         };
-        let Some(recorded) = record.modules_copy.clone() else {
-            return Ok(());
-        };
-        let Some(version) = modules_version(&recorded) else {
-            return Ok(());
-        };
-        if version == self.ask_host(&["uname", "-r"])?.trim() {
-            return Ok(());
-        }
-        let directory = self.in_root(&recorded);
         if self.exists(&directory)? {
             let directory = directory.to_string_lossy().into_owned();
             self.run(&["rm", "-rf", "--one-file-system", &directory])?;
         }
         record.modules_copy = None;
         self.write_record(self.paths.root(), &record)
+    }
+
+    /// The modules the rollback that made the running root carried over,
+    /// with its record, once they have bridged what they were for: the new
+    /// root has been started (no restart is waited for) and another kernel
+    /// than theirs runs. Only reads.
+    fn carried_over(&self, running: &RunningRoot) -> Result<Option<(RollbackRecord, PathBuf)>> {
+        if running.subvolume != ROOT_SUBVOLUME || self.exists(&self.paths.reboot_flag())? {
+            return Ok(None);
+        }
+        let Some(record) = self.last_rollback()? else {
+            return Ok(None);
+        };
+        let Some(recorded) = record.modules_copy.clone() else {
+            return Ok(None);
+        };
+        let Some(version) = modules_version(&recorded) else {
+            return Ok(None);
+        };
+        if version == self.ask_host(&["uname", "-r"])?.trim() {
+            return Ok(None);
+        }
+        let directory = self.in_root(&recorded);
+        Ok(Some((record, directory)))
+    }
+
+    /// The directory `settle` would remove now as modules that were carried
+    /// over and are no longer needed; none while a rollback is half done.
+    pub(super) fn spare_bridge(&self) -> Result<Option<PathBuf>> {
+        let running = self.running_root()?;
+        if running.file_system != "btrfs" || self.rollback_unsettled()? {
+            return Ok(None);
+        }
+        let Some((_, directory)) = self.carried_over(&running)? else {
+            return Ok(None);
+        };
+        Ok(self.exists(&directory)?.then_some(directory))
     }
 
     /// Whether `settle` has something to complete or discard. Only reads.

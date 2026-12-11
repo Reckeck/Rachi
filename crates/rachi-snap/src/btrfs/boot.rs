@@ -35,6 +35,19 @@ const SECTION_SIZE_AT: usize = 8;
 const SECTION_STORED_SIZE_AT: usize = 16;
 const SECTION_CONTENT_AT: usize = 20;
 const COMMAND_LINE_SECTION: &[u8] = b".cmdline";
+const KERNEL_VERSION_SECTION: &[u8] = b".uname";
+const KERNEL_SECTION: &[u8] = b".linux";
+
+/// The header of an x86 kernel file, boot protocol 2.00 and later
+/// (`Documentation/arch/x86/boot.rst` of the kernel): the mark `HdrS`, and
+/// the field `kernel_version`, which points, less 0x200, at a text that
+/// ends with a zero byte and begins with the release of the kernel.
+const SETUP_MARK_AT: usize = 0x202;
+const SETUP_MARK: &[u8] = b"HdrS";
+const VERSION_POINTER_AT: usize = 0x20e;
+const VERSION_POINTER_BASE: usize = 0x200;
+/// More than any release is long; a text without an end is not read on.
+const VERSION_TEXT_LIMIT: usize = 256;
 
 fn section<'program>(program: &'program [u8], name: &[u8]) -> Option<&'program [u8]> {
     let header = signature::number_at::<4>(program, PROGRAM_HEADER_POINTER)?;
@@ -69,6 +82,58 @@ pub fn embedded_command_line(image: &[u8]) -> Option<String> {
     let content = section(image, COMMAND_LINE_SECTION)?;
     let text = String::from_utf8_lossy(content);
     Some(text.trim_matches(['\0', '\n', ' ']).to_owned())
+}
+
+/// The release of a kernel file, as `uname -r` prints it once that kernel
+/// runs: read from the header of the file. `None` for a file that is no
+/// x86 kernel or names no version.
+pub fn kernel_version(kernel: &[u8]) -> Option<String> {
+    let mark = SETUP_MARK_AT..SETUP_MARK_AT + SETUP_MARK.len();
+    if kernel.get(mark)? != SETUP_MARK {
+        return None;
+    }
+    let pointer = signature::number_at::<2>(kernel, VERSION_POINTER_AT)?;
+    if pointer == 0 {
+        return None;
+    }
+    let text = kernel.get(pointer.checked_add(VERSION_POINTER_BASE)?..)?;
+    let text = &text[..text.len().min(VERSION_TEXT_LIMIT)];
+    let end = text.iter().position(|byte| *byte == 0)?;
+    release(&text[..end])
+}
+
+/// The release of the kernel a unified kernel image carries: its `.uname`
+/// section, or where the image has none, the header of the kernel in its
+/// `.linux` section. `None` for a file that is not such an image.
+pub fn image_kernel_version(image: &[u8]) -> Option<String> {
+    let named = section(image, KERNEL_VERSION_SECTION).and_then(release);
+    named.or_else(|| kernel_version(section(image, KERNEL_SECTION)?))
+}
+
+/// The first word of `text` when it can be the name of one directory of
+/// modules.
+fn release(text: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(text).ok()?;
+    let word = text.trim_matches(['\0', '\n', ' ']).split(' ').next()?;
+    let plain = !word.is_empty()
+        && word != "."
+        && word != ".."
+        && word
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && byte != b'/');
+    plain.then(|| word.to_owned())
+}
+
+/// A kernel file just large enough to name its `version`, for the model of
+/// a machine in a test.
+pub fn kernel_naming(version: &str) -> Vec<u8> {
+    const TEXT_AT: usize = 0x210;
+    let mut kernel = vec![0_u8; TEXT_AT];
+    kernel[SETUP_MARK_AT..SETUP_MARK_AT + SETUP_MARK.len()].copy_from_slice(SETUP_MARK);
+    let pointer = (TEXT_AT - VERSION_POINTER_BASE) as u16;
+    kernel[VERSION_POINTER_AT..VERSION_POINTER_AT + 2].copy_from_slice(&pointer.to_le_bytes());
+    kernel.extend_from_slice(format!("{version} (model@machine) #1 SMP\0").as_bytes());
+    kernel
 }
 
 /// An image just large enough to carry `command_line`, for the model of a

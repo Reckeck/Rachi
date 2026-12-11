@@ -8,6 +8,7 @@ pub const SNAPSHOT_SPACE_LOW: &str = "snapshots.space_low";
 pub const ROLLBACK_INTERRUPTED: &str = "rollback.interrupted";
 pub const ROLLBACK_DONE: &str = "rollback.done";
 pub const ROLLBACK_STRAY_IMAGE: &str = "rollback.stray_image";
+pub const ROLLBACK_SPARE_MODULES: &str = "rollback.spare_modules";
 
 const WARNING_FROM_PERCENT: u128 = 90;
 const GIB: f64 = (1u64 << 30) as f64;
@@ -119,7 +120,10 @@ impl Check for StrayImage {
     }
 }
 
-/// A rollback of the root: one that was interrupted, and the last one done.
+/// A rollback of the root: one that was interrupted, the last one done, and
+/// the kernel modules it carried over once they are not needed any more.
+/// Both repairs are the one that settles a rollback: it removes those
+/// modules too.
 pub struct RootRollback;
 
 fn field(record: &Value, name: &str) -> Option<String> {
@@ -145,6 +149,22 @@ impl Check for RootRollback {
                     .to_owned(),
                 fix: Some(Fix {
                     hint: "Settle it: past its point of no return the rollback is completed, before it what it prepared is discarded; no subvolume with data is deleted"
+                        .to_owned(),
+                    command: Some("rachi doctor --fix".to_owned()),
+                    auto: true,
+                }),
+            });
+        }
+        if let Some(directory) = context.fs.spare_modules()? {
+            findings.push(Finding {
+                id: ROLLBACK_SPARE_MODULES,
+                severity: Severity::Info,
+                evidence: format!(
+                    "{} holds the modules of the kernel the root was rolled back from; they were kept for one start in case the rollback was interrupted, and the kernel that runs is another one",
+                    directory.display()
+                ),
+                fix: Some(Fix {
+                    hint: "Remove it: no kernel of this system loads these modules; the next transaction removes it as well"
                         .to_owned(),
                     command: Some("rachi doctor --fix".to_owned()),
                     auto: true,

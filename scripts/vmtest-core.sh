@@ -14,7 +14,8 @@
 #                           bios_loader_refuses_a_damaged_side_file on UEFI
 #   VMTEST_OTHER_KERNEL=<package>  a package `linux` of another version than
 #                           the image's, for tx_rollback_other_kernel and the
-#                           cut point KernelCopied; both are left out without
+#                           cut points KernelCopied and
+#                           ExchangedKernelNotStarted; left out without
 #   VMTEST_CUT_POINTS=A,B   tx_rollback_power_cut cuts only at these points
 #   VMTEST_INSTALLER=1      install with rachi-install built from the working
 #                           copy instead of the one in the image

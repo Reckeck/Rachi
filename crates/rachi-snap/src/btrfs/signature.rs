@@ -99,16 +99,42 @@ pub(super) fn signed_with(program: &[u8], certificate: &[u8]) -> bool {
     signature_table(program).is_some_and(|table| contains(table, certificate))
 }
 
+const MODEL_HEADER: usize = 0x40;
+const MODEL_BODY: usize = MODEL_HEADER + OPTIONAL_HEADER + WIDE_DIRECTORIES + 16 * ENTRY_BYTES;
+const SECTION_COUNT_AT: usize = 6;
+const OPTIONAL_HEADER_SIZE_AT: usize = 20;
+pub(super) const SECTION_ENTRY_BYTES: usize = 40;
+
+/// The entry of a section table for the section `name`, whose content is
+/// the `length` bytes that begin `offset` bytes into the payload of a
+/// [`program`]. A payload that begins with such an entry is a program with
+/// that one section.
+pub(super) fn section_entry(name: &[u8], offset: usize, length: usize) -> Vec<u8> {
+    let mut entry = vec![0_u8; SECTION_ENTRY_BYTES];
+    entry[..name.len()].copy_from_slice(name);
+    let length = (length as u32).to_le_bytes();
+    entry[8..12].copy_from_slice(&length);
+    entry[16..20].copy_from_slice(&length);
+    entry[20..24].copy_from_slice(&((MODEL_BODY + offset) as u32).to_le_bytes());
+    entry
+}
+
 /// An EFI program just large enough to be read back: `payload` as its body
 /// and one signature per certificate. For the model of a machine.
 pub(super) fn program(payload: &[u8], certificates: &[&[u8]]) -> Vec<u8> {
-    const HEADER: usize = 0x40;
+    const HEADER: usize = MODEL_HEADER;
     let directories = HEADER + OPTIONAL_HEADER + WIDE_DIRECTORIES;
     let body = directories + 16 * ENTRY_BYTES;
     let mut bytes = vec![0_u8; body];
     bytes[..2].copy_from_slice(b"MZ");
     bytes[HEADER_POINTER..HEADER_POINTER + 4].copy_from_slice(&(HEADER as u32).to_le_bytes());
     bytes[HEADER..HEADER + 4].copy_from_slice(b"PE\0\0");
+    let sections = u16::from(payload.len() >= SECTION_ENTRY_BYTES && payload[0] == b'.');
+    let count = HEADER + SECTION_COUNT_AT;
+    bytes[count..count + 2].copy_from_slice(&sections.to_le_bytes());
+    let table_after = HEADER + OPTIONAL_HEADER_SIZE_AT;
+    let optional_bytes = (body - HEADER - OPTIONAL_HEADER) as u16;
+    bytes[table_after..table_after + 2].copy_from_slice(&optional_bytes.to_le_bytes());
     let optional = HEADER + OPTIONAL_HEADER;
     bytes[optional..optional + 2].copy_from_slice(&(WIDE_PROGRAM as u16).to_le_bytes());
     bytes.extend_from_slice(payload);

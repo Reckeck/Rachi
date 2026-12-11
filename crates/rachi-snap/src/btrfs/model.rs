@@ -20,6 +20,7 @@ use rachi_host::{FakeHost, FakeTree, Output};
 use rachi_paths::SystemPaths;
 use serde::Serialize;
 
+use super::boot::{image_kernel_version, kernel_naming, kernel_version};
 use super::signature;
 use super::{Btrfs, ROOT_SUBVOLUME, RollbackRecord};
 use crate::types::Timestamp;
@@ -145,8 +146,18 @@ pub fn checksum(content: &[u8]) -> String {
     format!("{folded:016x}").repeat(CHECKSUM_DIGITS / 16)
 }
 
-fn pair_kernel(version: &str) -> String {
-    format!("kernel {version}")
+fn pair_kernel(version: &str) -> Vec<u8> {
+    kernel_naming(version)
+}
+
+/// A unified kernel image as the builder of the model makes it: the kernel
+/// `version` named in the section the real builder writes.
+fn unified_image(version: &str, command_line: &str, certificates: &[&[u8]]) -> Vec<u8> {
+    const BEFORE_VERSION: &str = "uki kernel=";
+    let named_at = signature::SECTION_ENTRY_BYTES + BEFORE_VERSION.len();
+    let mut body = signature::section_entry(b".uname", named_at, version.len());
+    body.extend_from_slice(format!("{BEFORE_VERSION}{version} cmdline={command_line}").as_bytes());
+    signature::program(&body, certificates)
 }
 
 fn pair_initramfs(version: &str) -> String {
@@ -180,9 +191,7 @@ fn done() -> Option<Output> {
 }
 
 fn kernel_of(image: &[u8]) -> Option<String> {
-    let body = String::from_utf8_lossy(signature::payload(image)?).into_owned();
-    let version = body.strip_prefix("uki kernel=")?.split(' ').next()?;
-    Some(version.to_owned())
+    image_kernel_version(image)
 }
 
 impl State {
@@ -546,12 +555,11 @@ impl State {
                 return refused(1, "==> ERROR: UKI generation failed: no such key");
             }
         }
-        let body = format!("uki kernel={version} cmdline={command_line}");
         let certificate = text(tree, &source.join(SIGNING_CERTIFICATE))
             .filter(|_| self.signing_hook)
             .and_then(|pem| signature::certificate_bytes(pem.as_bytes()));
         let certificates: Vec<&[u8]> = certificate.iter().map(Vec::as_slice).collect();
-        let built = signature::program(body.as_bytes(), &certificates);
+        let built = unified_image(&version, &command_line, &certificates);
         if built.len() as u64 > self.boot_free {
             return refused(1, "==> ERROR: No space left on device");
         }
@@ -739,19 +747,17 @@ impl State {
                 Some(expected) if *expected != checksum(content) => {
                     Err(format!("{} has another checksum than named", file.path))
                 }
-                _ => Ok(String::from_utf8_lossy(content).into_owned()),
+                _ => Ok(content.to_vec()),
             }
         };
         let (kernel, initramfs) = (content_of(kernel)?, content_of(initramfs)?);
-        let version = kernel
-            .strip_prefix("kernel ")
-            .ok_or("the kernel is damaged")?;
-        if initramfs != pair_initramfs(version) {
+        let version = kernel_version(&kernel).ok_or("the kernel is damaged")?;
+        if initramfs != pair_initramfs(&version).into_bytes() {
             return Err(format!(
                 "the initramfs was not built for the kernel {version}: the root is not found"
             ));
         }
-        Ok(version.to_owned())
+        Ok(version)
     }
 
     fn command(&mut self, tree: &mut FakeTree, argv: &[&str]) -> Option<Output> {
@@ -851,10 +857,9 @@ impl Machine {
                     tree.put_file(root.join("etc/kernel/cmdline"), COMMAND_LINE, 0o644);
                     tree.put_file(root.join("boot/vmlinuz-linux"), FIRST_KERNEL, 0o644);
                     put_modules(tree, &root, FIRST_KERNEL, false);
-                    let body = format!("uki kernel={FIRST_KERNEL} cmdline={COMMAND_LINE}");
                     tree.put_file(
                         root.join(boot).join(image),
-                        signature::program(body.as_bytes(), &[]),
+                        unified_image(FIRST_KERNEL, COMMAND_LINE, &[]),
                         0o700,
                     );
                 }
@@ -1055,11 +1060,10 @@ impl Machine {
                 BootImage::Uki(image) => {
                     put_modules(tree, &root, version, false);
                     tree.put_file(root.join("boot/vmlinuz-linux"), version, 0o644);
-                    let body = format!("uki kernel={version} cmdline={COMMAND_LINE}");
                     let certificates: Vec<&[u8]> = signed_with.iter().map(Vec::as_slice).collect();
                     tree.put_file(
                         on_boot.join(image),
-                        signature::program(body.as_bytes(), &certificates),
+                        unified_image(version, COMMAND_LINE, &certificates),
                         0o700,
                     );
                 }

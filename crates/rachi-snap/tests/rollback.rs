@@ -66,6 +66,17 @@ fn kernel_scenario() -> (Machine, SnapshotId) {
     (machine, id)
 }
 
+/// The kernel package was updated after the snapshot and the system was
+/// not restarted: the kernel that runs is the snapshot's, the image on
+/// the boot partition and the modules of the root are of the new one.
+fn updated_scenario() -> (Machine, SnapshotId) {
+    let (machine, id) = scenario();
+    machine.update_kernel("7.3.8-arch1-1");
+    assert_eq!(machine.running_kernel(), "7.3.7-arch1-1");
+    assert_eq!(machine.started_kernel().as_deref(), Ok("7.3.8-arch1-1"));
+    (machine, id)
+}
+
 fn secure_scenario() -> (Machine, SnapshotId) {
     let machine = Machine::installed();
     machine.set_up_secure_boot(KEY_ONE);
@@ -412,6 +423,11 @@ fn a_power_cut_at_any_changing_call_leaves_a_machine_that_starts_and_settles() {
 }
 
 #[test]
+fn a_power_cut_is_survived_when_the_kernel_was_updated_and_not_started_yet() {
+    power_is_cut_at_every_changing_call(updated_scenario);
+}
+
+#[test]
 fn a_power_cut_is_survived_on_a_root_that_was_rolled_back_before() {
     power_is_cut_at_every_changing_call(second_scenario);
 }
@@ -476,6 +492,7 @@ fn a_failed_call_before_the_exchange_leaves_nothing_and_after_it_is_finished_by_
     one_call_fails_at_a_time(scenario);
     one_call_fails_at_a_time(secure_scenario);
     one_call_fails_at_a_time(kernel_scenario);
+    one_call_fails_at_a_time(updated_scenario);
 }
 
 #[test]

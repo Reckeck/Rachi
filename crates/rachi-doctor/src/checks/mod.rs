@@ -10,8 +10,8 @@ mod units;
 pub use boot::{BootPartition, FALLBACK_CONFIG, LOADER_CONFIG, RESUME_OFFSET};
 pub use journal::{JOURNAL_ERRORS, Journal};
 pub use snapshots::{
-    NO_CONFIG, ROLLBACK_DONE, ROLLBACK_INTERRUPTED, ROLLBACK_STRAY_IMAGE, RootRollback,
-    SNAPSHOT_SPACE_LOW, SnapshotConfig, SnapshotSpace, StrayImage,
+    NO_CONFIG, ROLLBACK_DONE, ROLLBACK_INTERRUPTED, ROLLBACK_SPARE_MODULES, ROLLBACK_STRAY_IMAGE,
+    RootRollback, SNAPSHOT_SPACE_LOW, SnapshotConfig, SnapshotSpace, StrayImage,
 };
 pub use space::{ROOT_LOW, RootSpace};
 pub use tx::{

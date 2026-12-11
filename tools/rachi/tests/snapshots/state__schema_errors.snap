@@ -131,7 +131,7 @@ expression: schema
       "code": 1,
       "details": [
         {
-          "description": "snapshot_boot, reboot_pending, kernel_updated, image_unknown, loader_config, boot_space, secure_boot or measurement_keys",
+          "description": "snapshot_boot, reboot_pending, kernel_unreadable, modules_missing, image_unknown, loader_config, boot_space, secure_boot or measurement_keys",
           "name": "reason",
           "required": true
         }

@@ -326,7 +326,11 @@ impl Check for BootPartition {
         };
         let text = looked.text(&path)?;
         let config = looked.main_config(&path, text.as_deref())?;
-        looked.spare_config(text.as_deref())?;
+        // A rollback half done has pointed the main configuration at its
+        // side files and writes the spare one when it is settled.
+        if !looked.context.fs.unsettled()? {
+            looked.spare_config(text.as_deref())?;
+        }
         looked.resume_offset(config.as_ref())?;
         Ok(looked.findings)
     }

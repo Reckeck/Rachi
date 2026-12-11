@@ -409,3 +409,17 @@ fn the_check_is_one_of_the_checks_doctor_runs() {
     assert!(ids.contains(&"boot"), "{ids:?}");
     assert_eq!(Path::new("/fake-root"), root());
 }
+
+#[test]
+fn the_spare_configuration_is_not_judged_while_a_rollback_is_half_done() {
+    let spare = root().join("boot/limine.conf");
+    let host = machine(BootScheme::Bios).with_file(&spare, config(BootScheme::Bios, "quiet"));
+    let fs = MemSnapshotFs::new();
+    fs.interrupt_rollback();
+    assert_eq!(
+        look(&host, &fs).expect("the check ran"),
+        [],
+        "settling the rollback writes the spare configuration"
+    );
+    assert_eq!(only(&host, "no rollback").id, "boot.fallback_config");
+}

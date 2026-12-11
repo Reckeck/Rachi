@@ -19,7 +19,7 @@ run: umount /sysroot/run/rachi/next-root/dev
 run: umount /sysroot/run/rachi/next-root/sys
 run: umount /sysroot/run/rachi/next-root/proc
 run: umount /sysroot/run/rachi/next-root
-write: /sysroot/boot/vmlinuz-linux.rollback-6b1a38bb mode 644, 20 bytes
+write: /sysroot/boot/vmlinuz-linux.rollback-6b1a38bb mode 644, 565 bytes
 sync: /sysroot/boot/initramfs-linux.img.rollback-6b1a38bb
 write: /sysroot/boot/limine/limine.conf.rollback-6b1a38bb mode 644, 475 bytes
 run: cp -a --reflink=always /sysroot/run/rachi/top-level/@/usr/lib/modules/7.3.8-arch1-1 /sysroot/run/rachi/top-level/@.next/usr/lib/modules/7.3.8-arch1-1
@@ -28,7 +28,7 @@ exchange: /sysroot/run/rachi/top-level/@ <-> /sysroot/run/rachi/top-level/@.next
 sync: /sysroot/run/rachi/top-level/@
 rename: /sysroot/boot/limine/limine.conf.rollback-6b1a38bb -> /sysroot/boot/limine/limine.conf
 sync: /sysroot/boot/limine/limine.conf
-write: /sysroot/boot/vmlinuz-linux mode 644, 20 bytes
+write: /sysroot/boot/vmlinuz-linux mode 644, 565 bytes
 write: /sysroot/boot/initramfs-linux.img mode 644, 27 bytes
 write: /sysroot/boot/limine/limine.conf mode 644, 181 bytes
 remove: /sysroot/boot/initramfs-linux.img.rollback-6b1a38bb

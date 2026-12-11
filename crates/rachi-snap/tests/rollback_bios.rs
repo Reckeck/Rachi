@@ -16,6 +16,7 @@ use std::rc::Rc;
 use rachi_boot::BootScheme;
 use rachi_host::{FakeHost, Host, HostError, Output};
 use rachi_snap::btrfs::Btrfs;
+use rachi_snap::btrfs::boot::kernel_naming;
 use rachi_snap::btrfs::model::{Machine, checksum};
 use rachi_snap::{
     ConfigId, Meta, RollbackOutcome, Settled, SnapKind, SnapshotFs, SnapshotId, Timestamp,
@@ -74,6 +75,17 @@ fn kernel_scenario() -> (Machine, SnapshotId) {
     machine.update_kernel(SECOND_KERNEL);
     machine.reboot().unwrap();
     assert_eq!(machine.running_kernel(), SECOND_KERNEL);
+    (machine, id)
+}
+
+/// The kernel package was updated after the snapshot and the system was
+/// not restarted: the kernel that runs is the snapshot's, the boot
+/// partition and the modules of the root are of the new one.
+fn updated_scenario() -> (Machine, SnapshotId) {
+    let (machine, id) = scenario();
+    machine.update_kernel(SECOND_KERNEL);
+    assert_eq!(machine.running_kernel(), FIRST_KERNEL);
+    assert_eq!(machine.started_kernel().as_deref(), Ok(SECOND_KERNEL));
     (machine, id)
 }
 
@@ -362,6 +374,11 @@ fn a_power_cut_is_survived_when_the_snapshot_holds_another_kernel() {
 }
 
 #[test]
+fn a_power_cut_is_survived_when_the_kernel_was_updated_and_not_started_yet() {
+    power_is_cut_at_every_changing_call(updated_scenario);
+}
+
+#[test]
 fn a_power_cut_is_survived_on_a_root_that_was_rolled_back_before() {
     power_is_cut_at_every_changing_call(second_scenario);
 }
@@ -453,7 +470,7 @@ fn a_main_configuration_lost_at_any_cut_is_written_again() {
 fn commit_again(machine: &Machine, id: &str, version: &str) {
     let boot = machine.boot_partition();
     let (kernel, initramfs) = (
-        format!("kernel {version}").into_bytes(),
+        kernel_naming(version),
         format!("initramfs for {version}").into_bytes(),
     );
     let installed = String::from_utf8(boot_file(machine, MAIN_CONFIG).unwrap()).unwrap();
@@ -499,7 +516,7 @@ fn the_switch_is_finished_even_when_the_replaced_root_already_has_its_backup_nam
     // the side names again, and the usual names hold the replaced kernel.
     let boot = machine.boot_partition();
     machine.host().tree_mut(|tree| {
-        let replaced = format!("kernel {SECOND_KERNEL}");
+        let replaced = kernel_naming(SECOND_KERNEL);
         tree.put_file(boot.join("vmlinuz-linux"), replaced, 0o644);
         let replaced = format!("initramfs for {SECOND_KERNEL}");
         tree.put_file(boot.join("initramfs-linux.img"), replaced, 0o600);
@@ -521,7 +538,7 @@ fn the_switch_is_finished_even_when_the_replaced_root_already_has_its_backup_nam
     );
     assert_eq!(
         boot_file(&machine, "vmlinuz-linux").as_deref(),
-        Some(format!("kernel {FIRST_KERNEL}").as_bytes())
+        Some(&kernel_naming(FIRST_KERNEL)[..])
     );
     assert_eq!(machine.started_kernel().as_deref(), Ok(FIRST_KERNEL));
 }
@@ -649,7 +666,7 @@ fn a_preset_or_a_snapshot_that_names_no_kernel_to_start_refuses() {
 
     machine.write(
         Path::new("/usr/lib/modules/7.3.9-arch1-1/vmlinuz"),
-        b"kernel 7.3.9-arch1-1",
+        &kernel_naming("7.3.9-arch1-1"),
     );
     machine.write(
         Path::new("/usr/lib/modules/7.3.9-arch1-1/pkgbase"),

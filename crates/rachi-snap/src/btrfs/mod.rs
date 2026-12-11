@@ -333,6 +333,10 @@ impl<H: Host> SnapshotFs for Btrfs<H> {
     fn sweep(&self) -> Result<Vec<PathBuf>> {
         self.remove_stray_images()
     }
+
+    fn spare_modules(&self) -> Result<Option<PathBuf>> {
+        self.spare_bridge()
+    }
 }
 
 #[cfg(test)]

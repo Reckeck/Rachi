@@ -544,6 +544,16 @@ pub trait SnapshotFs {
         Ok(Vec::new())
     }
 
+    /// A directory of kernel modules a rollback put into the root to bridge
+    /// one start (a power cut between the exchange of the roots and the
+    /// switch of the boot loader) and that nothing needs any more: `settle`
+    /// removes it. `None` while it may still be needed: before the first
+    /// start of the new root, while its kernel runs, and while a rollback
+    /// is half done. Reads only.
+    fn spare_modules(&self) -> Result<Option<PathBuf>> {
+        Ok(None)
+    }
+
     /// Whether an interrupted rollback waits for `settle`. Reads only, so a
     /// health check can tell without changing anything. An implementation
     /// whose rollback cannot be interrupted keeps this answer.

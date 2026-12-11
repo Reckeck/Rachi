@@ -885,3 +885,45 @@ fn a_healthy_boot_partition_has_no_stray_image() {
     assert_eq!(StrayImage.run(&mut context).unwrap(), []);
     assert_eq!(System::new().look(&StrayImage), []);
 }
+
+#[test]
+fn modules_a_rollback_carried_over_are_told_once_spare_and_fix_removes_them() {
+    use rachi_snap::btrfs::model::Machine;
+    const CARRIED: &str = "usr/lib/modules/7.3.8-arch1-1";
+    let machine = Machine::installed();
+    let fs = machine.btrfs();
+    let before = fs
+        .create(&ConfigId::root(), SnapKind::Pre, &Meta::new())
+        .unwrap();
+    machine.update_kernel("7.3.8-arch1-1");
+    fs.rollback(&before).unwrap();
+    let doctor = |fix: bool| {
+        let mut host = machine.host();
+        let mut context = Context::new(&mut host, machine.paths(), &fs);
+        let checks: Vec<Box<dyn Check>> = vec![Box::new(RootRollback)];
+        run(&checks, &mut context, fix)
+    };
+    let ids = |report: &rachi_doctor::DoctorReport| -> Vec<&'static str> {
+        report.findings.iter().map(|finding| finding.id).collect()
+    };
+    let carried = machine.paths().root().join(CARRIED);
+    assert_eq!(
+        ids(&doctor(false)),
+        Vec::<&str>::new(),
+        "before the first start of the new root the modules may be needed"
+    );
+
+    machine.reboot().unwrap();
+    let report = doctor(false);
+    assert_eq!(ids(&report), ["rollback.spare_modules", "rollback.done"]);
+    let finding = report.findings[0].clone();
+    assert_eq!(finding.severity, Severity::Info);
+    assert!(finding.evidence.contains(CARRIED), "{}", finding.evidence);
+    assert!(finding.fix.as_ref().unwrap().auto);
+    assert!(machine.host().tree().exists(&carried));
+
+    let report = doctor(true);
+    assert_eq!(report.fixed, [finding]);
+    assert_eq!(ids(&report), ["rollback.done"]);
+    assert!(!machine.host().tree().exists(&carried));
+}
