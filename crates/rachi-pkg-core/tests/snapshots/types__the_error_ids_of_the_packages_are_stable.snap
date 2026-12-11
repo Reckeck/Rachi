@@ -4,6 +4,23 @@ expression: own
 ---
 [
   {
+    "code": 4,
+    "details": [
+      {
+        "description": "The file",
+        "name": "path",
+        "required": true
+      },
+      {
+        "description": "What is wrong with it",
+        "name": "reason",
+        "required": true
+      }
+    ],
+    "id": "pkg.applied_invalid",
+    "summary": "The record of what was applied cannot be read; deleting the file is safe"
+  },
+  {
     "code": 1,
     "details": [
       {
@@ -79,6 +96,28 @@ expression: own
     ],
     "id": "pkg.failed",
     "summary": "The operation failed; the details say what it left behind"
+  },
+  {
+    "code": 4,
+    "details": [
+      {
+        "description": "The file",
+        "name": "path",
+        "required": true
+      },
+      {
+        "description": "What is wrong with it, key by key",
+        "name": "reason",
+        "required": true
+      },
+      {
+        "description": "The same as a list of {key, message}",
+        "name": "findings",
+        "required": false
+      }
+    ],
+    "id": "pkg.manifest_invalid",
+    "summary": "packages.toml cannot be read; the file is left as it is"
   },
   {
     "code": 2,

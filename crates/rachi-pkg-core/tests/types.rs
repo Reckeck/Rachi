@@ -138,6 +138,7 @@ impl PkgBackend for Tiny {
             backend: self.id(),
             name: package.name.clone(),
             version: None,
+            requested: None,
             description: None,
             origin: None,
             size: None,
@@ -256,4 +257,35 @@ fn an_unknown_package_is_not_found_with_both_details() {
     assert_eq!(error.id(), "pkg.not_found");
     assert_eq!(error.code().as_u8(), 2);
     assert!(error.missing_details().is_empty());
+}
+
+#[test]
+fn settings_and_the_requested_version_are_json_and_left_out_when_empty() {
+    let package = PkgRef::new(id("mise"), "node")
+        .at("lts")
+        .with_setting("url", "u");
+    assert_eq!(
+        serde_json::to_value(&package).unwrap(),
+        json!({"backend": "mise", "name": "node", "version": "lts", "settings": {"url": "u"}})
+    );
+    let back: PkgRef = serde_json::from_value(serde_json::to_value(&package).unwrap()).unwrap();
+    assert_eq!(back, package);
+    let info: PkgInfo = serde_json::from_value(
+        json!({"backend": "mise", "name": "node", "installed": true, "requested": "lts"}),
+    )
+    .unwrap();
+    assert_eq!(info.requested.as_deref(), Some("lts"));
+}
+
+#[test]
+fn backends_are_ordered_system_first_and_others_by_id() {
+    let mut ids: Vec<BackendId> = ["oci", "box", "mise", "aur", "flatpak", "pacman", "apt"]
+        .map(id)
+        .to_vec();
+    ids.sort_by(|left, right| left.priority().cmp(&right.priority()));
+    let sorted: Vec<&str> = ids.iter().map(BackendId::as_str).collect();
+    assert_eq!(
+        sorted,
+        ["pacman", "flatpak", "aur", "box", "apt", "mise", "oci"]
+    );
 }

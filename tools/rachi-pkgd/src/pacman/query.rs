@@ -388,6 +388,7 @@ fn package(
         backend: backend_id()?,
         name: check_listed_name(name)?.to_owned(),
         version: Some(version.to_owned()),
+        requested: None,
         description: None,
         origin: origin.map(str::to_owned),
         size: None,

@@ -11,6 +11,7 @@ expression: "query::parse_installed_info(&recorded(\"Qi-two\", 0)).unwrap()"
         version: Some(
             "1.0-1",
         ),
+        requested: None,
         description: Some(
             "RachiOS test package a",
         ),
@@ -28,6 +29,7 @@ expression: "query::parse_installed_info(&recorded(\"Qi-two\", 0)).unwrap()"
         version: Some(
             "1.0-1",
         ),
+        requested: None,
         description: Some(
             "RachiOS test package b",
         ),

@@ -43,6 +43,14 @@ expression: schemas()
           "null"
         ]
       },
+      "requested": {
+        "default": null,
+        "description": "The version as it was asked for (`lts`, a tag, an image), when the\nsource remembers it.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "size": {
         "default": null,
         "description": "Bytes on the disk once installed.",
@@ -86,6 +94,11 @@ expression: schemas()
       "name": {
         "description": "The name in the words of the source: a package, an application id, a\ntool, an image.",
         "type": "string"
+      },
+      "settings": {
+        "additionalProperties": true,
+        "description": "What the manifest says about the package beyond name and version\n(`remote`, `url`, `checksum`), in the words of the backend.",
+        "type": "object"
       },
       "version": {
         "description": "The version, tag or channel that is wanted; `None` is whatever the\nsource offers.",

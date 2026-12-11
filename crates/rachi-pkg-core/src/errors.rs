@@ -3,7 +3,8 @@
 //! Declared here, raised by the backends, the engine and the helper; a
 //! binary adds [`ALL`] to its catalogue. Ids are added and never renamed.
 
-use rachi_agent::{AgentError, DetailField, ErrorSpec, ExitCode};
+use rachi_agent::{AgentError, DetailField, ErrorSpec, ExitCode, ids};
+use rachi_host::HostError;
 
 use crate::types::BackendId;
 
@@ -75,6 +76,27 @@ pub const REVIEW_REQUIRED: ErrorSpec = ErrorSpec {
     ],
 };
 
+pub const MANIFEST_INVALID: ErrorSpec = ErrorSpec {
+    id: "pkg.manifest_invalid",
+    code: ExitCode::ProblemsFound,
+    summary: "packages.toml cannot be read; the file is left as it is",
+    details: &[
+        DetailField::required("path", "The file"),
+        DetailField::required("reason", "What is wrong with it, key by key"),
+        DetailField::optional("findings", "The same as a list of {key, message}"),
+    ],
+};
+
+pub const APPLIED_INVALID: ErrorSpec = ErrorSpec {
+    id: "pkg.applied_invalid",
+    code: ExitCode::ProblemsFound,
+    summary: "The record of what was applied cannot be read; deleting the file is safe",
+    details: &[
+        DetailField::required("path", "The file"),
+        DetailField::required("reason", "What is wrong with it"),
+    ],
+};
+
 /// Every id of the packages, in the order they are published.
 pub const ALL: &[ErrorSpec] = &[
     BUSY,
@@ -83,6 +105,8 @@ pub const ALL: &[ErrorSpec] = &[
     BACKEND_FAILED,
     DB_STALE,
     REVIEW_REQUIRED,
+    MANIFEST_INVALID,
+    APPLIED_INVALID,
 ];
 
 pub fn not_found(backend: &BackendId, package: &str) -> AgentError {
@@ -106,4 +130,14 @@ pub fn backend_failed(backend: &BackendId, reason: &str) -> AgentError {
     )
     .detail("backend", backend.as_str())
     .detail("reason", reason)
+}
+
+/// A refusal of the machine: no right is `auth.required`, anything else is
+/// not this crate's to explain.
+pub(crate) fn from_host(error: HostError) -> AgentError {
+    if error.is_denied() {
+        AgentError::new(ids::AUTH_REQUIRED, error.to_string())
+    } else {
+        AgentError::internal(error)
+    }
 }

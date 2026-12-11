@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use serde_json::{Map, Value};
+
 use rachi_agent::AgentError;
 use rachi_caps::{CapSet, pkg};
 
@@ -22,10 +24,28 @@ struct Offer {
     description: String,
 }
 
+/// What the machine holds of an installed package.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Installed {
+    version: String,
+    requested: Option<String>,
+    settings: Map<String, Value>,
+}
+
+impl Installed {
+    fn bare(version: &str) -> Self {
+        Self {
+            version: version.to_owned(),
+            requested: None,
+            settings: Map::new(),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct State {
     offers: BTreeMap<String, Offer>,
-    installed: BTreeMap<String, String>,
+    installed: BTreeMap<String, Installed>,
     changes_before_failure: Option<usize>,
     delay: Duration,
 }
@@ -37,10 +57,10 @@ pub struct MemBackend {
     state: Arc<Mutex<State>>,
 }
 
-/// One package a changing call touches: `version` is `None` for a removal.
+/// One package a changing call touches: `result` is `None` for a removal.
 struct Step {
     name: String,
-    version: Option<String>,
+    result: Option<Installed>,
 }
 
 impl MemBackend {
@@ -76,12 +96,24 @@ impl MemBackend {
     pub fn put(&self, name: &str, version: &str) {
         self.state()
             .installed
-            .insert(name.to_owned(), version.to_owned());
+            .insert(name.to_owned(), Installed::bare(version));
     }
 
     /// What is installed, with the version.
     pub fn installed(&self) -> BTreeMap<String, String> {
-        self.state().installed.clone()
+        self.state()
+            .installed
+            .iter()
+            .map(|(name, held)| (name.clone(), held.version.clone()))
+            .collect()
+    }
+
+    /// The settings an installed package was installed with.
+    pub fn settings_of(&self, name: &str) -> Option<Map<String, Value>> {
+        self.state()
+            .installed
+            .get(name)
+            .map(|held| held.settings.clone())
     }
 
     /// The next changing call fails after `changes` packages were changed.
@@ -135,8 +167,8 @@ impl MemBackend {
             }
             thread::sleep(delay);
             let mut state = self.state();
-            match &step.version {
-                Some(version) => state.installed.insert(step.name.clone(), version.clone()),
+            match &step.result {
+                Some(held) => state.installed.insert(step.name.clone(), held.clone()),
                 None => state.installed.remove(&step.name),
             };
             drop(state);
@@ -156,11 +188,14 @@ impl MemBackend {
         let state = self.state();
         let offer = state.offers.get(name);
         let installed = state.installed.get(name);
-        let version = installed.or(offer.map(|offer| &offer.version))?;
+        let version = installed
+            .map(|held| &held.version)
+            .or(offer.map(|offer| &offer.version))?;
         Some(PkgInfo {
             backend: self.id.clone(),
             name: name.to_owned(),
             version: Some(version.clone()),
+            requested: installed.and_then(|held| held.requested.clone()),
             description: offer.map(|offer| offer.description.clone()),
             origin: None,
             size: None,
@@ -199,14 +234,25 @@ impl PkgBackend for MemBackend {
         for package in packages {
             let offer = self.offered(package)?;
             let there = self.state().installed.get(&package.name).cloned();
-            let wanted = match (&there, &package.version) {
-                (Some(_), None) => continue,
-                (Some(there), Some(wanted)) if there == wanted => continue,
-                _ => offer.version,
-            };
+            let same_version = there.as_ref().is_some_and(|held| {
+                package
+                    .version
+                    .as_ref()
+                    .is_none_or(|wanted| *wanted == held.version)
+            });
+            let same_settings = there
+                .as_ref()
+                .is_some_and(|held| held.settings == package.settings);
+            if same_version && same_settings {
+                continue;
+            }
             steps.push(Step {
                 name: package.name.clone(),
-                version: Some(wanted),
+                result: Some(Installed {
+                    version: offer.version,
+                    requested: package.version.clone(),
+                    settings: package.settings.clone(),
+                }),
             });
         }
         self.carry_out(&steps, Phase::Install, job)
@@ -220,7 +266,7 @@ impl PkgBackend for MemBackend {
                 .filter(|package| state.installed.contains_key(&package.name))
                 .map(|package| Step {
                     name: package.name.clone(),
-                    version: None,
+                    result: None,
                 })
                 .collect()
         };
@@ -232,8 +278,15 @@ impl PkgBackend for MemBackend {
             .list_updates()?
             .into_iter()
             .map(|update| Step {
+                result: self
+                    .state()
+                    .installed
+                    .get(&update.name)
+                    .map(|held| Installed {
+                        version: update.to,
+                        ..held.clone()
+                    }),
                 name: update.name,
-                version: Some(update.to),
             })
             .collect();
         self.carry_out(&steps, Phase::Install, job)
@@ -252,12 +305,12 @@ impl PkgBackend for MemBackend {
         Ok(state
             .installed
             .iter()
-            .filter_map(|(name, from)| {
+            .filter_map(|(name, held)| {
                 let to = &state.offers.get(name)?.version;
-                (to != from).then(|| PkgUpdate {
+                (*to != held.version).then(|| PkgUpdate {
                     backend: self.id.clone(),
                     name: name.clone(),
-                    from: from.clone(),
+                    from: held.version.clone(),
                     to: to.clone(),
                 })
             })

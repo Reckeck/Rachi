@@ -8,14 +8,15 @@ a port: this crate depends neither on `rachi-tx` nor on `rachi-module`.
 ## What is inside
 
 The types, the trait, the error ids, the protocol with both its sides, the backend in memory and
-the contract are written; the manifest, the comparison and the engine are **a skeleton** still.
+the contract are written; the manifest and the record of what was applied are written; the comparison, the plan and the
+engine are **a skeleton** still.
 
 | Module | Holds | State |
 |---|---|---|
-| `types` | `BackendId` (a lowercase word; `module()` is `pkg.<id>`), `PkgRef` (backend, name, wanted version), `PkgInfo`, `PkgUpdate`, `Progress` with its `Phase`, `TxCtx` (transaction id, dry run), `schemas()` | written |
+| `types` | `BackendId` (a lowercase word; `module()` is `pkg.<id>`), `PkgRef` (backend, name, wanted version, `settings`: what the manifest says beyond them, in the words of the backend), `PkgInfo` (with `requested`: the version as it was asked for, when the source remembers it), `PkgUpdate`, `Progress` with its `Phase`, `TxCtx` (transaction id, dry run), `schemas()` | written |
 | `backend` | the trait `PkgBackend` and `Job`, one changing call as a backend sees it: its `TxCtx`, where progress goes, whether it was cancelled | written |
-| `errors` | `pkg.busy`, `pkg.not_found`, `pkg.failed`, `pkg.backend_failed`, `pkg.db_stale`, `pkg.review_required`; `ALL` for a binary's catalogue | written |
-| `manifest` | `packages.toml` and the record of what was applied from it | empty |
+| `errors` | `pkg.busy`, `pkg.not_found`, `pkg.failed`, `pkg.backend_failed`, `pkg.db_stale`, `pkg.review_required`, `pkg.manifest_invalid`, `pkg.applied_invalid`; `ALL` for a binary's catalogue | written |
+| `manifest` | `Manifest` over `packages.toml` (`sections`, `wanted`, `add`, `remove` edit the text in place; `Finding`s with `pkg.manifest_invalid`), `Applied` over `packages.applied.toml` (`pkg.applied_invalid`) | written |
 | `diff`, `plan` | the manifest, the system and the applied record compared; the steps that follow | empty |
 | `protocol` | `Handshake`, `Call` with `Method`, `Answer` with `Event`, `error_of`, `schemas()`: JSON lines over the standard streams, with the codec of `rachi-ipc` | written |
 | `serve` | the loop of a backend process: one call after the other, a cancel heard during a call | written |
@@ -23,6 +24,31 @@ the contract are written; the manifest, the comparison and the engine are **a sk
 | `mem` | `MemBackend`: a source and a machine in memory, with failures and delays on order | written |
 | `engine` | the operations over the enabled backends | empty |
 | `contract` | `Fixture` and `CASES`: what every backend passes | written |
+
+## The manifest
+
+A section of `packages.toml` is `[<backend id>]` or `[[<backend id>]]`, and its **shape** decides
+how it is read, whatever the id:
+
+- `packages = ["a", "b"]`: names; every other key of the section (`remote`) is a setting of each
+  of them; no version;
+- `tools = { rust = "stable", other = { version = "1", url = "…" } }`: name to version, or a table
+  whose `version` is the version and the rest settings (a tool written without a version is
+  `latest`);
+- an array of tables with a `name`: `image` is the version, the rest settings.
+
+`Manifest::add(package, shape)` and `remove` edit the text in place: comments, order, unknown keys
+and other sections stay byte for byte. A section that is not there is made in the `shape` given
+(default `packages`); one that is there keeps its own. Adding what is there with another version
+replaces the version; settings are merged. In a `packages` section the settings belong to the
+section and are written only when it is made. A file that is not valid (not UTF-8, bad TOML, a
+section of no known shape, a wrong type, a name twice) gives every finding at once as
+`pkg.manifest_invalid` (exit code 4) and is never written over. A missing file is an empty manifest.
+
+`Applied` is the record of what rachi installed by the manifest: per backend and name, the version
+asked and the settings. A record that cannot be read is `pkg.applied_invalid`; its message says
+that deleting the file is safe and what is lost (what was removed from the manifest is then no
+longer recognised as ours).
 
 ## The trait
 
@@ -66,6 +92,8 @@ request of the `aur` backend for a step with privileges; its message comes with 
 cargo test -p rachi-pkg-core
 ```
 
+`tests/manifest.rs`: the example of the specification read by shape, one test per finding, edits that
+leave the rest of the text byte for byte, "written is read back" as proptest, the record.
 `tests/types.rs`: snapshots of the schemas and of the error ids, the JSON of the types, the
 tolerance for fields and phases of a later version, the trait through `dyn`.
 `tests/contract_mem.rs`: the contract over `MemBackend` with every set of capabilities.

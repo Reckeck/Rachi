@@ -11,6 +11,7 @@ expression: "query::parse_installed(&recorded(\"Q\", 0)).unwrap()"
         version: Some(
             "1.0-1",
         ),
+        requested: None,
         description: None,
         origin: None,
         size: None,
@@ -24,6 +25,7 @@ expression: "query::parse_installed(&recorded(\"Q\", 0)).unwrap()"
         version: Some(
             "1.0-1",
         ),
+        requested: None,
         description: None,
         origin: None,
         size: None,

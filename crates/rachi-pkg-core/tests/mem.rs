@@ -92,3 +92,29 @@ fn a_slow_source_takes_its_time() {
         .unwrap();
     assert!(began.elapsed() >= Duration::from_millis(60));
 }
+
+#[test]
+fn the_backend_remembers_what_was_asked_and_the_settings() {
+    let mut backend = backend();
+    let wanted = PkgRef::new(BackendId::new("mem").unwrap(), "first")
+        .at("1.0")
+        .with_setting("url", "u");
+    backend
+        .install(
+            std::slice::from_ref(&wanted),
+            &mut Job::new(TxCtx::outside()),
+        )
+        .unwrap();
+    let info = backend.list_installed().unwrap().remove(0);
+    assert_eq!(info.requested.as_deref(), Some("1.0"));
+    assert_eq!(backend.settings_of("first"), Some(wanted.settings.clone()));
+
+    let other = wanted.clone().with_setting("url", "v");
+    backend
+        .install(
+            std::slice::from_ref(&other),
+            &mut Job::new(TxCtx::outside()),
+        )
+        .unwrap();
+    assert_eq!(backend.settings_of("first"), Some(other.settings));
+}

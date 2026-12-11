@@ -38,6 +38,20 @@ impl BackendId {
         &self.0
     }
 
+    /// Where the backend stands when several are listed: the system
+    /// packages first, then the applications, the builds, the boxes, and
+    /// every other source after them by id.
+    pub fn priority(&self) -> (u8, &str) {
+        let rank = match self.0.as_str() {
+            "pacman" => 0,
+            "flatpak" => 1,
+            "aur" => 2,
+            "box" => 3,
+            _ => 4,
+        };
+        (rank, &self.0)
+    }
+
     /// The address of the module: `pkg.<id>`.
     pub fn module(&self) -> String {
         format!("{MODULE_KIND}.{}", self.0)
@@ -65,9 +79,7 @@ impl From<BackendId> for String {
 }
 
 /// One package of one backend, as a person names it.
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PkgRef {
     pub backend: BackendId,
     /// The name in the words of the source: a package, an application id, a
@@ -77,6 +89,10 @@ pub struct PkgRef {
     /// source offers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// What the manifest says about the package beyond name and version
+    /// (`remote`, `url`, `checksum`), in the words of the backend.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub settings: Map<String, Value>,
 }
 
 impl PkgRef {
@@ -85,7 +101,13 @@ impl PkgRef {
             backend,
             name: name.into(),
             version: None,
+            settings: Map::new(),
         }
+    }
+
+    pub fn with_setting(mut self, key: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.settings.insert(key.into(), value.into());
+        self
     }
 
     pub fn at(mut self, version: impl Into<String>) -> Self {
@@ -102,6 +124,10 @@ pub struct PkgInfo {
     /// The installed version when `installed`, else the one the source offers.
     #[serde(default)]
     pub version: Option<String>,
+    /// The version as it was asked for (`lts`, a tag, an image), when the
+    /// source remembers it.
+    #[serde(default)]
+    pub requested: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
     /// Where it comes from inside the source: a repository, a remote.
@@ -120,6 +146,7 @@ impl PkgInfo {
             backend: self.backend.clone(),
             name: self.name.clone(),
             version: self.version.clone(),
+            settings: Map::new(),
         }
     }
 }

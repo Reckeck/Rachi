@@ -11,6 +11,7 @@ expression: "query::parse_search(&recorded(\"Ss-installed\", 0)).unwrap()"
         version: Some(
             "2.0-1",
         ),
+        requested: None,
         description: Some(
             "RachiOS test package a",
         ),
@@ -28,6 +29,7 @@ expression: "query::parse_search(&recorded(\"Ss-installed\", 0)).unwrap()"
         version: Some(
             "1.0-1",
         ),
+        requested: None,
         description: Some(
             "RachiOS test package b",
         ),
@@ -45,6 +47,7 @@ expression: "query::parse_search(&recorded(\"Ss-installed\", 0)).unwrap()"
         version: Some(
             "1.0-1",
         ),
+        requested: None,
         description: Some(
             "RachiOS test package big",
         ),
@@ -62,6 +65,7 @@ expression: "query::parse_search(&recorded(\"Ss-installed\", 0)).unwrap()"
         version: Some(
             "1.0-1",
         ),
+        requested: None,
         description: Some(
             "RachiOS test package c",
         ),
@@ -79,6 +83,7 @@ expression: "query::parse_search(&recorded(\"Ss-installed\", 0)).unwrap()"
         version: Some(
             "1.0-1",
         ),
+        requested: None,
         description: Some(
             "RachiOS test package d",
         ),
@@ -96,6 +101,7 @@ expression: "query::parse_search(&recorded(\"Ss-installed\", 0)).unwrap()"
         version: Some(
             "1.0-1",
         ),
+        requested: None,
         description: Some(
             "RachiOS test package many",
         ),
@@ -113,6 +119,7 @@ expression: "query::parse_search(&recorded(\"Ss-installed\", 0)).unwrap()"
         version: Some(
             "1.0-1",
         ),
+        requested: None,
         description: Some(
             "RachiOS test package slow",
         ),
