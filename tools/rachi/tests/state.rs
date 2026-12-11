@@ -6,7 +6,7 @@ use std::process::{Command, Output};
 
 use rachi_agent::ExitCode;
 use rachi_agent::testing::assert_json_ok;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const OS_RELEASE: &str = "NAME=\"RachiOS\"\nID=rachios\nBUILD_ID=2026.12.0\n";
@@ -86,6 +86,61 @@ fn state_is_one_json_document_that_describes_the_system() {
     assert_eq!(state["boot"]["scheme"], "uefi");
     assert_eq!(state["boot"]["caps"][2], "boot.uki");
     assert!(state["unavailable"].is_array());
+}
+
+fn state_with_home(root: &TempDir, home: &TempDir, extra: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_rachi"))
+        .args(["state", "--root", root.path().to_str().unwrap()])
+        .args(extra)
+        .env("HOME", home.path())
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_STATE_HOME")
+        .env("LANG", "C")
+        .env("LC_ALL", "C")
+        .output()
+        .expect("rachi starts")
+}
+
+#[test]
+fn state_counts_the_modules_and_the_packages_of_the_user() {
+    let root = installed_root();
+    put(
+        root.path(),
+        "usr/share/rachi/modules/pkg/flatpak.toml",
+        "id = \"flatpak\"\nkind = \"pkg\"\ncontract = 1\n",
+    );
+    let home = TempDir::new().unwrap();
+    put(
+        home.path(),
+        ".config/rachi/modules.toml",
+        "schema = 1\nenabled = [\"pkg.flatpak\"]\n",
+    );
+    put(
+        home.path(),
+        ".config/rachi/packages.toml",
+        "[pacman]\npackages = [\"git\"]\n",
+    );
+    put(
+        home.path(),
+        ".local/state/rachi/packages.applied.toml",
+        "[pacman.git]\n[pacman.vim]\n",
+    );
+    let state = assert_json_ok(&state_with_home(&root, &home, &["--json"]), ExitCode::Ok);
+    assert_eq!(
+        state["modules"],
+        json!({"enabled": [{"address": "pkg.flatpak", "scope": "user", "contract": 1}]})
+    );
+    assert_eq!(
+        state["packages"],
+        json!({"backends": [{"backend": "pacman", "wanted": 1, "applied": 2}]})
+    );
+    let text = state_with_home(&root, &home, &[]).stdout;
+    let text = String::from_utf8(text).unwrap();
+    assert!(text.contains("Modules: pkg.flatpak (contract 1)"), "{text}");
+    assert!(
+        text.contains("Packages: pacman 1 wanted, 2 applied"),
+        "{text}"
+    );
 }
 
 #[test]

@@ -7,16 +7,18 @@
 
 mod boot;
 mod install;
+mod packages;
 mod probe;
 
 use rachi_host::Host;
-use rachi_paths::SystemPaths;
+use rachi_paths::{SystemPaths, UserPaths};
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::Value;
 
 pub use boot::{Boot, InstalledBoot, installed_boot};
 pub use install::Install;
+pub use packages::{BackendPackages, EnabledModule, Modules, Packages};
 
 /// The version of this document's shape; it grows only when a field is
 /// renamed, removed or changes its type.
@@ -38,6 +40,12 @@ pub struct SystemState {
     pub root: Root,
     /// `null` when the service manager could not be asked.
     pub units: Option<Units>,
+    /// The modules that are enabled; `null` when a list cannot be read or
+    /// no home directory is known to look for the user's list.
+    pub modules: Option<Modules>,
+    /// How many packages the manifest wants and the record says were applied,
+    /// per backend; `null` for the same reasons as `modules`.
+    pub packages: Option<Packages>,
     /// The parts that could not be learned, each with the reason.
     pub unavailable: Vec<Unavailable>,
 }
@@ -127,8 +135,10 @@ pub struct Unavailable {
     pub reason: String,
 }
 
-/// Looks at the system under `paths` through `host`. Only reads.
-pub fn collect(host: &mut dyn Host, paths: &SystemPaths) -> SystemState {
+/// Looks at the system under `paths` through `host`, and at the files of
+/// `user` when there is one. Only reads: no backend and no package manager
+/// is started.
+pub fn collect(host: &mut dyn Host, paths: &SystemPaths, user: Option<&UserPaths>) -> SystemState {
     let mut probe = probe::Probe::new(host, paths);
     let versions = Versions {
         rachi: env!("CARGO_PKG_VERSION").to_owned(),
@@ -145,6 +155,10 @@ pub fn collect(host: &mut dyn Host, paths: &SystemPaths) -> SystemState {
     let boot = probe.boot();
     let root = probe.root();
     let units = probe.units();
+    let modules = probe.learn("modules", |host, system| {
+        packages::modules(host, system, user)
+    });
+    let packages = probe.learn("packages", |host, _| packages::packages(host, user));
     SystemState {
         schema: SCHEMA,
         versions,
@@ -153,6 +167,8 @@ pub fn collect(host: &mut dyn Host, paths: &SystemPaths) -> SystemState {
         boot,
         root,
         units,
+        modules,
+        packages,
         unavailable: probe.into_unavailable(),
     }
 }

@@ -7,9 +7,10 @@ machine was installed, what the root is, which units failed. It is what `rachi s
 
 | Part | For |
 |---|---|
-| `collect(host, paths)` | takes the snapshot through `rachi-host`; only reads, never fails |
-| `SystemState` | the document: `schema`, `versions`, `hardware`, `install`, `boot`, `root`, `units`, `unavailable` |
+| `collect(host, paths, user)` | takes the snapshot through `rachi-host`; only reads, never fails; `user` (the user's paths, when a home is known) is where the user's files are looked for |
+| `SystemState` | the document: `schema`, `versions`, `hardware`, `install`, `boot`, `root`, `units`, `modules`, `packages`, `unavailable` |
 | `installed_boot(host, paths)`, `InstalledBoot` | how the installed system starts, as a `rachi_boot::BootLayout`: `Known`, `NotOurs` (no install record) or `Unclear` with the reason; for callers that go on to read the boot partition (`rachi-doctor`) |
+| `Modules`, `EnabledModule`, `Packages`, `BackendPackages` | the parts `modules` (each enabled module, whose list it is in, the contract version of its installed manifest) and `packages` (per backend: how many packages the manifest wants, how many the record of what was applied holds) |
 | `Boot` | `scheme` (`uefi`, `bios`) and `caps` of a known layout |
 | `Install` | the shape of the system from the install record, read leniently: a record of a newer schema keeps what is still understood |
 | `schema()` | the JSON Schema of the document (`rachi schema state`) |
@@ -24,6 +25,8 @@ machine was installed, what the root is, which units failed. It is what `rachi s
 | `boot` | the install record and the kernel preset, see "How the system starts"; `null` without a record |
 | `root` | `findmnt --json --output FSTYPE,OPTIONS <root>`, the snapshot-boot and reboot-pending flags |
 | `units` | `systemctl --failed --output=json --no-pager` |
+| `modules` | the system's and the user's `modules.toml`, the manifests under the modules directory; `null` without a home directory or when a file cannot be read |
+| `packages` | the user's `packages.toml` and the record of what was applied; the same `null` rule. No backend and no package manager is started |
 
 ## How the system starts
 

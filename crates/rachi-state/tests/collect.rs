@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use rachi_boot::{BootImage, BootScheme};
 use rachi_host::{FakeHost, Output};
-use rachi_paths::SystemPaths;
+use rachi_paths::{SystemPaths, UserPaths};
 use rachi_state::{
     CpuVendor, Firmware, GpuVendor, InstalledBoot, SystemState, collect, installed_boot,
 };
@@ -23,6 +23,10 @@ fn paths() -> SystemPaths {
     SystemPaths::new(root())
 }
 
+fn user() -> UserPaths {
+    UserPaths::from_lookup(|name| (name == "HOME").then(|| "/fake-home".into())).unwrap()
+}
+
 fn installed_machine() -> FakeHost {
     let system = paths();
     FakeHost::new()
@@ -39,7 +43,7 @@ fn installed_machine() -> FakeHost {
 }
 
 fn state_of(host: &FakeHost) -> SystemState {
-    collect(&mut host.clone(), &paths())
+    collect(&mut host.clone(), &paths(), Some(&user()))
 }
 
 #[test]
@@ -144,7 +148,7 @@ fn a_record_of_a_newer_schema_keeps_what_is_still_understood() {
 
 #[test]
 fn a_system_that_answers_nothing_gives_a_snapshot_that_says_so() {
-    let state = collect(&mut FakeHost::new(), &paths());
+    let state = collect(&mut FakeHost::new(), &paths(), Some(&user()));
     let parts: Vec<&str> = state
         .unavailable
         .iter()

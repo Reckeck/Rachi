@@ -59,6 +59,21 @@ impl<'system> Probe<'system> {
         });
     }
 
+    /// Reads a part through `read`; the reason it gives becomes the gap `part`.
+    pub fn learn<Part>(
+        &mut self,
+        part: &str,
+        read: impl FnOnce(&mut dyn Host, &SystemPaths) -> Result<Part, String>,
+    ) -> Option<Part> {
+        match read(&mut *self.host, self.paths) {
+            Ok(learned) => Some(learned),
+            Err(reason) => {
+                self.gap(part, reason);
+                None
+            }
+        }
+    }
+
     fn text(&mut self, path: &Path) -> Result<Option<String>, String> {
         match self.host.read(path) {
             Ok(Some(content)) => Ok(Some(String::from_utf8_lossy(&content).into_owned())),

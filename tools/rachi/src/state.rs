@@ -1,14 +1,21 @@
 //! `rachi state`: what the system is, for an agent that is about to change it.
 
 use rachi_agent::{AgentError, Report};
-use rachi_state::{Boot, Hardware, Install, Root, SystemState, Units, Versions};
+use rachi_paths::UserPaths;
+use rachi_state::{Boot, Hardware, Install, Modules, Packages, Root, SystemState, Units, Versions};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::Environment;
+use crate::config::home_in_user_database;
 
 pub fn run(environment: &Environment) -> Result<Report<SystemState>, AgentError> {
-    let state = rachi_state::collect(&mut *environment.reader(), &environment.system);
+    let user = UserPaths::from_env_or_home(|| home_in_user_database(environment));
+    let state = rachi_state::collect(
+        &mut *environment.reader(),
+        &environment.system,
+        user.as_ref(),
+    );
     let text = render(&state);
     Ok(Report::ok(state, text))
 }
@@ -38,6 +45,8 @@ fn render(state: &SystemState) -> String {
         boot_line(state.boot.as_ref()),
         root_line(&state.root),
         units_line(state.units.as_ref()),
+        modules_line(state.modules.as_ref()),
+        packages_line(state.packages.as_ref()),
     ];
     for gap in &state.unavailable {
         lines.push(format!("Unavailable: {} ({})", gap.part, gap.reason));
@@ -136,6 +145,44 @@ fn units_line(units: Option<&Units>) -> String {
         Some(units) => {
             let names: Vec<&str> = units.failed.iter().map(|unit| unit.unit.as_str()).collect();
             format!("Units: {} failed: {}", names.len(), names.join(", "))
+        }
+    }
+}
+
+fn modules_line(modules: Option<&Modules>) -> String {
+    match modules {
+        None => "Modules: unknown".to_owned(),
+        Some(modules) if modules.enabled.is_empty() => "Modules: none enabled".to_owned(),
+        Some(modules) => {
+            let named: Vec<String> = modules
+                .enabled
+                .iter()
+                .map(|module| match module.contract {
+                    Some(contract) => format!("{} (contract {contract})", module.address),
+                    None => format!("{} (not installed)", module.address),
+                })
+                .collect();
+            format!("Modules: {}", named.join(", "))
+        }
+    }
+}
+
+fn packages_line(packages: Option<&Packages>) -> String {
+    match packages {
+        None => "Packages: unknown".to_owned(),
+        Some(packages) if packages.backends.is_empty() => "Packages: none wanted".to_owned(),
+        Some(packages) => {
+            let counted: Vec<String> = packages
+                .backends
+                .iter()
+                .map(|counts| {
+                    format!(
+                        "{} {} wanted, {} applied",
+                        counts.backend, counts.wanted, counts.applied
+                    )
+                })
+                .collect();
+            format!("Packages: {}", counted.join("; "))
         }
     }
 }

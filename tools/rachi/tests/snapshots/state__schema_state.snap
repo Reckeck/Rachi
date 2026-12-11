@@ -4,6 +4,35 @@ expression: schema
 ---
 {
   "$defs": {
+    "BackendId": {
+      "description": "The id of a backend: the `<id>` of the module `pkg.<id>`, of the manifest\nsection `[<id>]` and of `--via <id>`.",
+      "type": "string"
+    },
+    "BackendPackages": {
+      "properties": {
+        "applied": {
+          "description": "Packages the record says `rachi` installed by the manifest.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "backend": {
+          "$ref": "#/$defs/BackendId"
+        },
+        "wanted": {
+          "description": "Packages the manifest wants.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "backend",
+        "wanted",
+        "applied"
+      ],
+      "type": "object"
+    },
     "Boot": {
       "description": "How the system starts and what that makes possible.",
       "properties": {
@@ -45,6 +74,32 @@ expression: schema
         "amd"
       ],
       "type": "string"
+    },
+    "EnabledModule": {
+      "properties": {
+        "address": {
+          "description": "`<kind>.<id>`.",
+          "type": "string"
+        },
+        "contract": {
+          "description": "The version of the kind's contract its manifest names; `null` when no\nmanifest of this module is installed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope",
+          "description": "Whose list it is in."
+        }
+      },
+      "required": [
+        "address",
+        "scope"
+      ],
+      "type": "object"
     },
     "FailedUnit": {
       "properties": {
@@ -207,6 +262,21 @@ expression: schema
       ],
       "type": "object"
     },
+    "Modules": {
+      "properties": {
+        "enabled": {
+          "description": "The system's list first, then the user's; each in the order of its file.",
+          "items": {
+            "$ref": "#/$defs/EnabledModule"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
+    },
     "OsRelease": {
       "properties": {
         "build_id": {
@@ -233,6 +303,21 @@ expression: schema
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "Packages": {
+      "properties": {
+        "backends": {
+          "description": "Every backend the manifest or the record mentions, the system's own\nfirst.",
+          "items": {
+            "$ref": "#/$defs/BackendPackages"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "backends"
       ],
       "type": "object"
     },
@@ -272,6 +357,21 @@ expression: schema
         "reboot_pending"
       ],
       "type": "object"
+    },
+    "Scope": {
+      "description": "Whose list a module is in, and so whether enabling it needs root.",
+      "oneOf": [
+        {
+          "const": "system",
+          "description": "`/etc/rachi/modules.toml`: changes the machine, so root.",
+          "type": "string"
+        },
+        {
+          "const": "user",
+          "description": "`~/.config/rachi/modules.toml`: no root.",
+          "type": "string"
+        }
+      ]
     },
     "Unavailable": {
       "properties": {
@@ -360,6 +460,28 @@ expression: schema
         }
       ],
       "description": "How the machine was installed; `null` when RachiOS's installer left no\nrecord here."
+    },
+    "modules": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Modules"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The modules that are enabled; `null` when a list cannot be read or\nno home directory is known to look for the user's list."
+    },
+    "packages": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Packages"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "How many packages the manifest wants and the record says were applied,\nper backend; `null` for the same reasons as `modules`."
     },
     "root": {
       "$ref": "#/$defs/Root"
