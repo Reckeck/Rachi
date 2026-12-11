@@ -217,3 +217,62 @@ fn schema_doctor_snapshot() {
     let schema = assert_json_ok(&sandbox.rachi(&["schema", "doctor"]), ExitCode::Ok);
     insta::assert_json_snapshot!("schema_doctor", schema);
 }
+
+#[test]
+fn a_section_of_a_disabled_module_is_exit_code_4() {
+    let sandbox = Sandbox::new();
+    sandbox.put_in_home(
+        ".config/rachi/packages.toml",
+        "[flatpak]\npackages = [\"org.example.App\"]\n",
+    );
+    let before = sandbox.files();
+    let report = assert_json_ok(
+        &sandbox.rachi_as(USER_UID, &["doctor"]),
+        ExitCode::ProblemsFound,
+    );
+    assert_eq!(ids(&report, "findings"), ["pkg.module_disabled_section"]);
+    assert_eq!(
+        report["summary"],
+        json!({"critical": 0, "warning": 1, "info": 0})
+    );
+    insta::assert_json_snapshot!(report);
+    assert_eq!(sandbox.files(), before);
+}
+
+#[test]
+fn a_manifest_that_cannot_be_read_is_critical() {
+    let sandbox = Sandbox::new();
+    sandbox.put_in_home(".config/rachi/packages.toml", "[flatpak\n");
+    let report = assert_json_ok(&sandbox.rachi(&["doctor"]), ExitCode::ProblemsFound);
+    assert_eq!(ids(&report, "findings"), ["pkg.manifest_invalid"]);
+    assert_eq!(report["findings"][0]["severity"], "critical");
+}
+
+#[test]
+fn a_package_database_with_a_left_lock_and_no_hook_is_a_warning_and_an_info() {
+    let sandbox = Sandbox::new();
+    sandbox.put("var/lib/pacman/db.lck", "");
+    sandbox.reply("pgrep", "");
+    sandbox.reply("pacman", "No database errors have been found!\n");
+    let report = assert_json_ok(&sandbox.rachi(&["doctor"]), ExitCode::ProblemsFound);
+    assert_eq!(
+        ids(&report, "findings"),
+        ["pkg.db_locked", "pkg.guard_hook_missing"]
+    );
+    assert_eq!(
+        report["summary"],
+        json!({"critical": 0, "warning": 1, "info": 1})
+    );
+}
+
+#[test]
+fn a_package_database_with_its_guard_in_place_is_clean() {
+    let sandbox = Sandbox::new();
+    sandbox.put("var/lib/pacman/local/.keep", "");
+    sandbox.put("usr/share/libalpm/hooks/00-rachi-guard.hook", "");
+    sandbox.put("usr/share/rachi/hooks/pacman-guard", "");
+    sandbox.reply("pgrep", "");
+    sandbox.reply("pacman", "");
+    let report = assert_json_ok(&sandbox.rachi_as(USER_UID, &["doctor"]), ExitCode::Ok);
+    assert_eq!(report["findings"], json!([]));
+}

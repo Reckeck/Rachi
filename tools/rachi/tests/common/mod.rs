@@ -90,6 +90,13 @@ impl Sandbox {
         fs::write(file, text).unwrap();
     }
 
+    /// A file under the home directory the sandbox gives the user.
+    pub fn put_in_home(&self, relative: &str, content: &str) {
+        let file = self.home().join(relative);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+
     /// The home directory the sandbox gives the user.
     pub fn home(&self) -> PathBuf {
         self.directory.path().join("home")

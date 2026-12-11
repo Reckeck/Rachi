@@ -1,0 +1,25 @@
+---
+source: tools/rachi/tests/doctor.rs
+expression: report
+---
+{
+  "findings": [
+    {
+      "evidence": "the manifest has a section `flatpak` with 1 package(s) and the module pkg.flatpak is not enabled: `rachi pkg sync` skips it",
+      "fix": {
+        "auto": false,
+        "command": "rachi module enable pkg.flatpak",
+        "hint": "Enable the module, or remove the section from the manifest"
+      },
+      "id": "pkg.module_disabled_section",
+      "severity": "warning"
+    }
+  ],
+  "fixed": [],
+  "schema": 1,
+  "summary": {
+    "critical": 0,
+    "info": 0,
+    "warning": 1
+  }
+}

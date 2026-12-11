@@ -3,10 +3,12 @@
 use clap::Args;
 use rachi_agent::{AgentError, DryRunFlag, Report, ids};
 use rachi_doctor::{Context, DoctorReport, Finding};
+use rachi_paths::UserPaths;
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::Environment;
+use crate::config::home_in_user_database;
 
 #[derive(Args)]
 pub struct Arguments {
@@ -63,7 +65,9 @@ pub fn run(
                 .detail("action", "repair the system"),
         );
     }
-    let mut context = Context::new(&mut *host, &environment.system, &*snapshots);
+    let user = UserPaths::from_env_or_home(|| home_in_user_database(environment));
+    let mut context =
+        Context::new(&mut *host, &environment.system, &*snapshots).with_user(user.as_ref());
     let report = rachi_doctor::run(&rachi_doctor::checks::all(), &mut context, repair);
     let text = render(&report);
     if report.has_problems() {
