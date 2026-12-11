@@ -188,9 +188,11 @@ of the rollback, the files are on the boot partition.
 | `finish` | writes the side kernel and the side initramfs over the usual names (each: temporary file, flush, rename; skipped when equal); writes the main configuration for the usual names, without checksums; writes the spare configuration (`limine.conf` at the root of the partition) when it differs; removes the side files; flushes | the main configuration names the side pair until the usual pair is whole, and the side pair is removed only after the main configuration stopped naming it |
 | `discard` | writes the main configuration from the spare one if it is gone; removes the side configuration first, then the side initramfs and kernel; flushes | the old pair |
 
-A main configuration that is gone after the commit (the boot loader then reads the spare one)
-is written again by `finish` from the spare one, and the side pair still gets the usual names:
-`prepare` returns only when that pair is whole and flushed.
+A main configuration that is gone after the commit (the boot loader then reads the spare one,
+which names the usual pair) is first written again by `finish` for the side pair, with fresh
+checksums, when both side files are there; only then are the usual files replaced, so no cut
+in between starts a kernel with the initramfs of another. The side pair still gets the usual
+names: `prepare` returns only when that pair is whole and flushed.
 
 `btrfs::boot::embedded_command_line(image)` reads the kernel command line a unified kernel
 image carries (its `.cmdline` section; `None` for a file that is not such an image), for
@@ -221,9 +223,9 @@ whole rollback was run on the model too (`tests/rollback_bios.rs`). The model ma
 whole or not at all; never run for real: the order as a whole on a machine, a write torn
 inside one call on FAT, a boot loader that reads a main configuration that is damaged rather
 than gone, `b2sum` against the checksum Limine computes, the image builder with `-g` inside
-the copy, `pkgbase` as the mark of the snapshot's kernel. Known gap: with the main
-configuration gone *and* a cut inside `finish` between the two copies, the spare configuration
-names a new kernel with the old initramfs.
+the copy, `pkgbase` as the mark of the snapshot's kernel. Known gap: a main configuration
+lost a second time, inside `finish` between the two copies, leaves the spare configuration
+naming a new kernel with the old initramfs.
 
 `rollback.json` (`RollbackRecord`): `schema`, `id`, `snapshot`, `previous`, `backup`, `image`,
 `created`, `modules_copy`, `after`, `earlier`, and `scheme` (`"bios"`; left out for UEFI, and a

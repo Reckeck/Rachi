@@ -363,6 +363,45 @@ fn a_main_configuration_lost_after_the_commit_is_written_again_for_the_new_pair(
 }
 
 #[test]
+fn a_cut_while_a_lost_main_configuration_is_made_up_for_starts_one_generation() {
+    let lose_main = |host: &RefCell<FakeHost>| {
+        host.borrow()
+            .tree_mut(|tree| tree.remove(&boot().join("limine/limine.conf")));
+    };
+    let clean = RefCell::new(machine());
+    let before = {
+        let pair = switch(&clean);
+        pair.prepare(&build()).unwrap();
+        pair.commit().unwrap();
+        lose_main(&clean);
+        let before = clean.borrow().transcript().len();
+        pair.finish().unwrap();
+        before
+    };
+    let calls = clean.borrow().transcript()[before..].to_vec();
+    assert!(calls.len() > 4, "{calls:?}");
+    let generations = [
+        (kernel_of(OLD_KERNEL), initramfs_of(OLD_KERNEL)),
+        (kernel_of(NEW_KERNEL), initramfs_of(NEW_KERNEL)),
+    ];
+    for (cut_at, line) in calls.iter().enumerate() {
+        let context = format!("cut before call {cut_at} `{line}`");
+        let shared = RefCell::new(machine());
+        let pair = switch(&shared);
+        pair.prepare(&build()).unwrap();
+        pair.commit().unwrap();
+        lose_main(&shared);
+        shared.borrow().fail_at(before + cut_at);
+        pair.finish().expect_err(&context);
+        let started = started_pair(&shared.borrow().tree(), &context);
+        assert!(generations.contains(&started), "{context}: a mixed pair");
+        shared.borrow().fail_at(usize::MAX);
+        pair.finish().unwrap();
+        assert_settled_on(&shared.borrow(), NEW_KERNEL, &context);
+    }
+}
+
+#[test]
 fn an_initramfs_the_builder_left_half_written_is_never_named_and_is_discarded() {
     let shared = RefCell::new(machine());
     let half = boot().join(format!("initramfs-linux.img.rollback-{ID}"));

@@ -510,6 +510,29 @@ impl<'host, H: Host> PairSwitch<'host, H> {
         Ok(digits.to_ascii_lowercase())
     }
 
+    /// With the main configuration gone the boot loader reads the spare
+    /// one, which names the usual pair: while `finish` replaces that pair
+    /// file by file, it would start a kernel with the initramfs of another.
+    /// So the main configuration is first written again for the side pair,
+    /// with its checksums, when that pair is whole. Returns what it wrote.
+    fn point_at_side_pair(&self, spare: Option<&str>) -> Result<Option<String>> {
+        let whole =
+            exists(self.host, &self.side.kernel)? && exists(self.host, &self.side.initramfs)?;
+        let spare = spare.and_then(|text| limine::parse(text).ok());
+        let Some(spare) = spare.filter(|config| whole && names(config, &self.usual)) else {
+            return Ok(None);
+        };
+        let to = (
+            limine::FileRef::new(&self.side.kernel_named)
+                .with_blake2b(self.checksum(&self.side.kernel)?),
+            limine::FileRef::new(&self.side.initramfs_named)
+                .with_blake2b(self.checksum(&self.side.initramfs)?),
+        );
+        let text = limine::render(&pointed(&spare, &self.usual, to));
+        self.write(&self.config, text.as_bytes())?;
+        Ok(Some(text))
+    }
+
     fn remove_side_files(&self) -> Result<()> {
         let mut removed = false;
         for file in [&self.side_config, &self.side.initramfs, &self.side.kernel] {
@@ -582,8 +605,11 @@ impl<H: Host> BootSwitch for PairSwitch<'_, H> {
     }
 
     fn finish(&self) -> Result<()> {
-        let main = self.read_text(&self.config)?;
         let spare = self.read_text(&self.spare_config)?;
+        let main = match self.read_text(&self.config)? {
+            Some(main) => Some(main),
+            None => self.point_at_side_pair(spare.as_deref())?,
+        };
         let parsed = main.as_deref().and_then(|text| limine::parse(text).ok());
         let started = parsed
             .as_ref()
