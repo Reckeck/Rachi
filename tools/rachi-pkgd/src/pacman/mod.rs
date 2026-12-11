@@ -2,4 +2,5 @@
 
 pub mod backend;
 pub mod change;
+pub mod plan;
 pub mod query;

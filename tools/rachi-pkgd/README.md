@@ -12,17 +12,18 @@ This is a platform crate: it may name system paths and the system package manage
 
 ## What is inside
 
-**A skeleton.** Both binaries parse `--json`, `--help` and `--version`, answer
-`module.deferred` (exit code 6) and exit: no socket, no bus name, no command of the package
-manager.
+`rachi-pkg-helper` is written. **`rachi-pkgd` is a skeleton**: it parses `--json`, `--help` and
+`--version`, answers `module.deferred` (exit code 6) and exits.
 
 | Module | Will hold | State |
 |---|---|---|
 | `pacman::query` | the output of the reading commands, parsed, and the command lines that ask for it | written |
+| `pacman::plan` | what an operation would do, asked of the tool itself; needs no rights | written |
 | `pacman::change` | package names checked, command lines built, output turned into progress, failures told apart, the verdict after a failure | written |
 | `pacman::backend` | the backend of the system package manager | empty |
-| `helper::core` | the steps of one privileged operation and what a failure leaves | written, not called by the binary yet |
-| `helper::service` | the D-Bus interface over the core | empty |
+| `helper::core` | the steps of one privileged operation and what a failure leaves | written |
+| `helper::service` | the D-Bus interface over the core, the question to polkit, the one place for an operation | written |
+| `helper::mailbox` | messages from the thread of an operation to the async code that waits | written |
 | `daemon::topics` | the topics the daemon answers | empty |
 
 `pacman::query` runs nothing: a builder returns an argument list (`env LC_ALL=C pacman …`, names
@@ -72,6 +73,30 @@ interrupted after its first package and rolled back, a locked database, an updat
 signed repositories, a mirror that does not answer, a full disk through this code, the rollback of a real root after
 a failure.
 
+### `helper::service`
+
+The interface `dev.rachios.Pkg1` at `/dev/rachios/Pkg1` on the system bus; operations and answers are JSON, an error is
+the envelope of `rachi-agent` (`rachi-dbus`).
+
+| Member | Does |
+|---|---|
+| `Apply(operation, ask)` → outcome | checks the request, asks polkit about the caller (`org.rachi.pkg.system`), runs the operation, answers when it has ended; `ask` allows a person to be asked |
+| `Cancel()` → whether something ran | only for the caller whose operation runs; it ends with the package at hand and is rolled back |
+| `GetState()` → state | the running operation and its last step |
+| `Progress(step)` | a signal for every step |
+
+Root does nothing for a caller before the confirmation but read the request: there is no `Plan` here, the caller works
+the plan out itself with `pacman::plan`. The question names the operation with every package, so nothing is confirmed
+unseen. One operation runs at a time, a second one is `pkg.busy` before anybody is asked. An operation runs on its own
+thread because `zbus` drives the connection on the thread that waits.
+
+The bus starts the process and it ends after a minute without a call. On SIGTERM or SIGINT it takes no new operation,
+asks the running one to stop at its next safe point and waits for it. The files that install it are in
+`distributions/arch/packaging/pkg-helper`.
+
+Its tests (`tests/helper_bus.rs`) run over a real `dbus-daemon` of their own with an authority and steps in memory; the
+daemon has to be installed. Never run yet: the system bus, the activation, the real polkit, a stop by systemd.
+
 The library half (`src/lib.rs`) is what the two binaries share; `src/daemon/main.rs` and
 `src/helper/main.rs` are the binaries.
 
@@ -81,7 +106,7 @@ The library half (`src/lib.rs`) is what the two binaries share; `src/daemon/main
 cargo test -p rachi-pkgd
 cargo test -p rachi-pkgd --test pacman_query
 scripts/test-pacman.sh
-cargo run -q -p rachi-pkgd --bin rachi-pkg-helper -- --json; echo $?
+cargo run -q -p rachi-pkgd --bin rachi-pkgd -- --json; echo $?
 ```
 
 The last one prints the envelope with `module.deferred` and `6`.

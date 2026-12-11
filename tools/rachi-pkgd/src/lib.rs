@@ -1,9 +1,6 @@
 //! What the two binaries of this package share: `rachi-pkgd`, the package
 //! daemon of a user, and `rachi-pkg-helper`, the one process that changes
 //! system packages as root.
-//!
-//! A skeleton: the modules are declared and empty until their tasks fill
-//! them, and both binaries answer `module.deferred` (see the README).
 
 pub mod daemon;
 pub mod helper;
@@ -21,7 +18,7 @@ struct Cli {
     output: OutputFlags,
 }
 
-/// What both binaries do until they are written: refuse, in the contract's
+/// What the daemon does until it is written: refuse, in the contract's
 /// own words, so that a caller sees "not yet" and not a crash.
 pub fn answer_deferred() -> ExitCode {
     let cli = match rachi_agent::parse::<Cli>() {

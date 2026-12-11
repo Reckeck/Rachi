@@ -2,17 +2,17 @@
 //!
 //! Who may ask is decided before this is called: here everybody is root.
 
-use rachi_agent::{AgentError, ids};
-use rachi_host::{Host, HostError};
+use rachi_agent::AgentError;
+use rachi_host::Host;
 use rachi_paths::SystemPaths;
-use rachi_pkg_core::engine::{SystemOp, SystemOutcome, SystemPackage, SystemPlan};
+use rachi_pkg_core::engine::{SystemOp, SystemOutcome};
 use rachi_pkg_core::errors::failed;
 use rachi_pkg_core::types::{BackendId, Progress};
 use rachi_snap::{RollbackOutcome, SnapshotFs};
 use rachi_tx::{Condition, NoChecks, Transactions, TxId, Who};
 
 use crate::pacman::change::{self, Change, Failure, ProgressWatch, Verdict};
-use crate::pacman::query;
+use crate::pacman::{plan, query};
 
 const SETTINGS: &str = "etc/pacman.conf";
 /// How many packages the description of a transaction names.
@@ -49,21 +49,6 @@ impl<'fs, H: Host + Clone> Core<'fs, H> {
         }
     }
 
-    /// What `operation` would do. Changes nothing and refuses what the tool
-    /// would refuse: a name nobody has, a package others need.
-    pub fn plan(&mut self, operation: &SystemOp) -> Result<SystemPlan, AgentError> {
-        match operation {
-            SystemOp::Install { names } => self.plan_install(&words(names)),
-            SystemOp::Remove { names } => self.plan_remove(&words(names)),
-            SystemOp::Update => self.plan_update(),
-            SystemOp::InstallFiles { .. } => Err(AgentError::new(
-                ids::MODULE_DEFERRED,
-                "installing package files is not written yet",
-            )
-            .detail("module", "pkg.aur")),
-        }
-    }
-
     /// Carries `operation` out inside a transaction: in the one that is
     /// open, or in one of its own, which is committed after a success, given
     /// up when nothing changed and rolled back when a failure left changes.
@@ -76,7 +61,7 @@ impl<'fs, H: Host + Clone> Core<'fs, H> {
     ) -> Result<SystemOutcome, AgentError> {
         self.refuse_unsafe_settings()?;
         self.transactions.guard_mutation()?;
-        let planned = self.plan(operation)?;
+        let planned = plan::plan(&mut self.host, operation)?;
         if planned.is_empty() {
             return Ok(SystemOutcome::default());
         }
@@ -183,68 +168,6 @@ impl<'fs, H: Host + Clone> Core<'fs, H> {
         let content = self.host.read(&path).map_err(AgentError::internal)?;
         let text = String::from_utf8_lossy(content.as_deref().unwrap_or_default()).into_owned();
         change::settings_refusal(&text).map_or(Ok(()), Err)
-    }
-
-    fn plan_install(&mut self, names: &[&str]) -> Result<SystemPlan, AgentError> {
-        let targets = query::parse_plan(&self.ask(&query::plan_install_command(names)?)?)?;
-        let state = change::observe(&mut self.host)?;
-        Ok(SystemPlan {
-            install: targets
-                .into_iter()
-                .filter(|target| !state.has(&target.name, &target.version))
-                .map(|target| SystemPackage {
-                    name: target.name,
-                    version: target.version,
-                })
-                .collect(),
-            mark: state
-                .not_asked_for(names)
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
-            complete: true,
-            ..SystemPlan::default()
-        })
-    }
-
-    fn plan_remove(&mut self, names: &[&str]) -> Result<SystemPlan, AgentError> {
-        let targets = query::parse_removal_plan(&self.ask(&query::plan_remove_command(names)?)?)?;
-        Ok(SystemPlan {
-            remove: targets
-                .into_iter()
-                .map(|target| SystemPackage {
-                    name: target.name,
-                    version: target.version,
-                })
-                .collect(),
-            complete: true,
-            ..SystemPlan::default()
-        })
-    }
-
-    fn plan_update(&mut self) -> Result<SystemPlan, AgentError> {
-        let targets = query::parse_plan(&self.ask(&query::plan_upgrade_command(None)?)?)?;
-        Ok(SystemPlan {
-            install: targets
-                .into_iter()
-                .map(|target| SystemPackage {
-                    name: target.name,
-                    version: target.version,
-                })
-                .collect(),
-            ..SystemPlan::default()
-        })
-    }
-
-    fn ask(&mut self, argv: &[String]) -> Result<rachi_host::Output, AgentError> {
-        let words: Vec<&str> = argv.iter().map(String::as_str).collect();
-        self.host.query(&words).map_err(|error: HostError| {
-            failed(
-                &pacman(),
-                &format!("{}: {}", error.operation(), error.cause()),
-                false,
-            )
-        })
     }
 }
 

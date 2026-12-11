@@ -1,0 +1,14 @@
+[Unit]
+Description=Changes system packages for rachi-pkgd
+Documentation=https://github.com/Reckeck/Rachi
+
+[Service]
+Type=dbus
+BusName=dev.rachios.Pkg1
+ExecStart=/usr/bin/rachi-pkg-helper
+# Only the helper hears the stop: it asks the package manager to end with the
+# package at hand and settles the transaction. A signal to the package manager
+# itself, or a kill in the middle, leaves a package that is installed by name
+# and has no files.
+KillMode=mixed
+TimeoutStopSec=5min

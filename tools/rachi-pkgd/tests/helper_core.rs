@@ -8,6 +8,7 @@ use rachi_host::{FakeHost, Output};
 use rachi_paths::SystemPaths;
 use rachi_pkg_core::engine::{SystemOp, SystemOutcome, SystemPlan};
 use rachi_pkgd::helper::core::Core;
+use rachi_pkgd::pacman::plan;
 use rachi_snap::MemSnapshotFs;
 use rachi_tx::{Condition, NoChecks, Transactions, TxRecordState, Who};
 
@@ -54,7 +55,7 @@ impl World {
     }
 
     fn plan(&self, operation: &SystemOp) -> Result<SystemPlan, AgentError> {
-        Core::new(&self.fs, self.host.clone(), &self.paths).plan(operation)
+        plan::plan(&mut self.host.clone(), operation)
     }
 
     fn apply(&self, operation: &SystemOp) -> Result<SystemOutcome, AgentError> {
