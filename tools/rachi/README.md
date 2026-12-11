@@ -18,6 +18,18 @@ only; the logic lives in the `rachi-*` crates so that other front ends share it.
 | `rachi config validate` | checks the user's layer and the `schema` field of the machine's files | 0, 1, 2, 4 | no | nothing |
 | `rachi config diff` | lists where the user's layer differs from the defaults | 0, 1, 2, 4 | no | nothing |
 | `rachi config reset [<key>] [--dry-run]` | drops a key, a file or the whole user's layer | 0, 1, 2 | no | the user's layer |
+| `rachi pkg search <query> [--via <id>]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
+| `rachi pkg info <package> [--via <id>]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
+| `rachi pkg list [--via <id>]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
+| `rachi pkg diff [--via <id>]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
+| `rachi pkg install <package>… [--via <id>] [--dry-run]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
+| `rachi pkg remove <package>… [--via <id>] [--dry-run]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
+| `rachi pkg update [--via <id>] [--dry-run]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
+| `rachi pkg sync [--prune] [--via <id>] [--dry-run]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
+| `rachi module list` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
+| `rachi module info <kind>.<id>` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
+| `rachi module enable <kind>.<id> [--dry-run]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
+| `rachi module disable <kind>.<id> [--dry-run]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
 | `rachi schema errors\|state\|doctor\|tx\|config` | prints a JSON Schema: the exit codes and every error id with the fields of its `details`, or what the command prints (for `tx` the state file too, for `config` every configuration file) | 0, 2 | no | nothing |
 
 All take `--json`. Under `--dry-run` a command changes nothing and gives the same refusals.
@@ -46,6 +58,7 @@ What stands behind a code:
 | 4 | `config get`, `config diff`, `tx commit` | `config.invalid`: the user's file cannot be trusted; the transaction stays open |
 | 5 | `tx begin`, `tx commit`, `tx rollback` | `system.snapshot_boot`: the system is booted from a snapshot |
 | 6 | `tx begin --home` | `module.unsupported`: the home directories are not snapshotted on this system |
+| 6 | `pkg …`, `module …` | `module.deferred`: the skeleton of milestone M5; the arguments are parsed and nothing else happens |
 
 The table lists what `tests/contract.rs` proves.
 

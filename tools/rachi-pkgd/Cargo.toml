@@ -1,0 +1,39 @@
+[package]
+name = "rachi-pkgd"
+description = "The package daemon of a user and the privileged helper that changes system packages"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "rachi-pkgd"
+path = "src/daemon/main.rs"
+
+[[bin]]
+name = "rachi-pkg-helper"
+path = "src/helper/main.rs"
+
+[dependencies]
+rachi-agent = { workspace = true }
+rachi-dbus = { workspace = true }
+rachi-host = { workspace = true }
+rachi-ipc = { workspace = true }
+rachi-module = { workspace = true }
+rachi-paths = { workspace = true }
+rachi-pkg-core = { workspace = true }
+rachi-snap = { workspace = true }
+rachi-tx = { workspace = true }
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+schemars = "1.2.3"
+zbus = "6.6.0"
+
+[dev-dependencies]
+insta = { version = "1.49.0", features = ["json"] }
+tempfile = "3.27.0"

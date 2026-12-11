@@ -3,6 +3,8 @@
 mod config;
 mod doctor;
 mod errors;
+mod module;
+mod pkg;
 #[cfg(debug_assertions)]
 mod sandbox;
 mod state;
@@ -146,6 +148,16 @@ enum Command {
         #[command(subcommand)]
         command: config::Command,
     },
+    /// Search, install and remove packages; bring the system to the manifest
+    Pkg {
+        #[command(subcommand)]
+        command: pkg::Command,
+    },
+    /// List, enable and disable modules
+    Module {
+        #[command(subcommand)]
+        command: module::Command,
+    },
     /// Print a JSON Schema: of a command's output or of the error ids
     Schema {
         #[arg(value_enum)]
@@ -185,6 +197,8 @@ fn main() -> ExitCode {
         Command::Doctor(arguments) => emit(doctor::run(arguments, &environment), json),
         Command::Tx { command } => emit(tx::run(command, &environment), json),
         Command::Config { command } => emit(config::run(command, &environment), json),
+        Command::Pkg { command } => emit(pkg::run(command), json),
+        Command::Module { command } => emit(module::run(command), json),
         Command::Schema { name } => match schema(*name) {
             Ok(report) => emit(Ok(report), true),
             failed => emit(failed, json),

@@ -214,6 +214,30 @@ const TABLE: &[Row] = &[
     gives("config reset", 0).on(user_layer_differs_from_the_defaults),
     refuses("config reset", 1, "internal.error").without_home(),
     refuses("config reset", 2, "config.unknown_key").with(&["snapshots.no.such"]),
+    refuses("pkg search", 2, "input.invalid"),
+    refuses("pkg search", 6, "module.deferred").with(&["editor"]),
+    refuses("pkg info", 2, "input.invalid"),
+    refuses("pkg info", 6, "module.deferred").with(&["editor"]),
+    refuses("pkg list", 2, "input.invalid").with(&["everything"]),
+    refuses("pkg list", 6, "module.deferred"),
+    refuses("pkg diff", 2, "input.invalid").with(&["everything"]),
+    refuses("pkg diff", 6, "module.deferred"),
+    refuses("pkg install", 2, "input.invalid"),
+    refuses("pkg install", 6, "module.deferred").with(&["editor", "--dry-run"]),
+    refuses("pkg remove", 2, "input.invalid"),
+    refuses("pkg remove", 6, "module.deferred").with(&["editor", "--via", "flatpak"]),
+    refuses("pkg update", 2, "input.invalid").with(&["everything"]),
+    refuses("pkg update", 6, "module.deferred"),
+    refuses("pkg sync", 2, "input.invalid").with(&["everything"]),
+    refuses("pkg sync", 6, "module.deferred").with(&["--prune"]),
+    refuses("module list", 2, "input.invalid").with(&["everything"]),
+    refuses("module list", 6, "module.deferred"),
+    refuses("module info", 2, "input.invalid"),
+    refuses("module info", 6, "module.deferred").with(&["pkg.flatpak"]),
+    refuses("module enable", 2, "input.invalid"),
+    refuses("module enable", 6, "module.deferred").with(&["pkg.flatpak"]),
+    refuses("module disable", 2, "input.invalid"),
+    refuses("module disable", 6, "module.deferred").with(&["pkg.flatpak", "--dry-run"]),
     gives("schema", 0).with(&["errors"]),
     refuses("schema", 2, "input.invalid").with(&["nothing"]),
 ];
@@ -300,13 +324,39 @@ fn the_table_has_every_subcommand_and_no_other() {
     );
 }
 
+/// A command whose implementation is deferred has no success to show yet:
+/// its rows are the refusal `module.deferred` and invalid input. A group
+/// leaves this list in the change that writes its first command.
+const DEFERRED_GROUPS: &[&str] = &["pkg ", "module "];
+
+fn is_deferred(command: &str) -> bool {
+    DEFERRED_GROUPS
+        .iter()
+        .any(|group| command.starts_with(group))
+}
+
 #[test]
 fn every_subcommand_has_a_row_for_success_and_one_for_invalid_input() {
     for (command, codes) in codes_of_the_table() {
+        let answer = if is_deferred(&command) { 6 } else { 0 };
         assert!(
-            codes.contains(&0) && codes.contains(&2),
+            codes.contains(&answer) && codes.contains(&2),
             "`{command}` has rows for {codes:?} only"
         );
+    }
+}
+
+#[test]
+fn a_deferred_command_only_ever_says_deferred() {
+    for row in TABLE.iter().filter(|row| is_deferred(row.command)) {
+        match row.answer {
+            Answer::Refused("module.deferred") => assert_eq!(row.code, 6, "`{}`", row.command),
+            Answer::Refused("input.invalid") => assert_eq!(row.code, 2, "`{}`", row.command),
+            _ => panic!(
+                "`{}` is listed as deferred and has another row",
+                row.command
+            ),
+        }
     }
 }
 

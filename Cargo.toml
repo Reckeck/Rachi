@@ -19,6 +19,10 @@ rachi-boot = { path = "crates/rachi-boot", version = "0.0.0" }
 rachi-host = { path = "crates/rachi-host", version = "0.0.0" }
 rachi-snap = { path = "crates/rachi-snap", version = "0.0.0" }
 rachi-tx = { path = "crates/rachi-tx", version = "0.0.0" }
+rachi-ipc = { path = "crates/rachi-ipc", version = "0.0.0" }
+rachi-dbus = { path = "crates/rachi-dbus", version = "0.0.0" }
+rachi-module = { path = "crates/rachi-module", version = "0.0.0" }
+rachi-pkg-core = { path = "crates/rachi-pkg-core", version = "0.0.0" }
 rachi-config = { path = "crates/rachi-config", version = "0.0.0" }
 rachi-state = { path = "crates/rachi-state", version = "0.0.0" }
 rachi-doctor = { path = "crates/rachi-doctor", version = "0.0.0" }
