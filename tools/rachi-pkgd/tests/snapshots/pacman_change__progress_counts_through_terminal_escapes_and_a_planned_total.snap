@@ -1,0 +1,104 @@
+---
+source: tools/rachi-pkgd/tests/pacman_change.rs
+expression: "progress_of(\"kill9-Syu-many\", Some(3))"
+---
+[
+    Progress {
+        phase: Download,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Download,
+        package: Some(
+            "rachi-test",
+        ),
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Resolve,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Resolve,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Resolve,
+        package: None,
+        done: Some(
+            0,
+        ),
+        total: Some(
+            3,
+        ),
+    },
+    Progress {
+        phase: Download,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Download,
+        package: Some(
+            "many",
+        ),
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Configure,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: Some(
+            "many",
+        ),
+        done: Some(
+            1,
+        ),
+        total: Some(
+            3,
+        ),
+    },
+]

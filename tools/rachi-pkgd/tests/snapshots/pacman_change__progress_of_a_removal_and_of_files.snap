@@ -1,0 +1,120 @@
+---
+source: tools/rachi-pkgd/tests/pacman_change.rs
+expression: "(progress_of(\"Rs-b\", None), progress_of(\"U-f\", None))"
+---
+(
+    [
+        Progress {
+            phase: Resolve,
+            package: None,
+            done: None,
+            total: None,
+        },
+        Progress {
+            phase: Resolve,
+            package: None,
+            done: Some(
+                0,
+            ),
+            total: Some(
+                2,
+            ),
+        },
+        Progress {
+            phase: Install,
+            package: None,
+            done: None,
+            total: None,
+        },
+        Progress {
+            phase: Remove,
+            package: Some(
+                "b",
+            ),
+            done: Some(
+                1,
+            ),
+            total: Some(
+                2,
+            ),
+        },
+        Progress {
+            phase: Remove,
+            package: Some(
+                "a",
+            ),
+            done: Some(
+                2,
+            ),
+            total: Some(
+                2,
+            ),
+        },
+    ],
+    [
+        Progress {
+            phase: Resolve,
+            package: None,
+            done: None,
+            total: None,
+        },
+        Progress {
+            phase: Resolve,
+            package: None,
+            done: None,
+            total: None,
+        },
+        Progress {
+            phase: Resolve,
+            package: None,
+            done: Some(
+                0,
+            ),
+            total: Some(
+                1,
+            ),
+        },
+        Progress {
+            phase: Install,
+            package: None,
+            done: None,
+            total: None,
+        },
+        Progress {
+            phase: Install,
+            package: None,
+            done: None,
+            total: None,
+        },
+        Progress {
+            phase: Install,
+            package: None,
+            done: None,
+            total: None,
+        },
+        Progress {
+            phase: Install,
+            package: None,
+            done: None,
+            total: None,
+        },
+        Progress {
+            phase: Install,
+            package: None,
+            done: None,
+            total: None,
+        },
+        Progress {
+            phase: Install,
+            package: Some(
+                "f",
+            ),
+            done: Some(
+                1,
+            ),
+            total: Some(
+                1,
+            ),
+        },
+    ],
+)

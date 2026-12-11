@@ -1,0 +1,104 @@
+---
+source: tools/rachi-pkgd/tests/pacman_change.rs
+expression: "progress_of(\"S-b\", None)"
+---
+[
+    Progress {
+        phase: Resolve,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Resolve,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Resolve,
+        package: None,
+        done: Some(
+            0,
+        ),
+        total: Some(
+            2,
+        ),
+    },
+    Progress {
+        phase: Download,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Download,
+        package: Some(
+            "a",
+        ),
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Download,
+        package: Some(
+            "b",
+        ),
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: Some(
+            "a",
+        ),
+        done: Some(
+            1,
+        ),
+        total: Some(
+            2,
+        ),
+    },
+    Progress {
+        phase: Install,
+        package: Some(
+            "b",
+        ),
+        done: Some(
+            2,
+        ),
+        total: Some(
+            2,
+        ),
+    },
+]

@@ -1,0 +1,3 @@
+error: Partition /small too full: 1261 blocks needed, 766 blocks free
+error: not enough free disk space
+error: failed to commit transaction (not enough free disk space)

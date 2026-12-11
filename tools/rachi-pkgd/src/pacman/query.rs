@@ -80,7 +80,7 @@ pub fn check_name(name: &str) -> Result<&str, AgentError> {
     )
 }
 
-fn command(options: &[&str], names: &[&str]) -> Result<Vec<String>, AgentError> {
+pub(crate) fn command(options: &[&str], names: &[&str]) -> Result<Vec<String>, AgentError> {
     let names = names
         .iter()
         .map(|name| check_name(name))
@@ -183,7 +183,7 @@ pub fn database_check_command() -> Vec<String> {
     fixed(&["-Dk"])
 }
 
-fn fixed(options: &[&str]) -> Vec<String> {
+pub(crate) fn fixed(options: &[&str]) -> Vec<String> {
     ["env", "LC_ALL=C", "pacman"]
         .into_iter()
         .chain(options.iter().copied())
@@ -480,7 +480,7 @@ fn parse_size(text: &str) -> Result<u64, AgentError> {
 /// What a failed command says, as the error that tells the cases apart: an
 /// unknown name is `pkg.not_found`, everything else `pkg.failed` and nothing
 /// changed.
-fn failure(output: &Output) -> AgentError {
+pub(crate) fn failure(output: &Output) -> AgentError {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let text = [stdout.trim(), stderr.trim()]
@@ -505,7 +505,7 @@ fn failure(output: &Output) -> AgentError {
     failed(reason)
 }
 
-fn unknown_name(line: &str) -> Option<&str> {
+pub(crate) fn unknown_name(line: &str) -> Option<&str> {
     let line = line.strip_prefix("error: ")?;
     if let Some(name) = line.strip_prefix("target not found: ") {
         return Some(name);
@@ -520,7 +520,7 @@ fn unexpected(what: &str, text: &str) -> AgentError {
     ))
 }
 
-fn failed(reason: String) -> AgentError {
+pub(crate) fn failed(reason: String) -> AgentError {
     AgentError::new(FAILED, format!("pacman failed: {reason}"))
         .detail("backend", BACKEND)
         .detail("changed", false)

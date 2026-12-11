@@ -2,36 +2,11 @@
 //! printed (`tests/fixtures/pacman`, copied from the experiment E2 unchanged)
 //! and over text made by hand.
 
-use std::fs;
-use std::path::PathBuf;
-
 use rachi_agent::AgentError;
-use rachi_host::Output;
 use rachi_pkgd::pacman::query::{self, check_name};
 
-/// The recording `<name>.stdout` and `<name>.stderr`; a missing file is an
-/// empty stream, as the experiment stored it.
-fn recorded(name: &str, status: i32) -> Output {
-    let stream = |extension: &str| {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/pacman")
-            .join(format!("{name}.{extension}"));
-        fs::read(path).unwrap_or_default()
-    };
-    Output {
-        status,
-        stdout: stream("stdout"),
-        stderr: stream("stderr"),
-    }
-}
-
-fn typed(status: i32, stdout: &str, stderr: &str) -> Output {
-    Output {
-        status,
-        stdout: stdout.into(),
-        stderr: stderr.into(),
-    }
-}
+mod common;
+use common::{recorded, typed};
 
 fn envelope(error: &AgentError) -> serde_json::Value {
     serde_json::to_value(error.envelope()).expect("an envelope is JSON")

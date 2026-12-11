@@ -1,0 +1,16 @@
+---
+source: tools/rachi-pkgd/tests/pacman_change.rs
+expression: envelope(&refusal)
+---
+{
+  "error": {
+    "code": 1,
+    "details": {
+      "backend": "pacman",
+      "changed": false,
+      "reason": "CheckSpace is not enabled in the [options] section of pacman.conf: on a full disk a package would be recorded as installed with damaged files. Add the line `CheckSpace` to [options] and try again"
+    },
+    "id": "pkg.failed",
+    "message": "pacman failed: CheckSpace is not enabled in the [options] section of pacman.conf: on a full disk a package would be recorded as installed with damaged files. Add the line `CheckSpace` to [options] and try again"
+  }
+}

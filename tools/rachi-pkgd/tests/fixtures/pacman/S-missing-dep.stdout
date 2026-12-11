@@ -1,0 +1,6 @@
+resolving dependencies...
+:: The following package cannot be upgraded due to unresolvable dependencies:
+      d
+
+:: Do you want to skip the above package for this upgrade? [y/N] 
+:: unable to satisfy dependency 'nosuch' required by d

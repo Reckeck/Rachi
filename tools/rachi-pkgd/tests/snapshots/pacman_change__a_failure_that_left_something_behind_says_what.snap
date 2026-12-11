@@ -1,0 +1,16 @@
+---
+source: tools/rachi-pkgd/tests/pacman_change.rs
+expression: envelope(&error)
+---
+{
+  "error": {
+    "code": 1,
+    "details": {
+      "backend": "pacman",
+      "changed": true,
+      "reason": "resolving dependencies...\nlooking for conflicting packages...\n\nPackages (1) a-2.0-1\n\nTotal Installed Size:  0.00 MiB\n\n:: Proceed with installation? [Y/n] \nchecking keyring...\nchecking package integrity...\nloading package files...\nchecking for file conflicts...\n:: Processing package changes...\ninstalling a...\nErrors occurred, no packages were upgraded.\nerror: could not extract /small/root/var/lib/pacman/local/a-2.0-1/mtree (Write failed)\nerror: could not extract /small/root/usr/share/a/data (Write failed)\nerror: could not extract /small/root/usr/bin/a (Write failed)\nerror: problem occurred while installing a\nerror: could not commit transaction\nerror: failed to commit transaction (transaction aborted)\nleft behind: big 1.0-1 was added"
+    },
+    "id": "pkg.failed",
+    "message": "pacman failed: resolving dependencies...\nlooking for conflicting packages...\n\nPackages (1) a-2.0-1\n\nTotal Installed Size:  0.00 MiB\n\n:: Proceed with installation? [Y/n] \nchecking keyring...\nchecking package integrity...\nloading package files...\nchecking for file conflicts...\n:: Processing package changes...\ninstalling a...\nErrors occurred, no packages were upgraded.\nerror: could not extract /small/root/var/lib/pacman/local/a-2.0-1/mtree (Write failed)\nerror: could not extract /small/root/usr/share/a/data (Write failed)\nerror: could not extract /small/root/usr/bin/a (Write failed)\nerror: problem occurred while installing a\nerror: could not commit transaction\nerror: failed to commit transaction (transaction aborted)"
+  }
+}

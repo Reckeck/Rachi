@@ -1,0 +1,10 @@
+---
+source: tools/rachi-pkgd/tests/pacman_change.rs
+expression: host.transcript()
+---
+[
+    "run: env LC_ALL=C pacman -S --needed --noconfirm -- b c",
+    "run: env LC_ALL=C pacman -Rs --noconfirm -- b",
+    "run: env LC_ALL=C pacman -Syu --noconfirm",
+    "run: env LC_ALL=C pacman -U --noconfirm -- /w/pkgs/f-1.0-1-any.pkg.tar.zst",
+]

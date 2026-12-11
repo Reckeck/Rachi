@@ -1,0 +1,2 @@
+error: failed to commit transaction (conflicting files)
+c: /w/root/usr/share/a/data exists in filesystem (owned by a)

@@ -1,0 +1,271 @@
+---
+source: tools/rachi-pkgd/tests/pacman_change.rs
+expression: seen
+---
+[
+  [
+    "file_conflict",
+    "FileConflict",
+    {
+      "error": {
+        "code": 1,
+        "details": {
+          "backend": "pacman",
+          "changed": false,
+          "reason": "resolving dependencies...\nlooking for conflicting packages...\n\nPackages (1) c-1.0-1\n\nTotal Download Size:   0.00 MiB\nTotal Installed Size:  0.00 MiB\n\n:: Proceed with installation? [Y/n] \n:: Retrieving packages...\n c-1.0-1-any downloading...\nchecking keyring...\nchecking package integrity...\nloading package files...\nchecking for file conflicts...\nErrors occurred, no packages were upgraded.\nerror: failed to commit transaction (conflicting files)\nc: /w/root/usr/share/a/data exists in filesystem (owned by a)"
+        },
+        "id": "pkg.failed",
+        "message": "pacman failed: resolving dependencies...\nlooking for conflicting packages...\n\nPackages (1) c-1.0-1\n\nTotal Download Size:   0.00 MiB\nTotal Installed Size:  0.00 MiB\n\n:: Proceed with installation? [Y/n] \n:: Retrieving packages...\n c-1.0-1-any downloading...\nchecking keyring...\nchecking package integrity...\nloading package files...\nchecking for file conflicts...\nErrors occurred, no packages were upgraded.\nerror: failed to commit transaction (conflicting files)\nc: /w/root/usr/share/a/data exists in filesystem (owned by a)"
+      }
+    }
+  ],
+  [
+    "locked",
+    "Busy",
+    {
+      "error": {
+        "code": 1,
+        "details": {},
+        "id": "pkg.busy",
+        "message": "the database is locked: error: failed to init transaction (unable to lock database)\nerror: could not lock database: File exists\n  if you're sure a package manager is not already\n  running, you can remove /w/root/var/lib/pacman/db.lck"
+      }
+    }
+  ],
+  [
+    "stale_database",
+    "DatabaseStale",
+    {
+      "error": {
+        "code": 1,
+        "details": {
+          "backend": "pacman",
+          "package": "big"
+        },
+        "id": "pkg.db_stale",
+        "message": "the mirror no longer has a file the database lists; update the database first: resolving dependencies...\nlooking for conflicting packages...\n\nPackages (1) big-1.0-1\n\nTotal Download Size:   4.77 MiB\nTotal Installed Size:  4.77 MiB\n\n:: Proceed with installation? [Y/n] \n:: Retrieving packages...\n big-1.0-1-any downloading...\nErrors occurred, no packages were upgraded.\nerror: failed retrieving file 'big-1.0-1-any.pkg.tar.zst' from disk : Could not open file /w/repo/big-1.0-1-any.pkg.tar.zst\nwarning: failed to retrieve some files\nerror: failed to commit transaction (download library error)"
+      }
+    }
+  ],
+  [
+    "disk_full_checkspace",
+    "NoSpace",
+    {
+      "error": {
+        "code": 1,
+        "details": {
+          "backend": "pacman",
+          "changed": false,
+          "reason": "resolving dependencies...\nlooking for conflicting packages...\n\nPackages (1) big-1.0-1\n\nTotal Installed Size:  4.77 MiB\n\n:: Proceed with installation? [Y/n] \nchecking keyring...\nchecking package integrity...\nloading package files...\nchecking for file conflicts...\nchecking available disk space...\nErrors occurred, no packages were upgraded.\nerror: Partition /small too full: 1261 blocks needed, 766 blocks free\nerror: not enough free disk space\nerror: failed to commit transaction (not enough free disk space)"
+        },
+        "id": "pkg.failed",
+        "message": "pacman failed: resolving dependencies...\nlooking for conflicting packages...\n\nPackages (1) big-1.0-1\n\nTotal Installed Size:  4.77 MiB\n\n:: Proceed with installation? [Y/n] \nchecking keyring...\nchecking package integrity...\nloading package files...\nchecking for file conflicts...\nchecking available disk space...\nErrors occurred, no packages were upgraded.\nerror: Partition /small too full: 1261 blocks needed, 766 blocks free\nerror: not enough free disk space\nerror: failed to commit transaction (not enough free disk space)"
+      }
+    }
+  ],
+  [
+    "disk_full_download",
+    "NoSpace",
+    {
+      "error": {
+        "code": 1,
+        "details": {
+          "backend": "pacman",
+          "changed": false,
+          "reason": "resolving dependencies...\nlooking for conflicting packages...\n\nPackages (1) big-1.0-1\n\nTotal Download Size:   4.77 MiB\nTotal Installed Size:  4.77 MiB\n\n:: Proceed with installation? [Y/n] \n:: Retrieving packages...\n big-1.0-1-any downloading...\nErrors occurred, no packages were upgraded.\nerror: failed retrieving file 'big-1.0-1-any.pkg.tar.zst' from disk : Failure writing output to destination, passed 16383 returned 8383\nwarning: failed to retrieve some files\nerror: failed to commit transaction (download library error)"
+        },
+        "id": "pkg.failed",
+        "message": "pacman failed: resolving dependencies...\nlooking for conflicting packages...\n\nPackages (1) big-1.0-1\n\nTotal Download Size:   4.77 MiB\nTotal Installed Size:  4.77 MiB\n\n:: Proceed with installation? [Y/n] \n:: Retrieving packages...\n big-1.0-1-any downloading...\nErrors occurred, no packages were upgraded.\nerror: failed retrieving file 'big-1.0-1-any.pkg.tar.zst' from disk : Failure writing output to destination, passed 16383 returned 8383\nwarning: failed to retrieve some files\nerror: failed to commit transaction (download library error)"
+      }
+    }
+  ],
+  [
+    "disk_full_extract",
+    "NoSpace",
+    {
+      "error": {
+        "code": 1,
+        "details": {
+          "backend": "pacman",
+          "changed": false,
+          "reason": "resolving dependencies...\nlooking for conflicting packages...\n\nPackages (1) a-2.0-1\n\nTotal Installed Size:  0.00 MiB\n\n:: Proceed with installation? [Y/n] \nchecking keyring...\nchecking package integrity...\nloading package files...\nchecking for file conflicts...\n:: Processing package changes...\ninstalling a...\nErrors occurred, no packages were upgraded.\nerror: could not extract /small/root/var/lib/pacman/local/a-2.0-1/mtree (Write failed)\nerror: could not extract /small/root/usr/share/a/data (Write failed)\nerror: could not extract /small/root/usr/bin/a (Write failed)\nerror: problem occurred while installing a\nerror: could not commit transaction\nerror: failed to commit transaction (transaction aborted)"
+        },
+        "id": "pkg.failed",
+        "message": "pacman failed: resolving dependencies...\nlooking for conflicting packages...\n\nPackages (1) a-2.0-1\n\nTotal Installed Size:  0.00 MiB\n\n:: Proceed with installation? [Y/n] \nchecking keyring...\nchecking package integrity...\nloading package files...\nchecking for file conflicts...\n:: Processing package changes...\ninstalling a...\nErrors occurred, no packages were upgraded.\nerror: could not extract /small/root/var/lib/pacman/local/a-2.0-1/mtree (Write failed)\nerror: could not extract /small/root/usr/share/a/data (Write failed)\nerror: could not extract /small/root/usr/bin/a (Write failed)\nerror: problem occurred while installing a\nerror: could not commit transaction\nerror: failed to commit transaction (transaction aborted)"
+      }
+    }
+  ],
+  [
+    "hook_refused",
+    "HookRefused",
+    {
+      "error": {
+        "code": 1,
+        "details": {
+          "backend": "pacman",
+          "changed": false,
+          "reason": "resolving dependencies...\nlooking for conflicting packages...\n\nPackages (1) big-1.0-1\n\nTotal Download Size:   4.77 MiB\nTotal Installed Size:  4.77 MiB\n\n:: Proceed with installation? [Y/n] \n:: Retrieving packages...\n big-1.0-1-any downloading...\nchecking keyring...\nchecking package integrity...\nloading package files...\nchecking for file conflicts...\n:: Running pre-transaction hooks...\n(1/1) Checking that the system does not wait for a restart\nrachi: the system waits for a restart (/run/rachi/reboot-pending); no package changes until then\nErrors occurred, no packages were upgraded.\nerror: command failed to execute correctly\nerror: failed to commit transaction (failed to run transaction hooks)"
+        },
+        "id": "pkg.failed",
+        "message": "pacman failed: resolving dependencies...\nlooking for conflicting packages...\n\nPackages (1) big-1.0-1\n\nTotal Download Size:   4.77 MiB\nTotal Installed Size:  4.77 MiB\n\n:: Proceed with installation? [Y/n] \n:: Retrieving packages...\n big-1.0-1-any downloading...\nchecking keyring...\nchecking package integrity...\nloading package files...\nchecking for file conflicts...\n:: Running pre-transaction hooks...\n(1/1) Checking that the system does not wait for a restart\nrachi: the system waits for a restart (/run/rachi/reboot-pending); no package changes until then\nErrors occurred, no packages were upgraded.\nerror: command failed to execute correctly\nerror: failed to commit transaction (failed to run transaction hooks)"
+      }
+    }
+  ],
+  [
+    "hook_missing",
+    "HookRefused",
+    {
+      "error": {
+        "code": 1,
+        "details": {
+          "backend": "pacman",
+          "changed": false,
+          "reason": "checking dependencies...\n\nPackages (1) big-1.0-1\n\nTotal Removed Size:  4.77 MiB\n\n:: Do you want to remove these packages? [Y/n] \n:: Running pre-transaction hooks...\n(1/1) Checking that the system does not wait for a restart\ncall to execv failed (No such file or directory)\nerror: command failed to execute correctly\nerror: failed to commit transaction (failed to run transaction hooks)"
+        },
+        "id": "pkg.failed",
+        "message": "pacman failed: checking dependencies...\n\nPackages (1) big-1.0-1\n\nTotal Removed Size:  4.77 MiB\n\n:: Do you want to remove these packages? [Y/n] \n:: Running pre-transaction hooks...\n(1/1) Checking that the system does not wait for a restart\ncall to execv failed (No such file or directory)\nerror: command failed to execute correctly\nerror: failed to commit transaction (failed to run transaction hooks)"
+      }
+    }
+  ],
+  [
+    "not_root",
+    "NotRoot",
+    {
+      "error": {
+        "code": 1,
+        "details": {
+          "backend": "pacman",
+          "changed": false,
+          "reason": "error: you cannot perform this operation unless you are root."
+        },
+        "id": "pkg.failed",
+        "message": "pacman failed: error: you cannot perform this operation unless you are root."
+      }
+    }
+  ],
+  [
+    "missing_dependency",
+    "MissingDependency",
+    {
+      "error": {
+        "code": 1,
+        "details": {
+          "backend": "pacman",
+          "changed": false,
+          "reason": "resolving dependencies...\n:: The following package cannot be upgraded due to unresolvable dependencies:\n      d\n\n:: Do you want to skip the above package for this upgrade? [y/N] \n:: unable to satisfy dependency 'nosuch' required by d\nwarning: cannot resolve \"nosuch\", a dependency of \"d\"\nerror: failed to prepare transaction (could not satisfy dependencies)"
+        },
+        "id": "pkg.failed",
+        "message": "pacman failed: resolving dependencies...\n:: The following package cannot be upgraded due to unresolvable dependencies:\n      d\n\n:: Do you want to skip the above package for this upgrade? [y/N] \n:: unable to satisfy dependency 'nosuch' required by d\nwarning: cannot resolve \"nosuch\", a dependency of \"d\"\nerror: failed to prepare transaction (could not satisfy dependencies)"
+      }
+    }
+  ],
+  [
+    "unknown_target",
+    "NotFound",
+    {
+      "error": {
+        "code": 2,
+        "details": {
+          "backend": "pacman",
+          "package": "zzzz"
+        },
+        "id": "pkg.not_found",
+        "message": "no package `zzzz`"
+      }
+    }
+  ],
+  [
+    "required_by_another",
+    "MissingDependency",
+    {
+      "error": {
+        "code": 1,
+        "details": {
+          "backend": "pacman",
+          "changed": false,
+          "reason": "checking dependencies...\n:: removing a breaks dependency 'a' required by b\nerror: failed to prepare transaction (could not satisfy dependencies)"
+        },
+        "id": "pkg.failed",
+        "message": "pacman failed: checking dependencies...\n:: removing a breaks dependency 'a' required by b\nerror: failed to prepare transaction (could not satisfy dependencies)"
+      }
+    }
+  ],
+  [
+    "missing_file",
+    "Unknown",
+    {
+      "error": {
+        "code": 1,
+        "details": {
+          "backend": "pacman",
+          "changed": false,
+          "reason": "loading packages...\nerror: '/w/pkgs/nothing-1-1-any.pkg.tar.zst': could not find or read package"
+        },
+        "id": "pkg.failed",
+        "message": "pacman failed: loading packages...\nerror: '/w/pkgs/nothing-1-1-any.pkg.tar.zst': could not find or read package"
+      }
+    }
+  ],
+  [
+    "signature",
+    "Signature",
+    {
+      "error": {
+        "code": 1,
+        "details": {
+          "backend": "pacman",
+          "changed": false,
+          "reason": "error: a: signature from \"X\" is unknown trust\nerror: failed to commit transaction (invalid or corrupted package (PGP signature))"
+        },
+        "id": "pkg.failed",
+        "message": "pacman failed: error: a: signature from \"X\" is unknown trust\nerror: failed to commit transaction (invalid or corrupted package (PGP signature))"
+      }
+    }
+  ],
+  [
+    "no_network",
+    "Network",
+    {
+      "error": {
+        "code": 1,
+        "details": {
+          "backend": "pacman",
+          "changed": false,
+          "reason": "error: failed retrieving file 'a.pkg.tar.zst' from mirror.invalid : Could not resolve host: mirror.invalid"
+        },
+        "id": "pkg.failed",
+        "message": "pacman failed: error: failed retrieving file 'a.pkg.tar.zst' from mirror.invalid : Could not resolve host: mirror.invalid"
+      }
+    }
+  ],
+  [
+    "not_found_on_the_mirror",
+    "DatabaseStale",
+    {
+      "error": {
+        "code": 1,
+        "details": {
+          "backend": "pacman",
+          "package": "big"
+        },
+        "id": "pkg.db_stale",
+        "message": "the mirror no longer has a file the database lists; update the database first: error: failed retrieving file 'big-1.0-1-any.pkg.tar.zst' from mirror : The requested URL returned error: 404"
+      }
+    }
+  ],
+  [
+    "nothing_said",
+    "Unknown",
+    {
+      "error": {
+        "code": 1,
+        "details": {
+          "backend": "pacman",
+          "changed": false,
+          "reason": ""
+        },
+        "id": "pkg.failed",
+        "message": "pacman failed: "
+      }
+    }
+  ]
+]

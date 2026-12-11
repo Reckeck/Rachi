@@ -1,0 +1,98 @@
+---
+source: tools/rachi-pkgd/tests/pacman_change.rs
+expression: "progress_of(\"Syu\", None)"
+---
+[
+    Progress {
+        phase: Download,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Download,
+        package: Some(
+            "rachi-test",
+        ),
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Resolve,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Resolve,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Resolve,
+        package: None,
+        done: Some(
+            0,
+        ),
+        total: Some(
+            1,
+        ),
+    },
+    Progress {
+        phase: Download,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Download,
+        package: Some(
+            "a",
+        ),
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: None,
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: Some(
+            "a",
+        ),
+        done: Some(
+            1,
+        ),
+        total: Some(
+            1,
+        ),
+    },
+]

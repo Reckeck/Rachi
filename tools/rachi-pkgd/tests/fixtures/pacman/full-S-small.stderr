@@ -1,0 +1,6 @@
+error: could not extract /small/root/var/lib/pacman/local/a-2.0-1/mtree (Write failed)
+error: could not extract /small/root/usr/share/a/data (Write failed)
+error: could not extract /small/root/usr/bin/a (Write failed)
+error: problem occurred while installing a
+error: could not commit transaction
+error: failed to commit transaction (transaction aborted)

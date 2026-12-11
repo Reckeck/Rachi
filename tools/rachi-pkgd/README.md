@@ -19,7 +19,7 @@ manager.
 | Module | Will hold | State |
 |---|---|---|
 | `pacman::query` | the output of the reading commands, parsed, and the command lines that ask for it | written |
-| `pacman::change` | package names checked, command lines built, output turned into progress | empty |
+| `pacman::change` | package names checked, command lines built, output turned into progress, failures told apart, the verdict after a failure | written |
 | `pacman::backend` | the backend of the system package manager | empty |
 | `helper::core` | the steps of one privileged operation and what a failure leaves | empty |
 | `helper::service` | the D-Bus interface over the core | empty |
@@ -33,6 +33,13 @@ command line exists. An empty list (exit code 1, nothing printed) is an empty li
 failure is `pkg.not_found` for an unknown name and `pkg.failed` with `changed: false` and the
 tool's text for the rest, as is text of an unexpected shape. Its tests read the recordings in
 `tests/fixtures/pacman` (from the experiment on a real pacman 7.1, unchanged).
+
+`pacman::change` builds `-S --needed`, `-Rs`, `-Syu` and `-U` lines (names after `--`, `-U` only absolute
+`*.pkg.tar.*` paths) and runs them through `Host::follow` after a `-Q` and `-Dk` snapshot: a failure is
+classified from both streams (`pkg.busy`, `pkg.not_found`, `pkg.db_stale`, the rest `pkg.failed` with the
+tool's text in `reason`), and `changed` is true when the list of packages or `-Dk` differs afterwards.
+`ProgressParser` and `ProgressWatch` turn the printed lines into `Progress`; `settings_refusal` checks that
+`CheckSpace` is on. The signature and network texts come from knowledge of pacman, not from a recording.
 
 The library half (`src/lib.rs`) is what the two binaries share; `src/daemon/main.rs` and
 `src/helper/main.rs` are the binaries.

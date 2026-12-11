@@ -1,0 +1,3 @@
+error: failed retrieving file 'big-1.0-1-any.pkg.tar.zst' from disk : Failure writing output to destination, passed 16383 returned 8383
+warning: failed to retrieve some files
+error: failed to commit transaction (download library error)

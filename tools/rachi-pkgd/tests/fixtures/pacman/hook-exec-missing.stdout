@@ -1,0 +1,10 @@
+checking dependencies...
+
+Packages (1) big-1.0-1
+
+Total Removed Size:  4.77 MiB
+
+:: Do you want to remove these packages? [Y/n] 
+:: Running pre-transaction hooks...
+(1/1) Checking that the system does not wait for a restart
+call to execv failed (No such file or directory)

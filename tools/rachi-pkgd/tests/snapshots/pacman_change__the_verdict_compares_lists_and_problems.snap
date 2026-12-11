@@ -1,0 +1,7 @@
+---
+source: tools/rachi-pkgd/tests/pacman_change.rs
+expression: "change::verdict(&before, &after)"
+---
+Changed {
+    what: "a 1.0-1 became 2.0-1; c 1.0-1 was added; b 1.0-1 was removed",
+}
