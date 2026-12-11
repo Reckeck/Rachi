@@ -386,38 +386,16 @@ fn beside(file: &str) -> PathBuf {
 }
 
 #[test]
-fn side_files_of_a_pair_outside_a_rollback_are_worth_knowing_and_no_problem() {
+fn side_files_of_a_rollback_are_left_to_the_snapshot_layer() {
     let host = machine(BootScheme::Bios)
         .with_file(beside("boot/vmlinuz-linux"), "kernel")
         .with_file(beside("boot/initramfs-linux.img"), "initramfs")
-        .with_file(beside("boot/limine/limine.conf"), "timeout: 3\n")
-        .with_file(root().join("boot/vmlinuz-linux.rollback-"), "no id")
-        .with_file(root().join("boot/vmlinuz-linux.rollback-mine"), "not an id")
-        .with_file(root().join("boot/vmlinuz-linux.old"), "somebody's");
-    let findings = findings_of(&host);
-    let named: Vec<&str> = findings
-        .iter()
-        .map(|finding| {
-            assert_eq!(finding.id, "boot.side_files");
-            assert_eq!(finding.severity, Severity::Info);
-            finding.evidence.split(' ').next().unwrap()
-        })
-        .collect();
-    let expected = [
-        beside("boot/initramfs-linux.img"),
-        beside("boot/limine/limine.conf"),
-        beside("boot/vmlinuz-linux"),
-    ];
-    let expected: Vec<&str> = expected.iter().map(|file| file.to_str().unwrap()).collect();
-    assert_eq!(named, expected);
-
-    let fs = MemSnapshotFs::new();
-    fs.interrupt_rollback();
-    assert_eq!(look(&host, &fs).unwrap(), [], "a rollback is half done");
-}
-
-#[test]
-fn the_side_image_of_a_unified_image_is_left_to_the_snapshot_layer() {
+        .with_file(beside("boot/limine/limine.conf"), "timeout: 3\n");
+    assert_eq!(
+        findings_of(&host),
+        [],
+        "`rollback.stray_image` names them, once each"
+    );
     let host = machine(BootScheme::Uefi).with_file(beside("efi/EFI/Linux/rachios.efi"), "image");
     assert_eq!(findings_of(&host), []);
 }

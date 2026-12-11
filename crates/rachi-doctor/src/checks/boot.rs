@@ -11,7 +11,6 @@ use crate::{CHECK_FAILED, Check, CheckError, Context, Finding, Fix, Severity};
 pub const LOADER_CONFIG: &str = "boot.loader_config";
 pub const FALLBACK_CONFIG: &str = "boot.fallback_config";
 pub const RESUME_OFFSET: &str = "boot.resume_offset";
-pub const SIDE_FILES: &str = "boot.side_files";
 
 const CHECK: &str = "boot";
 /// How the configuration of the boot loader names the partition it was
@@ -304,57 +303,6 @@ impl Looked<'_, '_> {
         }
         Ok(())
     }
-
-    /// Files a rollback puts beside a pair, while no rollback is half done.
-    /// The side image of a unified image is the snapshot layer's to name.
-    fn side_files(&mut self) -> Result<(), CheckError> {
-        let BootImage::Pair { .. } = self.layout.image else {
-            return Ok(());
-        };
-        if self.context.fs.unsettled().unwrap_or(true) {
-            return Ok(());
-        }
-        let beside = self.layout.side("");
-        let mut prefixes: Vec<String> = beside
-            .image
-            .files()
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        prefixes.push(beside.loader_config);
-        let mut found = Vec::new();
-        for prefix in prefixes {
-            let prefix = self.mount.join(prefix);
-            let (Some(directory), Some(start)) = (
-                prefix.parent(),
-                prefix.file_name().and_then(|name| name.to_str()),
-            ) else {
-                continue;
-            };
-            let names = closed(self.context.host.list(directory))?.unwrap_or_default();
-            found.extend(names.iter().filter_map(|name| {
-                let id = name.strip_prefix(start)?;
-                let ours = !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_hexdigit());
-                ours.then(|| directory.join(name))
-            }));
-        }
-        found.sort();
-        self.findings.extend(found.into_iter().map(|file| Finding {
-            id: SIDE_FILES,
-            severity: Severity::Info,
-            evidence: format!(
-                "{} was left by a rollback of the root; no rollback is under way and nothing \
-                 starts from it",
-                file.display()
-            ),
-            fix: Some(Fix {
-                hint: "It only takes room on the boot partition and can be removed".to_owned(),
-                command: None,
-                auto: false,
-            }),
-        }));
-        Ok(())
-    }
 }
 
 impl Check for BootPartition {
@@ -380,7 +328,6 @@ impl Check for BootPartition {
         let config = looked.main_config(&path, text.as_deref())?;
         looked.spare_config(text.as_deref())?;
         looked.resume_offset(config.as_ref())?;
-        looked.side_files()?;
         Ok(looked.findings)
     }
 }

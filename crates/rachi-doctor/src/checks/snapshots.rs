@@ -100,11 +100,11 @@ impl Check for StrayImage {
             id: ROLLBACK_STRAY_IMAGE,
             severity: Severity::Warning,
             evidence: format!(
-                "{} is a kernel image an interrupted rollback left behind; no rollback uses it and it takes room the next one needs",
+                "{} was left on the boot partition by an interrupted rollback; no rollback uses it, nothing starts from it and it takes room the next one needs",
                 file.display()
             ),
             fix: Some(Fix {
-                hint: "Remove it: the image the system starts from is another file"
+                hint: "Remove it: what the system starts from are other files"
                     .to_owned(),
                 command: Some("rachi doctor --fix".to_owned()),
                 auto: true,

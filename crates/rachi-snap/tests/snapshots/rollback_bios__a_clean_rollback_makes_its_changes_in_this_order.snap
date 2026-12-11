@@ -1,0 +1,40 @@
+---
+source: crates/rachi-snap/tests/rollback_bios.rs
+expression: "machine.host().transcript()[before..].join(\"\\n\")"
+---
+run: mount --make-private -o subvolid=5 /dev/mapper/rachi-root /sysroot/run/rachi/top-level
+run: btrfs subvolume snapshot /sysroot/.snapshots/2/snapshot /sysroot/run/rachi/top-level/@.next
+write: /sysroot/run/rachi/top-level/@.next/var/lib/rachi/rollback.json mode 600, 258 bytes
+mkdir: /sysroot/run/rachi/next-root
+run: mount --make-private --bind /sysroot/run/rachi/top-level/@.next /sysroot/run/rachi/next-root
+run: mount --make-private -t proc proc /sysroot/run/rachi/next-root/proc
+run: mount --make-private -t sysfs -o ro sys /sysroot/run/rachi/next-root/sys
+run: mount --make-private -t devtmpfs dev /sysroot/run/rachi/next-root/dev
+run: mount --make-private -t tmpfs tmp /sysroot/run/rachi/next-root/tmp
+run: mount --make-private --bind /sysroot/boot /sysroot/run/rachi/next-root/boot
+run: chroot /sysroot/run/rachi/next-root mkinitcpio -k 7.3.7-arch1-1 -g /boot/initramfs-linux.img.rollback-6b1a38bb
+run: umount /sysroot/run/rachi/next-root/boot
+run: umount /sysroot/run/rachi/next-root/tmp
+run: umount /sysroot/run/rachi/next-root/dev
+run: umount /sysroot/run/rachi/next-root/sys
+run: umount /sysroot/run/rachi/next-root/proc
+run: umount /sysroot/run/rachi/next-root
+write: /sysroot/boot/vmlinuz-linux.rollback-6b1a38bb mode 644, 20 bytes
+sync: /sysroot/boot/initramfs-linux.img.rollback-6b1a38bb
+write: /sysroot/boot/limine/limine.conf.rollback-6b1a38bb mode 644, 475 bytes
+run: cp -a --reflink=always /sysroot/run/rachi/top-level/@/usr/lib/modules/7.3.8-arch1-1 /sysroot/run/rachi/top-level/@.next/usr/lib/modules/7.3.8-arch1-1
+sync: /sysroot/run/rachi/top-level/@.next
+exchange: /sysroot/run/rachi/top-level/@ <-> /sysroot/run/rachi/top-level/@.next
+sync: /sysroot/run/rachi/top-level/@
+rename: /sysroot/boot/limine/limine.conf.rollback-6b1a38bb -> /sysroot/boot/limine/limine.conf
+sync: /sysroot/boot/limine/limine.conf
+write: /sysroot/boot/vmlinuz-linux mode 644, 20 bytes
+write: /sysroot/boot/initramfs-linux.img mode 644, 27 bytes
+write: /sysroot/boot/limine/limine.conf mode 644, 181 bytes
+remove: /sysroot/boot/initramfs-linux.img.rollback-6b1a38bb
+remove: /sysroot/boot/vmlinuz-linux.rollback-6b1a38bb
+sync: /sysroot/boot
+rename: /sysroot/run/rachi/top-level/@.next -> /sysroot/run/rachi/top-level/@backup-20261210T052931Z-6b1a38bb
+sync: /sysroot/run/rachi/top-level/@backup-20261210T052931Z-6b1a38bb
+run: umount /sysroot/run/rachi/top-level
+write: /sysroot/run/rachi/reboot-pending mode 644, 258 bytes

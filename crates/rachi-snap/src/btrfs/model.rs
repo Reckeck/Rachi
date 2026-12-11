@@ -7,12 +7,15 @@
 //! second copy of one of them under the system root; the model carries what
 //! was written there to the disk when the top level is mounted and when the
 //! machine restarts. Snapshots lie where snapper shows them, the boot
-//! partition under `efi`.
+//! partition where the layout of the machine mounts it: `efi` with a unified
+//! kernel image, `boot` with a kernel and an initramfs the configuration of
+//! the boot loader names.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use rachi_boot::{BootImage, BootLayout, BootScheme, limine};
 use rachi_host::{FakeHost, FakeTree, Output};
 use rachi_paths::SystemPaths;
 use serde::Serialize;
@@ -24,7 +27,12 @@ use crate::types::Timestamp;
 /// A file at the top of every subvolume of the model: its number, which
 /// stays with the content when the name changes.
 const IDENTITY: &str = ".subvolume-id";
-const OUTSIDE_THE_ROOT: [&str; 3] = ["run", ".snapshots", "efi"];
+const OUTSIDE_THE_ROOT: [&str; 2] = ["run", ".snapshots"];
+const PAIR_PRESET: &str = "ALL_kver=\"/boot/vmlinuz-linux\"\nPRESETS=('default')\n\
+     default_image=\"/boot/initramfs-linux.img\"\n";
+const BOOT_VOLUME: &str = "boot():/";
+const KERNEL_PACKAGE: &str = "linux\n";
+const CHECKSUM_DIGITS: usize = 128;
 const DEVICE: &str = "/dev/mapper/rachi-root";
 const IMAGE: &str = "efi/EFI/Linux/rachios.efi";
 const PRESET: &str = "ALL_kver=\"/boot/vmlinuz-linux\"\nPRESETS=('default')\n\
@@ -87,6 +95,7 @@ struct State {
     signing_works: bool,
     boot_free: u64,
     boots: u64,
+    layout: BootLayout,
     /// The commands come from a normal user: snapper reads no configuration.
     normal_user: bool,
 }
@@ -117,11 +126,40 @@ fn copy_tree(tree: &mut FakeTree, from: &Path, to: &Path, skip: &dyn Fn(&Path) -
     }
 }
 
-fn outside_the_root(below: &Path) -> bool {
-    below == Path::new(IDENTITY)
-        || OUTSIDE_THE_ROOT
-            .iter()
-            .any(|outside| below.starts_with(outside))
+fn outside_the_root(boot: &'static str) -> impl Fn(&Path) -> bool {
+    move |below| {
+        below == Path::new(IDENTITY)
+            || below.starts_with(boot)
+            || OUTSIDE_THE_ROOT
+                .iter()
+                .any(|outside| below.starts_with(outside))
+    }
+}
+
+/// What the model's checksum tool prints for a file: as long as a real
+/// BLAKE2B checksum and different for different content.
+pub fn checksum(content: &[u8]) -> String {
+    let folded = content.iter().fold(0xcbf2_9ce4_8422_2325_u64, |sum, byte| {
+        (sum ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{folded:016x}").repeat(CHECKSUM_DIGITS / 16)
+}
+
+fn pair_kernel(version: &str) -> String {
+    format!("kernel {version}")
+}
+
+fn pair_initramfs(version: &str) -> String {
+    format!("initramfs for {version}")
+}
+
+fn put_modules(tree: &mut FakeTree, root: &Path, version: &str, with_kernel: bool) {
+    let directory = root.join("usr/lib/modules").join(version);
+    tree.put_file(directory.join("modules.dep"), "", 0o644);
+    if with_kernel {
+        tree.put_file(directory.join("vmlinuz"), pair_kernel(version), 0o644);
+        tree.put_file(directory.join("pkgbase"), KERNEL_PACKAGE, 0o644);
+    }
 }
 
 fn is_identity(below: &Path) -> bool {
@@ -193,7 +231,12 @@ impl State {
             return;
         };
         tree.remove(&subvolume);
-        copy_tree(tree, &self.root.clone(), &subvolume, &outside_the_root);
+        copy_tree(
+            tree,
+            &self.root.clone(),
+            &subvolume,
+            &outside_the_root(self.layout.mount),
+        );
         tree.put_file(subvolume.join(IDENTITY), self.running.to_string(), 0o600);
     }
 
@@ -266,7 +309,12 @@ impl State {
         self.clock += 60;
         let number = self.last_number;
         let target = self.snapshot_tree(number);
-        copy_tree(tree, &self.root.clone(), &target, &outside_the_root);
+        copy_tree(
+            tree,
+            &self.root.clone(),
+            &target,
+            &outside_the_root(self.layout.mount),
+        );
         let pairs: std::collections::BTreeMap<String, String> = userdata
             .unwrap_or_default()
             .split(',')
@@ -307,7 +355,9 @@ impl State {
                 let Ok(below) = known.strip_prefix(&base) else {
                     continue;
                 };
-                if below.as_os_str().is_empty() || (number == 0 && outside_the_root(below)) {
+                if below.as_os_str().is_empty()
+                    || (number == 0 && outside_the_root(self.layout.mount)(below))
+                {
                     continue;
                 }
                 for ancestor in below.ancestors().skip(1) {
@@ -444,7 +494,7 @@ impl State {
     }
 
     fn build_image(&mut self, tree: &mut FakeTree, argv: &[&str]) -> Option<Output> {
-        let [_, inside, _, "-k", kernel, "-U", image] = argv else {
+        let [_, inside, _, "-k", kernel, form @ ("-U" | "-g"), image] = argv else {
             return None;
         };
         let inside = PathBuf::from(inside);
@@ -456,10 +506,23 @@ impl State {
         else {
             return refused(125, "chroot: cannot change root directory");
         };
-        for needed in ["proc", "sys", "dev", "tmp", "efi"] {
+        for needed in ["proc", "sys", "dev", "tmp", self.layout.mount] {
             if !self.is_mounted(&inside.join(needed)) {
                 return refused(1, &format!("==> ERROR: /{needed} must be mounted!"));
             }
+        }
+        if *form == "-g" {
+            let modules = source.join("usr/lib/modules").join(kernel);
+            if !tree.exists(&modules.join("vmlinuz")) {
+                return refused(1, &format!("==> ERROR: invalid kernel specified: {kernel}"));
+            }
+            let built = pair_initramfs(kernel);
+            if built.len() as u64 > self.boot_free {
+                return refused(1, "==> ERROR: No space left on device");
+            }
+            self.boot_free -= built.len() as u64;
+            tree.put_file(self.live(image), built, 0o600);
+            return done();
         }
         let Some(version) = text(tree, &source.join(kernel.trim_start_matches('/'))) else {
             return refused(1, &format!("==> ERROR: invalid kernel specified: {kernel}"));
@@ -617,15 +680,78 @@ impl State {
                     .collect();
                 Some(Output::ok(format!("{}\n{lines}", self.root.display())))
             }
-            [_, "-n", "-o", "TARGET", "--target", _] => {
-                Some(Output::ok(format!("{}\n", self.live("efi").display())))
-            }
+            [_, "-n", "-o", "TARGET", "--target", _] => Some(Output::ok(format!(
+                "{}\n",
+                self.live(self.layout.mount).display()
+            ))),
             [_, "-n", "-v", "-o", "SOURCE,FSROOT,FSTYPE", _] => Some(Output::ok(format!(
                 "{DEVICE} /{} btrfs\n",
                 self.name_of_running(tree)
             ))),
             _ => None,
         }
+    }
+
+    /// The version of the kernel the boot loader would start now, or why
+    /// the machine would not come up.
+    fn started_kernel(&self, tree: &FakeTree) -> Result<String, String> {
+        let boot = self.live(self.layout.mount);
+        let BootImage::Uki(image) = &self.layout.image else {
+            return self.started_pair(tree, &boot);
+        };
+        let image = tree
+            .file(&boot.join(image))
+            .ok_or("the boot loader finds no kernel image")?;
+        let version = kernel_of(image).ok_or("the kernel image is damaged")?;
+        if let Some(certificate) = &self.firmware_certificate
+            && !signature::signed_with(image, certificate)
+        {
+            return Err(
+                "the firmware refuses the kernel image: no signature of its key".to_owned(),
+            );
+        }
+        Ok(version)
+    }
+
+    /// As the boot loader reads its configuration: the main one, the spare
+    /// one only when the main one is not there; a named file must be there
+    /// and must have the checksum the configuration gives.
+    fn started_pair(&self, tree: &FakeTree, boot: &Path) -> Result<String, String> {
+        let spare = self.layout.fallback_config.as_deref();
+        let config = tree
+            .file(&boot.join(&self.layout.loader_config))
+            .or_else(|| tree.file(&boot.join(spare?)))
+            .ok_or("the boot loader finds no configuration")?;
+        let config = limine::parse(&String::from_utf8_lossy(config))
+            .map_err(|error| format!("the boot loader cannot read its configuration: {error}"))?;
+        let entry = config.entries.first().ok_or("the menu is empty")?;
+        let limine::EntryBoot::Linux {
+            kernel, initramfs, ..
+        } = &entry.boot
+        else {
+            return Err("the menu entry starts no kernel".to_owned());
+        };
+        let content_of = |file: &limine::FileRef| {
+            let below = file.path.strip_prefix(BOOT_VOLUME);
+            let content = below.and_then(|below| tree.file(&boot.join(below)));
+            let content = content.ok_or(format!("{} is named and is not there", file.path))?;
+            match &file.blake2b {
+                Some(expected) if *expected != checksum(content) => {
+                    Err(format!("{} has another checksum than named", file.path))
+                }
+                _ => Ok(String::from_utf8_lossy(content).into_owned()),
+            }
+        };
+        let (kernel, initramfs) = (content_of(kernel)?, content_of(initramfs)?);
+        let version = kernel
+            .strip_prefix("kernel ")
+            .ok_or("the kernel is damaged")?;
+        if initramfs != pair_initramfs(version) {
+            return Err(format!(
+                "the initramfs was not built for the kernel {version}: the root is not found"
+            ));
+        }
+        Ok(version.to_owned())
     }
 
     fn command(&mut self, tree: &mut FakeTree, argv: &[&str]) -> Option<Output> {
@@ -638,6 +764,10 @@ impl State {
             ["uname", "-r"] => Some(Output::ok(format!("{}\n", self.kernel))),
             ["chroot", _, "mkinitcpio", ..] => self.build_image(tree, argv),
             ["sbctl", "sign", file] => self.sign(tree, file),
+            ["b2sum", "--", file] => {
+                let content = tree.file(Path::new(file))?;
+                Some(Output::ok(format!("{}  {file}\n", checksum(content))))
+            }
             ["df", "-B1", "--output=avail", _] => {
                 Some(Output::ok(format!("     Avail\n{}\n", self.boot_free)))
             }
@@ -678,6 +808,16 @@ impl Machine {
     /// A machine as the installer leaves it: root subvolume `@`, one kernel,
     /// its image on the boot partition, snapshot 1, no Secure Boot.
     pub fn installed() -> Self {
+        Self::installed_on(BootScheme::Uefi)
+    }
+
+    /// The same machine as the installer leaves it for `scheme`. Where the
+    /// firmware is BIOS the boot partition is `boot` and holds the kernel,
+    /// the initramfs and both configurations of the boot loader; the
+    /// kernel's own copy lies with its modules.
+    pub fn installed_on(scheme: BootScheme) -> Self {
+        let layout = BootLayout::of(scheme);
+        let boot = layout.mount;
         let paths = SystemPaths::new("/sysroot");
         let root = paths.root().to_path_buf();
         let top = paths.top_level_mount();
@@ -697,28 +837,47 @@ impl Machine {
             signing_works: true,
             boot_free: 2 * GIBIBYTE,
             boots: 1,
+            layout: layout.clone(),
             normal_user: false,
         }));
         // The boot partition is mounted for root alone.
-        host.set_root_only(root.join("efi"));
+        host.set_root_only(root.join(boot));
         host.tree_mut(|tree| {
-            tree.put_file(root.join("etc/mkinitcpio.d/linux.preset"), PRESET, 0o644);
-            tree.put_file(root.join("etc/kernel/cmdline"), COMMAND_LINE, 0o644);
             tree.put_file(root.join(SNAPPER_CONFIG), "SUBVOLUME=\"/\"\n", 0o640);
-            tree.put_file(root.join("boot/vmlinuz-linux"), FIRST_KERNEL, 0o644);
-            tree.put_file(
-                root.join("usr/lib/modules")
-                    .join(FIRST_KERNEL)
-                    .join("modules.dep"),
-                "",
-                0o644,
-            );
-            let body = format!("uki kernel={FIRST_KERNEL} cmdline={COMMAND_LINE}");
-            tree.put_file(
-                root.join(IMAGE),
-                signature::program(body.as_bytes(), &[]),
-                0o700,
-            );
+            let preset = root.join("etc/mkinitcpio.d/linux.preset");
+            match &layout.image {
+                BootImage::Uki(image) => {
+                    tree.put_file(preset, PRESET, 0o644);
+                    tree.put_file(root.join("etc/kernel/cmdline"), COMMAND_LINE, 0o644);
+                    tree.put_file(root.join("boot/vmlinuz-linux"), FIRST_KERNEL, 0o644);
+                    put_modules(tree, &root, FIRST_KERNEL, false);
+                    let body = format!("uki kernel={FIRST_KERNEL} cmdline={COMMAND_LINE}");
+                    tree.put_file(
+                        root.join(boot).join(image),
+                        signature::program(body.as_bytes(), &[]),
+                        0o700,
+                    );
+                }
+                BootImage::Pair { kernel, initramfs } => {
+                    tree.put_file(preset, PAIR_PRESET, 0o644);
+                    put_modules(tree, &root, FIRST_KERNEL, true);
+                    let on_boot = root.join(boot);
+                    tree.put_file(on_boot.join(kernel), pair_kernel(FIRST_KERNEL), 0o644);
+                    tree.put_file(on_boot.join(initramfs), pair_initramfs(FIRST_KERNEL), 0o600);
+                    let menu = limine::render(&limine::Config {
+                        timeout: 3,
+                        serial: false,
+                        entries: vec![limine::Entry {
+                            name: "RachiOS".to_owned(),
+                            boot: layout.entry(COMMAND_LINE),
+                        }],
+                    });
+                    let spare = layout.fallback_config.as_deref();
+                    for config in [Some(layout.loader_config.as_str()), spare] {
+                        tree.put_file(on_boot.join(config.expect("two")), menu.clone(), 0o644);
+                    }
+                }
+            }
             tree.put_dir(root.join("run"));
             let mut state = state.borrow_mut();
             state.new_identity(tree, &top.join(ROOT_SUBVOLUME));
@@ -846,6 +1005,33 @@ impl Machine {
             .collect()
     }
 
+    /// Where the boot partition is mounted.
+    pub fn boot_partition(&self) -> PathBuf {
+        let state = self.state.borrow();
+        self.paths.root().join(state.layout.mount)
+    }
+
+    /// Every file of the boot partition, named from its top.
+    pub fn boot_files(&self) -> Vec<String> {
+        let boot = self.boot_partition();
+        let tree = self.host.tree();
+        let mut files: Vec<String> = tree
+            .paths()
+            .filter(|known| tree.file(known).is_some())
+            .filter_map(|known| known.strip_prefix(&boot).ok()?.to_str().map(str::to_owned))
+            .collect();
+        files.sort();
+        files
+    }
+
+    /// The version of the kernel the boot loader would start now.
+    ///
+    /// # Errors
+    /// With the reason when it would start none.
+    pub fn started_kernel(&self) -> Result<String, String> {
+        self.state.borrow().started_kernel(&self.host.tree())
+    }
+
     /// The version of the kernel that runs.
     pub fn running_kernel(&self) -> String {
         self.state.borrow().kernel.clone()
@@ -861,23 +1047,28 @@ impl Machine {
         let root = self.paths.root().to_path_buf();
         let mut state = self.state.borrow_mut();
         let signed_with = state.firmware_certificate.clone();
+        let layout = state.layout.clone();
         self.host.tree_mut(|tree| {
             tree.remove(&root.join("usr/lib/modules"));
-            tree.put_file(
-                root.join("usr/lib/modules")
-                    .join(version)
-                    .join("modules.dep"),
-                "",
-                0o644,
-            );
-            tree.put_file(root.join("boot/vmlinuz-linux"), version, 0o644);
-            let body = format!("uki kernel={version} cmdline={COMMAND_LINE}");
-            let certificates: Vec<&[u8]> = signed_with.iter().map(Vec::as_slice).collect();
-            tree.put_file(
-                root.join(IMAGE),
-                signature::program(body.as_bytes(), &certificates),
-                0o700,
-            );
+            let on_boot = root.join(layout.mount);
+            match &layout.image {
+                BootImage::Uki(image) => {
+                    put_modules(tree, &root, version, false);
+                    tree.put_file(root.join("boot/vmlinuz-linux"), version, 0o644);
+                    let body = format!("uki kernel={version} cmdline={COMMAND_LINE}");
+                    let certificates: Vec<&[u8]> = signed_with.iter().map(Vec::as_slice).collect();
+                    tree.put_file(
+                        on_boot.join(image),
+                        signature::program(body.as_bytes(), &certificates),
+                        0o700,
+                    );
+                }
+                BootImage::Pair { kernel, initramfs } => {
+                    put_modules(tree, &root, version, true);
+                    tree.put_file(on_boot.join(kernel), pair_kernel(version), 0o644);
+                    tree.put_file(on_boot.join(initramfs), pair_initramfs(version), 0o600);
+                }
+            }
         });
         state.signing_hook = true;
     }
@@ -932,23 +1123,14 @@ impl Machine {
     pub fn reboot(&self) -> Result<(), String> {
         let mut state = self.state.borrow_mut();
         let (root, top) = (state.root.clone(), state.top.clone());
+        let boot = state.layout.mount;
         self.host.tree_mut(|tree| state.flush(tree));
         let tree = self.host.tree();
         let next_root = top.join(ROOT_SUBVOLUME);
         let identity = text(&tree, &next_root.join(IDENTITY))
             .and_then(|number| number.parse::<u64>().ok())
             .ok_or("there is no subvolume @: the root cannot be mounted")?;
-        let image = tree
-            .file(&root.join(IMAGE))
-            .ok_or("the boot loader finds no kernel image")?;
-        let version = kernel_of(image).ok_or("the kernel image is damaged")?;
-        if let Some(certificate) = &state.firmware_certificate
-            && !signature::signed_with(image, certificate)
-        {
-            return Err(
-                "the firmware refuses the kernel image: no signature of its key".to_owned(),
-            );
-        }
+        let version = state.started_kernel(&tree)?;
         if !tree.exists(&next_root.join("usr/lib/modules").join(&version)) {
             return Err(format!(
                 "emergency mode: the root has no modules of the kernel {version}"
@@ -965,7 +1147,7 @@ impl Machine {
                             && !known.starts_with(&top)
                             && !top.starts_with(known)
                             && !below.starts_with(".snapshots")
-                            && !below.starts_with("efi")
+                            && !below.starts_with(boot)
                     })
                 })
                 .map(Path::to_path_buf)

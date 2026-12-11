@@ -109,11 +109,24 @@ rollback (the time in hexadecimal). The caller holds the lock; none is taken her
 A failure before the exchange undoes what was done (mounts, side image, copy) and returns the
 error; the running system is as before. A failure after it returns `rollback.interrupted` and the
 next `settle` completes the rollback. `rollback.refused` (detail `reason`: `snapshot_boot`,
-`reboot_pending`, `image_unknown`, `boot_pair`, `boot_space`, `secure_boot`, `measurement_keys`)
-means a check of step 0 did not hold and nothing was changed. `boot_pair` is the answer on a
-system whose kernel preset builds an initramfs and no unified kernel image, the layout of an
-installation on BIOS: its root is not rolled back yet (see "The boot switch"). `image_unknown`
-is a preset that builds neither.
+`reboot_pending`, `image_unknown`, `loader_config`, `boot_space`, `secure_boot`,
+`measurement_keys`) means a check of step 0 did not hold and nothing was changed.
+
+The table is the order on a system that starts a unified kernel image. The kernel preset of
+the running system tells the layout (`rachi_boot::BootLayout::from_preset`), the layout tells
+which boot switch does steps 4 and 7 (see "The boot switch") and which checks of step 0 apply:
+
+| Check of step 0 | Unified image (UEFI) | Kernel and initramfs (BIOS) |
+|---|---|---|
+| `image_unknown` | the preset builds neither kind; the snapshot's preset builds another image; the image is not there or not on a partition of its own | the same for the pair, and: the preset builds its initramfs elsewhere than `/boot/initramfs-linux.img`; the snapshot does not hold exactly one kernel of the package `linux` (a directory `usr/lib/modules/<version>` with `vmlinuz` and `pkgbase` = `linux`; the directory an earlier rollback carried over, named in the snapshot's own record, does not count) |
+| `loader_config` | — | the main `limine.conf` is not exactly what this system writes, or names another pair (`PairSwitch::config_refusal`) |
+| `boot_space` | free room below 5/4 of the present image | free room below `btrfs::boot::pair_room`: the kernel of the snapshot + 5/4 of the present initramfs + the configuration (the side files), plus the largest of the three once more (the temporary copy `finish` writes before each rename), plus 1 MiB for rounding |
+| `secure_boot` | with the capability `boot.secureboot` of the layout | never: the layout has no such capability, keys in the root decide nothing |
+| `measurement_keys` | with the capability `boot.tpm` | never |
+
+On a pair system step 4 is `PairSwitch::prepare` (the image builder gets the version of the
+snapshot's kernel and `-g`), step 7 is `commit` followed by `finish`, and the record carries
+`"scheme": "bios"`. The transcript is `tests/snapshots/rollback_bios__…`.
 
 `settle` needs root. It unmounts what a killed run left mounted, asks `btrfs subvolume list`
 whether a top-level `@.next` exists, and only then mounts `T`. It tells the two halves of a
@@ -153,8 +166,9 @@ still builds, and cannot remove it. On the model only; no builder was made to ou
 new generation under side names and leaves what the boot loader starts alone; `commit` makes
 the boot loader start it with one rename; `finish` gives it the usual names; `discard` removes
 what `prepare` made and refuses once the boot loader starts it; `state` reads how far it got
-(`Settled`, `Prepared`, `Committed`, `Leftovers`). The caller exchanges the root between
-`prepare` and `commit`. Every step looks before it acts, so an interrupted one is called again.
+(`Settled`, `Prepared`, `Committed`, `Leftovers`, `Lost`: the main configuration is gone).
+The caller exchanges the root between `prepare` and `commit`. Every step looks before it acts,
+so an interrupted one is called again.
 
 `UkiSwitch` is the switch of a unified kernel image and the one `rollback` and `settle` use:
 `prepare` is step 4 of the table above (the build inside the copy, the signature, the flush),
@@ -183,20 +197,37 @@ image carries (its `.cmdline` section; `None` for a file that is not such an ima
 `rachi-doctor`; `image_carrying(command_line)` makes a small image for the model of a test.
 Both were tried on each other only, never on an image a real builder made.
 
-`PairSwitch` is not connected to `rollback`: a rollback on such a system is refused
-(`boot_pair`). It was run on the model only (`tests/boot_pair.rs`): the transcript, a failure
+`rollback` uses `PairSwitch` on a system whose preset builds an initramfs and no unified
+image. `settle` completes it like the other one while `@.next` is there (`commit`, `finish`,
+then the backup name: `finish` comes before the rename of `@.next`, so a cut between `commit`
+and `finish` leaves `@.next` and is found). With `@.next` gone it still asks the switch of the
+running root's record for its state (`SwitchState`) and calls `finish` when the boot loader
+starts the side names (`Committed`), side files nothing names lie there (`Leftovers`) or the
+main configuration is gone (`Lost`): the boot partition may have lost what the last steps
+wrote. `Prepared` without `@.next` is left alone; its files are litter.
+
+Litter (`SnapshotFs::litter`, `sweep`) on a pair system is every `vmlinuz-linux.rollback-<id>`,
+`initramfs-linux.img.rollback-<id>` and `limine/limine.conf.rollback-<id>` while no rollback is
+half done, except a file the main or the spare configuration names. `rachi-doctor` reports
+them as `rollback.stray_image` and removes them; it has no finding of its own for them, so no
+file is named twice.
+
+The switch alone was run on the model (`tests/boot_pair.rs`): the transcript, a failure
 before every changing call of the whole order with the completion or the discard after it, two
 failures in a row while completing and while discarding, a lost main configuration. After
 every failure the configuration the boot loader would read (the main one, the spare one when
 the main one is gone) names two files that exist and, where it gives checksums, have them. The
-model makes every call whole or not at all; never run for real: the order as a whole on a
-machine, a write torn inside one call on FAT, a boot loader that reads a main configuration
-that is damaged rather than gone, `b2sum` against the checksum Limine computes, the image
-builder with `-g` inside the copy, and which kernel version a snapshot's `linux` package is
-(the caller names it in `Build::kernel`).
+whole rollback was run on the model too (`tests/rollback_bios.rs`). The model makes every call
+whole or not at all; never run for real: the order as a whole on a machine, a write torn
+inside one call on FAT, a boot loader that reads a main configuration that is damaged rather
+than gone, `b2sum` against the checksum Limine computes, the image builder with `-g` inside
+the copy, `pkgbase` as the mark of the snapshot's kernel. Known gap: with the main
+configuration gone *and* a cut inside `finish` between the two copies, the spare configuration
+names a new kernel with the old initramfs.
 
 `rollback.json` (`RollbackRecord`): `schema`, `id`, `snapshot`, `previous`, `backup`, `image`,
-`created`, `modules_copy`, `after`, `earlier`. `Btrfs::last_rollback()` reads the one of the
+`created`, `modules_copy`, `after`, `earlier`, and `scheme` (`"bios"`; left out for UEFI, and a
+record without it is read as UEFI, so records written before the field stay readable). `Btrfs::last_rollback()` reads the one of the
 running root. The reboot flag (`/run/rachi/reboot-pending`) holds a copy of the record of the
 rollback that waits for the restart: the record itself lies in the new root, which nothing can
 read while the replaced root runs. A flag written by `settle` for a root it cannot name is empty.
@@ -268,7 +299,10 @@ answers the commands of `Btrfs` with the output of the real one (the unit tests 
 compare it with the fixtures: the list of a fresh installation byte for byte, the lines of
 `status`, every refusal with its exit code). Its `reboot()` fails with the reason when the
 machine would not come up: no subvolume `@`, no image, an image the firmware refuses, a root
-without the modules of the image's kernel.
+without the modules of the image's kernel. `Machine::installed_on(BootScheme::Bios)` is the
+same machine with the boot partition at `boot`: there `reboot()` reads the main `limine.conf`,
+the spare one only when the main one is gone, and fails when a named file is missing, has
+another checksum than named, or the initramfs was built for another kernel.
 
 `tests/rollback.rs`: the transcript of a clean rollback (snapshot file); a power cut before
 every changing call, then restart, `settle`, a repeated rollback — the machine starts, no
@@ -277,7 +311,14 @@ root rolled back before, with another kernel version, with Secure Boot; one fail
 time; the Secure Boot refusals; the modules copy and its removal.
 
 `tests/boot_uki.rs`, `tests/boot_pair.rs`: the two switches (see "The boot switch").
-`tests/rollback_pair_refused.rs`: the refusal `boot_pair`.
+`tests/rollback_bios.rs`: the rollback on the BIOS machine of the model. The transcript of a
+clean rollback; a power cut before every changing call, then restart, `settle`, a repeated
+rollback (fresh root, another kernel in the snapshot, a root rolled back before); a second cut
+at every changing call of the `settle` that follows a first cut; the main configuration lost
+at a cut; `finish` owed with `@.next` already renamed; litter; the refusals (`boot_space`,
+`loader_config`, `image_unknown`); keys of Secure Boot and measurements deciding nothing.
+After every cut the machine must start, which is the invariant "the main or the spare
+configuration names a whole pair whose modules are in the root that starts".
 
 `tests/contract_btrfs.rs` runs the contract on the model. The same file has an ignored test
 for a real system; it takes and deletes snapshots of the root and writes under

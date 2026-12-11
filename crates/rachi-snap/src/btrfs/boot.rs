@@ -116,6 +116,23 @@ pub fn image_carrying(command_line: &str) -> Vec<u8> {
     image
 }
 
+/// What file systems round a file up to, counted once for every file the
+/// switch of a pair writes.
+const ROOM_FOR_ROUNDING: u64 = 1 << 20;
+
+/// The free room on the boot partition the switch of a pair needs at its
+/// fullest moment. `prepare` puts the new kernel, the new initramfs and
+/// their configuration beside the old ones; `finish` then replaces the
+/// usual files one at a time, each through a temporary copy that lies
+/// beside all of those until it is renamed. The new initramfs is not built
+/// yet when this is asked: it is taken as the present one and a quarter.
+pub fn pair_room(new_kernel: u64, present_initramfs: u64, config: u64) -> u64 {
+    let new_initramfs = present_initramfs / 4 * 5;
+    let side = new_kernel + new_initramfs + config;
+    let temporary = new_kernel.max(new_initramfs).max(config);
+    side + temporary + ROOM_FOR_ROUNDING
+}
+
 /// What building the new generation needs to know of the rollback.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Build {
@@ -143,6 +160,9 @@ pub enum SwitchState {
     /// The boot loader starts the usual names; side files of this rollback
     /// that nothing names are still there.
     Leftovers,
+    /// The configuration the boot loader reads first is not there: it
+    /// starts what its spare configuration names.
+    Lost,
 }
 
 /// The boot side of a rollback of the root.
@@ -444,6 +464,29 @@ impl<'host, H: Host> PairSwitch<'host, H> {
         Ok(text.and_then(|text| limine::parse(&text).ok()))
     }
 
+    /// The main configuration as text and as read, when it is the one
+    /// this system writes and starts the usual pair; otherwise why not.
+    fn installed_config(&self) -> std::result::Result<(String, limine::Config), String> {
+        let text = self
+            .read_text(&self.config)
+            .map_err(|error| error.message().to_owned())?
+            .ok_or("it is not there")?;
+        let config = limine::parse(&text).map_err(|error| error.to_string())?;
+        if limine::render(&config) != text {
+            return Err("it holds more than the system wrote".to_owned());
+        }
+        if !names(&config, &self.usual) {
+            return Err("no entry starts the kernel of the system".to_owned());
+        }
+        Ok((text, config))
+    }
+
+    /// Why `prepare` would refuse the configuration of the boot loader on
+    /// the system under `root`, if it would. Only reads.
+    pub fn config_refusal(host: &'host RefCell<H>, root: &Path) -> Option<String> {
+        Self::new(host, root, "").installed_config().err()
+    }
+
     fn write(&self, path: &Path, content: &[u8]) -> Result<()> {
         let mut host = self.host.borrow_mut();
         host.write_atomic(path, content, FILE_MODE)
@@ -495,22 +538,12 @@ impl<H: Host> BootSwitch for PairSwitch<'_, H> {
                 kernel_source.display()
             ))
         })?;
-        let not_ours = |why: &str| {
+        let (_, config) = self.installed_config().map_err(|why| {
             AgentError::internal(format!(
                 "{} is not the configuration this system writes ({why}); nothing was changed",
                 self.config.display()
             ))
-        };
-        let text = self
-            .read_text(&self.config)?
-            .ok_or_else(|| not_ours("it is not there"))?;
-        let config = limine::parse(&text).map_err(|error| not_ours(&error.to_string()))?;
-        if limine::render(&config) != text {
-            return Err(not_ours("it holds more than the system wrote"));
-        }
-        if !names(&config, &self.usual) {
-            return Err(not_ours("no entry starts the kernel of the system"));
-        }
+        })?;
 
         let builder = [
             "mkinitcpio",
@@ -627,6 +660,9 @@ impl<H: Host> BootSwitch for PairSwitch<'_, H> {
     }
 
     fn state(&self) -> Result<SwitchState> {
+        if !exists(self.host, &self.config)? {
+            return Ok(SwitchState::Lost);
+        }
         if self
             .main_config()?
             .is_some_and(|config| names(&config, &self.side))
@@ -652,6 +688,22 @@ mod tests {
 
     const COMMAND_LINE: &str =
         "root=/dev/mapper/rachi-root rootflags=subvol=@ rw resume_offset=533760";
+
+    #[test]
+    fn the_room_for_a_pair_counts_the_side_files_and_the_largest_temporary_copy() {
+        const MEBIBYTE: u64 = 1 << 20;
+        let (kernel, initramfs, config) = (16 * MEBIBYTE, 40 * MEBIBYTE, 4096);
+        let side = kernel + 50 * MEBIBYTE + config;
+        assert_eq!(
+            pair_room(kernel, initramfs, config),
+            side + 50 * MEBIBYTE + MEBIBYTE
+        );
+        assert_eq!(
+            pair_room(60 * MEBIBYTE, 8 * MEBIBYTE, 0),
+            60 * MEBIBYTE + 10 * MEBIBYTE + 60 * MEBIBYTE + MEBIBYTE,
+            "a kernel larger than the initramfs is the largest copy"
+        );
+    }
 
     #[test]
     fn the_command_line_of_an_image_is_read_out_of_its_section() {

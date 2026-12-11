@@ -1,17 +1,19 @@
 //! Rolling the root back: a writable copy of the snapshot is prepared under
-//! a side name with a kernel image of its own, then one exchange of two
-//! names makes it the root. What lies on the disk tells how far a rollback
+//! a side name with a kernel of its own beside the one the boot loader
+//! starts, then one exchange of two names makes it the root and the boot
+//! loader is switched over ([`BootSwitch`]). What lies on the disk tells how far a rollback
 //! got, so an interrupted one is completed or discarded without a journal.
 
 use std::path::{Path, PathBuf};
 
 use rachi_agent::{AgentError, ids};
-use rachi_boot::BootLayout;
+use rachi_boot::{BootImage, BootLayout, BootScheme};
+use rachi_caps::boot as boot_caps;
 use rachi_host::{Host, Output};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::boot::{BootSwitch, Build, UkiSwitch};
+use super::boot::{BootSwitch, Build, PairSwitch, SwitchState, UkiSwitch, pair_room};
 use super::snapper::number_of;
 use super::{Btrfs, NEXT_SUBVOLUME, ROOT_SUBVOLUME, internal, signature};
 use crate::lineage::{self, History, Step};
@@ -30,7 +32,7 @@ pub mod errors {
         summary: "The root cannot be rolled back to this snapshot now; nothing was changed",
         details: &[DetailField::required(
             "reason",
-            "snapshot_boot, reboot_pending, image_unknown, boot_pair, boot_space, secure_boot or measurement_keys",
+            "snapshot_boot, reboot_pending, image_unknown, loader_config, boot_space, secure_boot or measurement_keys",
         )],
     };
 
@@ -57,6 +59,10 @@ const SECURE_BOOT_VARIABLE: &str =
     "sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
 const VARIABLE_ATTRIBUTE_BYTES: usize = 4;
 const MODULES: &str = "usr/lib/modules";
+const KERNEL_IN_MODULES: &str = "vmlinuz";
+const PACKAGE_IN_MODULES: &str = "pkgbase";
+/// The kernel package the preset `linux.preset` belongs to.
+const KERNEL_PACKAGE: &str = "linux";
 const MOUNT: [&str; 2] = ["mount", "--make-private"];
 
 /// What a rollback of the root did. It lies in the root that was rolled back
@@ -72,8 +78,14 @@ pub struct RollbackRecord {
     pub previous: Option<String>,
     /// The name the replaced root has at the top level of the file system.
     pub backup: String,
-    /// The kernel image the boot loader starts, as the root names it.
+    /// The kernel image the boot loader starts, as the root names it; the
+    /// kernel alone where the initramfs is a file of its own.
     pub image: String,
+    /// How the machine starts, which tells how the boot loader is switched
+    /// over. Absent in the record of a machine that starts a unified kernel
+    /// image, as every record was before there was a second way.
+    #[serde(default, skip_serializing_if = "BootScheme::is_uefi")]
+    pub scheme: BootScheme,
     pub created: Timestamp,
     /// A directory of kernel modules, relative to the root, that was copied
     /// from the replaced root so that its kernel image can still start this
@@ -241,8 +253,10 @@ struct Plan {
     source: PathBuf,
     device: String,
     running: String,
+    scheme: BootScheme,
     image_inside: String,
-    kernel_inside: String,
+    /// What the image builder is told to build for.
+    build_kernel: String,
     boot_mount: PathBuf,
     boot_inside: String,
     running_kernel: String,
@@ -487,43 +501,86 @@ impl<H: Host> Btrfs<H> {
     fn plan(&self, id: &SnapshotId, running: RunningRoot) -> Result<Plan> {
         let source = self.mount_ro(id)?.path().to_path_buf();
         let unknown_image = |what: &str| refused("image_unknown", what.to_owned());
-        let preset = self.read(&self.in_root(PRESET))?.unwrap_or_default();
-        let image_inside = preset_value(&preset, "default_uki").ok_or_else(|| {
-            let layout = BootLayout::from_preset(&String::from_utf8_lossy(&preset));
-            if layout.is_some_and(|layout| layout.image.uki().is_none()) {
-                return refused(
-                    "boot_pair",
-                    "this system starts a kernel and an initramfs that the configuration of \
-                     the boot loader names, as an installation on BIOS does; rolling the root \
-                     back is not available for such a system yet",
-                );
-            }
-            unknown_image("the kernel preset of the running system names no unified kernel image")
-        })?;
-        let kept_preset = self.read(&source.join(PRESET))?.unwrap_or_default();
-        let kernel_inside = preset_value(&kept_preset, "ALL_kver");
-        let (Some(kernel_inside), true) = (
-            kernel_inside,
-            preset_value(&kept_preset, "default_uki").as_ref() == Some(&image_inside),
-        ) else {
-            return Err(unknown_image(
+        let elsewhere = || {
+            unknown_image(
                 "the snapshot builds its kernel image elsewhere than the running system; \
                  the boot loader would not start it",
-            ));
+            )
         };
-        let image = self.in_root(&image_inside);
-        let current_image = self.read(&image)?.ok_or_else(|| {
-            unknown_image("the kernel image the running system was started from is not there")
-        })?;
+        let preset = self.read(&self.in_root(PRESET))?.unwrap_or_default();
+        let kept_preset = self.read(&source.join(PRESET))?.unwrap_or_default();
+        let layout =
+            BootLayout::from_preset(&String::from_utf8_lossy(&preset)).ok_or_else(|| {
+                unknown_image("the kernel preset of the running system names no kernel image")
+            })?;
+        let (started, build_kernel) = match layout.image_in_system() {
+            BootImage::Uki(_) => {
+                let image = preset_value(&preset, "default_uki").ok_or_else(elsewhere)?;
+                let kernel = preset_value(&kept_preset, "ALL_kver");
+                let same = preset_value(&kept_preset, "default_uki").as_ref() == Some(&image);
+                let (Some(kernel), true) = (kernel, same) else {
+                    return Err(elsewhere());
+                };
+                (vec![image], kernel)
+            }
+            BootImage::Pair { kernel, initramfs } => {
+                let built = |preset: &[u8]| preset_value(preset, "default_image");
+                if built(&preset).as_ref() != Some(&initramfs) {
+                    return Err(unknown_image(
+                        "the kernel preset of the running system builds its initramfs \
+                         elsewhere than the boot loader is told to look",
+                    ));
+                }
+                if built(&kept_preset).as_ref() != Some(&initramfs) {
+                    return Err(elsewhere());
+                }
+                (vec![kernel, initramfs], self.kernel_of(&source)?)
+            }
+        };
+        let mut present = Vec::new();
+        for file in &started {
+            present.push(self.read(&self.in_root(file))?.ok_or_else(|| {
+                unknown_image("the kernel image the running system was started from is not there")
+            })?);
+        }
 
+        let image = self.in_root(&started[0]);
         let image_text = image.to_string_lossy().into_owned();
         let printed = self.ask_host(&["findmnt", "-n", "-o", "TARGET", "--target", &image_text])?;
         let boot_mount = PathBuf::from(printed.trim());
-        if !image.starts_with(&boot_mount) || boot_mount == self.paths.root() {
+        let on_boot = |file: &String| self.in_root(file).starts_with(&boot_mount);
+        if !started.iter().all(on_boot) || boot_mount == self.paths.root() {
             return Err(unknown_image(
                 "the kernel image does not lie on a boot partition of its own",
             ));
         }
+        let (needed, what) = match present.as_slice() {
+            [_, initramfs] => {
+                if let Some(why) = PairSwitch::config_refusal(&self.host, self.paths.root()) {
+                    return Err(refused(
+                        "loader_config",
+                        format!(
+                            "the configuration of the boot loader is not the one this system \
+                             writes ({why}); it could not be pointed at the kernel of the snapshot"
+                        ),
+                    ));
+                }
+                let new_kernel = source.join(MODULES).join(&build_kernel);
+                let new_kernel = self.read(&new_kernel.join(KERNEL_IN_MODULES))?;
+                let config = self.read(&boot_mount.join(&layout.loader_config))?;
+                let size = |content: Option<Vec<u8>>| content.map_or(0, |content| content.len());
+                let room = pair_room(
+                    size(new_kernel) as u64,
+                    initramfs.len() as u64,
+                    size(config) as u64,
+                );
+                (room, "a second kernel and initramfs need")
+            }
+            _ => (
+                present[0].len() as u64 / 4 * 5,
+                "a second kernel image needs",
+            ),
+        };
         let boot_text = boot_mount.to_string_lossy().into_owned();
         let printed = self.ask_host(&["df", "-B1", "--output=avail", &boot_text])?;
         let free: u64 = printed
@@ -531,18 +588,23 @@ impl<H: Host> Btrfs<H> {
             .last()
             .and_then(|line| line.trim().parse().ok())
             .ok_or_else(|| AgentError::internal("df printed no free space"))?;
-        let needed = current_image.len() as u64 / 4 * 5;
         if free < needed {
             return Err(refused(
                 "boot_space",
-                format!(
-                    "the boot partition has {free} bytes free; a second kernel image needs {needed}"
-                ),
+                format!("the boot partition has {free} bytes free; {what} {needed}"),
             ));
         }
 
-        let certificate = self.signing_certificate(&source, &current_image)?;
-        let measured = self.read(&self.in_root(MEASUREMENT_KEY))?;
+        let caps = layout.caps();
+        let certificate = if caps.has(boot_caps::SECUREBOOT) {
+            self.signing_certificate(&source, &present[0])?
+        } else {
+            None
+        };
+        let measured = match caps.has(boot_caps::TPM) {
+            true => self.read(&self.in_root(MEASUREMENT_KEY))?,
+            false => None,
+        };
         if measured.is_some() && self.read(&source.join(MEASUREMENT_KEY))? != measured {
             return Err(refused(
                 "measurement_keys",
@@ -570,8 +632,9 @@ impl<H: Host> Btrfs<H> {
             device: running.device,
             running: running.subvolume,
             boot_inside: format!("/{}", self.below_root(&boot_mount).display()),
-            image_inside,
-            kernel_inside,
+            scheme: layout.scheme,
+            image_inside: started[0].clone(),
+            build_kernel,
             boot_mount,
             running_kernel,
             certificate,
@@ -630,6 +693,7 @@ impl<H: Host> Btrfs<H> {
                     previous: plan.previous.clone(),
                     backup,
                     image: plan.image_inside.clone(),
+                    scheme: plan.scheme,
                     created: plan.now,
                     modules_copy,
                     after: Some(plan.newest_snapshot),
@@ -640,14 +704,54 @@ impl<H: Host> Btrfs<H> {
         }
     }
 
-    /// The boot side of the rollback a record stands for.
-    fn switch_of(&self, record: &RollbackRecord) -> UkiSwitch<'_, H> {
-        UkiSwitch::new(
-            &self.host,
-            self.paths.root(),
-            &record.image,
-            &record.side_image(),
-        )
+    /// The boot side of the rollback a record stands for. `certificate` is
+    /// what a new unified image must be signed with, where one is built.
+    fn switch_of(
+        &self,
+        record: &RollbackRecord,
+        certificate: Option<Vec<u8>>,
+    ) -> Box<dyn BootSwitch + '_> {
+        let root = self.paths.root();
+        match record.scheme {
+            BootScheme::Uefi => {
+                let switch = UkiSwitch::new(&self.host, root, &record.image, &record.side_image());
+                Box::new(switch.signed_with(certificate))
+            }
+            BootScheme::Bios => Box::new(PairSwitch::new(&self.host, root, &record.id)),
+        }
+    }
+
+    /// The version of the kernel a snapshot would be started with where
+    /// the kernel is a file of its own: the one directory of modules that
+    /// holds a kernel of the package the preset is for. A directory the
+    /// snapshot itself got from the root it replaced, to bridge one start,
+    /// is not its kernel.
+    fn kernel_of(&self, source: &Path) -> Result<String> {
+        let directory = source.join(MODULES);
+        let listed = self.host.borrow_mut().list(&directory).map_err(internal)?;
+        let carried = self.mark_of(source)?.known();
+        let carried = carried.and_then(|record| record.modules_copy);
+        let carried = carried.as_deref().and_then(modules_version);
+        let mut found = Vec::new();
+        for version in listed.unwrap_or_default() {
+            let package = self.read(&directory.join(&version).join(PACKAGE_IN_MODULES))?;
+            let ours =
+                package.is_some_and(|name| String::from_utf8_lossy(&name).trim() == KERNEL_PACKAGE);
+            let whole = self.exists(&directory.join(&version).join(KERNEL_IN_MODULES))?;
+            if ours && whole && carried != Some(version.as_str()) {
+                found.push(version);
+            }
+        }
+        match found.len() {
+            1 => Ok(found.remove(0)),
+            count => Err(refused(
+                "image_unknown",
+                format!(
+                    "the snapshot holds {count} kernels of the package {KERNEL_PACKAGE} under \
+                     /{MODULES}; exactly one can be started"
+                ),
+            )),
+        }
     }
 
     fn carry_out(&self, plan: &Plan, progress: &mut Progress) -> Result<()> {
@@ -681,15 +785,13 @@ impl<H: Host> Btrfs<H> {
         }
 
         progress.record = Some(record.clone());
-        let switch = self
-            .switch_of(&record)
-            .signed_with(plan.certificate.clone());
+        let switch = self.switch_of(&record, plan.certificate.clone());
         switch.prepare(&Build {
             copy: next.clone(),
             chroot: self.chroot(),
             boot_mount: plan.boot_mount.clone(),
             boot_inside: plan.boot_inside.clone(),
-            kernel: plan.kernel_inside.clone(),
+            kernel: plan.build_kernel.clone(),
         })?;
         if copy_modules {
             let (from, to) = (
@@ -712,11 +814,13 @@ impl<H: Host> Btrfs<H> {
         self.flag_reboot(Some(&record))
     }
 
-    /// The steps after the exchange: the new image gets the name the boot
-    /// loader starts, the replaced root its backup name.
+    /// The steps after the exchange: the boot loader is made to start the
+    /// new kernel under the usual names, then the replaced root gets its
+    /// backup name. The side subvolume is renamed last, so while it is
+    /// there the boot side is asked again.
     fn complete(&self, record: &RollbackRecord) -> Result<()> {
         let top = self.top();
-        let switch = self.switch_of(record);
+        let switch = self.switch_of(record, None);
         switch.commit()?;
         switch.finish()?;
         let (next, backup) = (top.join(NEXT_SUBVOLUME), top.join(&record.backup));
@@ -729,7 +833,7 @@ impl<H: Host> Btrfs<H> {
 
     fn delete_copy(&self, prepared: Option<&RollbackRecord>) -> Result<()> {
         if let Some(record) = prepared {
-            self.switch_of(record).discard()?;
+            self.switch_of(record, None).discard()?;
         }
         let top = self.top();
         let next = top.join(NEXT_SUBVOLUME).to_string_lossy().into_owned();
@@ -862,6 +966,25 @@ impl<H: Host> Btrfs<H> {
         Ok(Settled::Discarded)
     }
 
+    /// With the root side of every rollback done: what the boot side of the
+    /// rollback that made the running root still owes. If the boot partition
+    /// lost what the last steps wrote, the boot loader may start the side
+    /// names, side files nothing names may lie about, or the configuration
+    /// it reads first may be gone.
+    fn finish_switch(&self, running: &RunningRoot) -> Result<()> {
+        if running.subvolume != ROOT_SUBVOLUME {
+            return Ok(());
+        }
+        let Some(record) = self.last_rollback()? else {
+            return Ok(());
+        };
+        let switch = self.switch_of(&record, None);
+        match switch.state()? {
+            SwitchState::Committed | SwitchState::Leftovers | SwitchState::Lost => switch.finish(),
+            SwitchState::Settled | SwitchState::Prepared => Ok(()),
+        }
+    }
+
     /// With no rollback half done: asks for the restart a finished rollback
     /// still waits for, and removes the modules a rollback carried over once
     /// their kernel no longer runs.
@@ -911,9 +1034,11 @@ impl<H: Host> Btrfs<H> {
         Ok(self.top_level()?.has(NEXT_SUBVOLUME))
     }
 
-    /// The side images on the boot partition that no rollback owns. While
-    /// the side subvolume exists a rollback is half done and its image is
-    /// `settle`'s to rename or delete: nothing is litter then. Once it is
+    /// The side files on the boot partition that no rollback owns: a side
+    /// image, or the side kernel, initramfs and configuration of a pair.
+    /// While the side subvolume exists a rollback is half done and its
+    /// files are `settle`'s to rename or delete: nothing is litter then,
+    /// and a file a configuration of the boot loader names never is. Once it is
     /// gone nothing ever looks at a side image again: a rollback that
     /// finished has renamed its own, one that was discarded has deleted
     /// its own, a new one makes a new name. What is left was written by an
@@ -928,35 +1053,61 @@ impl<H: Host> Btrfs<H> {
             return Ok(Vec::new());
         }
         let preset = self.read(&self.in_root(PRESET))?.unwrap_or_default();
-        let Some(image_inside) = preset_value(&preset, "default_uki") else {
+        let Some(layout) = BootLayout::from_preset(&String::from_utf8_lossy(&preset)) else {
             return Ok(Vec::new());
         };
-        let image = self.in_root(&image_inside);
-        let (Some(directory), Some(image_name)) = (
-            image.parent(),
-            image.file_name().and_then(|name| name.to_str()),
-        ) else {
-            return Ok(Vec::new());
-        };
-        let side_prefix = format!("{image_name}{SIDE_IMAGE_INFIX}");
-        let listed = self.host.borrow_mut().list(directory).map_err(|error| {
+        let closed = |error: rachi_host::HostError| {
             if error.is_denied() {
                 AgentError::new(ids::AUTH_REQUIRED, "reading the boot partition needs root")
                     .detail("action", "read the boot partition")
             } else {
                 internal(error)
             }
-        })?;
-        let mut stray: Vec<PathBuf> = listed
-            .unwrap_or_default()
-            .iter()
-            .filter(|name| {
-                name.strip_prefix(&side_prefix).is_some_and(|id| {
+        };
+        let beside = layout.side("");
+        let on_boot = |file: &str| format!("/{}/{file}", layout.mount);
+        let (side_starts, configs): (Vec<String>, Vec<String>) = match beside.image_in_system() {
+            BootImage::Uki(_) => {
+                let Some(image) = preset_value(&preset, "default_uki") else {
+                    return Ok(Vec::new());
+                };
+                (vec![format!("{image}{SIDE_IMAGE_INFIX}")], Vec::new())
+            }
+            BootImage::Pair { kernel, initramfs } => {
+                let mut configs = vec![on_boot(&layout.loader_config)];
+                configs.extend(layout.fallback_config.as_deref().map(on_boot));
+                (
+                    vec![kernel, initramfs, on_boot(&beside.loader_config)],
+                    configs,
+                )
+            }
+        };
+        let mut named = String::new();
+        for config in configs {
+            let content = self.host.borrow_mut().read(&self.in_root(&config));
+            let content = content.map_err(closed)?.unwrap_or_default();
+            named.push_str(&String::from_utf8_lossy(&content));
+        }
+        let mut stray = Vec::new();
+        for side_start in side_starts {
+            let side_start = self.in_root(&side_start);
+            let (Some(directory), Some(side_prefix)) = (
+                side_start.parent(),
+                side_start.file_name().and_then(|name| name.to_str()),
+            ) else {
+                continue;
+            };
+            let listed = self.host.borrow_mut().list(directory).map_err(closed)?;
+            let ours = |name: &String| {
+                name.strip_prefix(side_prefix).is_some_and(|id| {
                     !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_hexdigit())
                 })
-            })
-            .map(|name| directory.join(name))
-            .collect();
+            };
+            let found = listed.unwrap_or_default();
+            let found = found.iter().filter(|name| ours(name));
+            let unnamed = found.filter(|name| !named.contains(name.as_str()));
+            stray.extend(unnamed.map(|name| directory.join(name)));
+        }
         stray.sort();
         Ok(stray)
     }
@@ -967,7 +1118,9 @@ impl<H: Host> Btrfs<H> {
         for image in &stray {
             self.host.borrow_mut().remove(image).map_err(internal)?;
         }
-        if let Some(directory) = stray.first().and_then(|image| image.parent()) {
+        let mut directories: Vec<&Path> = stray.iter().filter_map(|file| file.parent()).collect();
+        directories.dedup();
+        for directory in directories {
             self.sync(directory)?;
         }
         Ok(stray)
@@ -982,6 +1135,7 @@ impl<H: Host> Btrfs<H> {
         }
         let listed = self.top_level()?;
         if !listed.has(NEXT_SUBVOLUME) {
+            self.finish_switch(&running)?;
             self.tidy(&running)?;
             return Ok(Settled::Nothing);
         }
@@ -1043,6 +1197,7 @@ mod tests {
             previous: None,
             backup: "@backup-20261210T052931Z-6b1a2f3b".to_owned(),
             image: "/efi/EFI/Linux/rachios.efi".to_owned(),
+            scheme: BootScheme::Uefi,
             created: Timestamp::from_unix(1_796_880_571),
             modules_copy: None,
             after: None,
@@ -1054,6 +1209,15 @@ mod tests {
             record.side_image(),
             "/efi/EFI/Linux/rachios.efi.rollback-6b1a2f3b"
         );
+        assert!(!text.contains("scheme"), "{text}");
+        let pair = RollbackRecord {
+            scheme: BootScheme::Bios,
+            image: "/boot/vmlinuz-linux".to_owned(),
+            ..record.clone()
+        };
+        let pair_text = serde_json::to_string(&pair).unwrap();
+        assert!(pair_text.contains("\"scheme\":\"bios\""), "{pair_text}");
+        assert_eq!(RollbackRecord::parse(pair_text.as_bytes()), Some(pair));
         let newer = text.replace("\"schema\":1", "\"schema\":2");
         assert_eq!(RollbackRecord::parse(newer.as_bytes()), None);
         assert_eq!(RollbackRecord::parse(b"{}"), None);
