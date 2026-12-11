@@ -10,6 +10,10 @@ use std::process::Command;
 
 pub const REPOSITORY: &str = "/srv/rachi-test";
 pub const DATABASE: &str = "rachi-test.db.tar.gz";
+/// A line for every package offered. The database gets a day of its own each
+/// time: `pacman -Sy` keeps what it has when the time is the same, and two
+/// packages are offered within one second.
+const OFFERS: &str = "/tmp/rachi-offers";
 
 /// Refuses to go on outside the throw-away container: the tests change the
 /// packages of the machine they run on.
@@ -75,9 +79,10 @@ impl Recipe {
             }} > .PKGINFO
             bsdtar -czf .MTREE --format=mtree \
               --options='!all,use-set,type,uid,gid,mode,time,size,sha256,link' .PKGINFO usr
-            mkdir -p {REPOSITORY}
+            mkdir -p {REPOSITORY}; rm -f /var/cache/pacman/pkg/{name}-{version}-any.pkg.tar.zst
             bsdtar --uid 0 --gid 0 -cf - .MTREE .PKGINFO usr | zstd -q -f -o {REPOSITORY}/{name}-{version}-any.pkg.tar.zst
-            cd {REPOSITORY}; repo-add -q {DATABASE} {name}-{version}-any.pkg.tar.zst; rm -rf "$stage""#
+            cd {REPOSITORY}; repo-add -q {DATABASE} {name}-{version}-any.pkg.tar.zst; rm -rf "$stage"
+            echo >> {OFFERS}; touch -d "@$((1700000000 + 86400 * $(wc -l < {OFFERS})))" {DATABASE}"#
         ));
     }
 }

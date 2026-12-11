@@ -57,9 +57,7 @@ struct Machine {
 
 impl Machine {
     /// Nothing of an earlier case is left: no package of the tests, a
-    /// repository with the first versions, the databases fresh. The synced
-    /// database is removed: a rebuilt one within the same second looks
-    /// unchanged to `pacman -Sy`, which then keeps the old checksums.
+    /// repository with the first versions, the databases fresh.
     fn start_clean(&self) {
         let left: Vec<String> = shell("pacman -Qq")
             .lines()
@@ -70,7 +68,7 @@ impl Machine {
             shell(&format!("pacman -Rns --noconfirm {}", left.join(" ")));
         }
         shell(&format!(
-            "rm -rf {REPOSITORY} {PRIVATE_DATABASE} /var/cache/pacman/pkg/rt-* /var/lib/pacman/sync/rachi-test.* /var/lib/pacman/db.lck"
+            "rm -rf {REPOSITORY} {PRIVATE_DATABASE} /var/lib/pacman/db.lck"
         ));
         offer("rt-first", "1.0-1", "");
         offer("rt-second", "1.0-1", "");
