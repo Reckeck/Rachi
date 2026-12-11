@@ -162,6 +162,23 @@ impl SystemPaths {
     pub fn efi_interface(&self) -> PathBuf {
         self.root.join("sys/firmware/efi")
     }
+
+    /// The scripts the hooks of the package manager run.
+    pub fn hooks_dir(&self) -> PathBuf {
+        self.data_dir().join("hooks")
+    }
+
+    /// What the privileged package helper keeps for itself: its own copy
+    /// of the package databases, refreshed without touching the system's.
+    pub fn pkg_state_dir(&self) -> PathBuf {
+        self.state_dir().join("pkg")
+    }
+
+    /// Present while the package manager changes its database, and left
+    /// behind when it was killed.
+    pub fn package_db_lock(&self) -> PathBuf {
+        self.root.join("var/lib/pacman/db.lck")
+    }
 }
 
 /// The home directory the text of the local user database
@@ -186,6 +203,7 @@ pub struct UserPaths {
     config_home: PathBuf,
     state_home: PathBuf,
     data_home: PathBuf,
+    cache_home: PathBuf,
     runtime_dir: Option<PathBuf>,
     defaults_override: Option<PathBuf>,
 }
@@ -212,6 +230,7 @@ impl UserPaths {
             config_home: under_home("XDG_CONFIG_HOME", ".config")?,
             state_home: under_home("XDG_STATE_HOME", ".local/state")?,
             data_home: under_home("XDG_DATA_HOME", ".local/share")?,
+            cache_home: under_home("XDG_CACHE_HOME", ".cache")?,
             runtime_dir: absolute("XDG_RUNTIME_DIR"),
             defaults_override: absolute(DEFAULTS_DIR_ENV),
         })
@@ -270,6 +289,33 @@ impl UserPaths {
     /// Data installed by the user (themes, plugins).
     pub fn data_dir(&self) -> PathBuf {
         self.data_home.join("rachi")
+    }
+
+    /// What can be made again at any time.
+    pub fn cache_dir(&self) -> PathBuf {
+        self.cache_home.join("rachi")
+    }
+
+    /// The packages the user wants, by source.
+    pub fn packages_manifest(&self) -> PathBuf {
+        self.config_file("packages")
+    }
+
+    /// What was installed from the manifest: tells a package dropped from
+    /// the manifest from one that was never rachi's.
+    pub fn packages_applied(&self) -> PathBuf {
+        self.state_dir().join("packages.applied.toml")
+    }
+
+    /// The modules this user enabled; the kinds that need no root.
+    pub fn modules_config(&self) -> PathBuf {
+        self.config_file("modules")
+    }
+
+    /// Where the package daemon builds packages from source. The privileged
+    /// helper installs a package file only from here.
+    pub fn pkg_build_dir(&self) -> PathBuf {
+        self.cache_dir().join("pkg").join("build")
     }
 
     /// Socket of a user daemon; `None` outside a session.
@@ -354,6 +400,54 @@ mod tests {
         );
         assert_eq!(system.snapboot_flag(), Path::new("/run/rachi/snapboot"));
         assert_eq!(system.snapshots_dir(), Path::new("/.snapshots"));
+    }
+
+    #[test]
+    fn the_files_of_the_packages_follow_the_root() {
+        let root = env::temp_dir().join("rachi-paths-test-root");
+        let system = SystemPaths::new(&root);
+        assert_eq!(system.hooks_dir(), root.join("usr/share/rachi/hooks"));
+        assert_eq!(system.pkg_state_dir(), root.join("var/lib/rachi/pkg"));
+        assert_eq!(system.package_db_lock(), root.join("var/lib/pacman/db.lck"));
+        assert_eq!(system.modules_config(), root.join("etc/rachi/modules.toml"));
+    }
+
+    #[test]
+    fn the_files_of_a_user_s_packages_follow_the_home() {
+        let home = env::temp_dir().join("rachi-paths-test-home");
+        let user = UserPaths::from_lookup(lookup(&[("HOME", home.to_str().unwrap())])).unwrap();
+        assert_eq!(
+            user.packages_manifest(),
+            home.join(".config/rachi/packages.toml")
+        );
+        assert_eq!(
+            user.packages_applied(),
+            home.join(".local/state/rachi/packages.applied.toml")
+        );
+        assert_eq!(
+            user.modules_config(),
+            home.join(".config/rachi/modules.toml")
+        );
+        assert_eq!(user.cache_dir(), home.join(".cache/rachi"));
+        assert_eq!(user.pkg_build_dir(), home.join(".cache/rachi/pkg/build"));
+    }
+
+    #[test]
+    fn the_cache_follows_its_xdg_variable() {
+        let user = UserPaths::from_lookup(lookup(&[
+            ("HOME", "/home/test"),
+            ("XDG_CACHE_HOME", "/fast/cache"),
+            ("XDG_STATE_HOME", "/state"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            user.pkg_build_dir(),
+            Path::new("/fast/cache/rachi/pkg/build")
+        );
+        assert_eq!(
+            user.packages_applied(),
+            Path::new("/state/rachi/packages.applied.toml")
+        );
     }
 
     #[test]
