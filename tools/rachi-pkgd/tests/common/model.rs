@@ -141,7 +141,38 @@ impl Packages {
         Ok(names.iter().map(|name| (*name).to_owned()).collect())
     }
 
-    fn answer(&mut self, words: &[&str]) -> Output {
+    fn describe(&self, names: &[&str], installed: bool) -> Output {
+        let mut text = String::new();
+        for name in names {
+            let known = if installed {
+                self.installed.get(*name).map(|known| {
+                    let reason = if known.explicit {
+                        "Explicitly installed"
+                    } else {
+                        "Installed as a dependency for another package"
+                    };
+                    (
+                        known.version.clone(),
+                        format!("Install Reason  : {reason}\n"),
+                    )
+                })
+            } else {
+                self.offered
+                    .get(*name)
+                    .map(|(version, _)| (version.clone(), "Repository      : model\n".to_owned()))
+            };
+            let Some((version, extra)) = known else {
+                return typed(1, "", &format!("error: package '{name}' was not found\n"));
+            };
+            text.push_str(&format!(
+                "Name            : {name}\nVersion         : {version}\n\
+                 Description     : the package {name}\nInstalled Size  : 1.00 KiB\n{extra}\n"
+            ));
+        }
+        Output::ok(text)
+    }
+
+    pub fn answer(&mut self, words: &[&str]) -> Output {
         let names: Vec<&str> = words
             .iter()
             .position(|word| *word == "--")
@@ -161,6 +192,36 @@ impl Packages {
                     .map(|(name, _)| format!("{name}\n"))
                     .collect::<String>(),
             ),
+            "-Qqm" => listing(
+                self.installed
+                    .keys()
+                    .filter(|name| !self.offered.contains_key(*name))
+                    .map(|name| format!("{name}\n")),
+            ),
+            "-Qi" => self.describe(&names, true),
+            "-Si" => self.describe(&names, false),
+            "-Ss" => listing(
+                self.offered
+                    .iter()
+                    .filter(|(name, _)| name.contains(names[0]))
+                    .map(|(name, (version, _))| {
+                        let mark = if self.installed.contains_key(name) {
+                            " [installed]"
+                        } else {
+                            ""
+                        };
+                        format!("model/{name} {version}{mark}\n    the package {name}\n")
+                    }),
+            ),
+            "-Qu" => {
+                assert!(words.contains(&"--dbpath"), "-Qu reads a private database");
+                listing(self.outdated().into_iter().map(|name| {
+                    format!(
+                        "{name} {} -> {}\n",
+                        self.installed[&name].version, self.offered[&name].0
+                    )
+                }))
+            }
             "-Dk" => Output::ok("No database errors have been found!\n"),
             "-D" => {
                 for name in names {
@@ -206,4 +267,14 @@ pub fn attach(host: &FakeHost) -> Rc<RefCell<Packages>> {
             .map(|words| answering.borrow_mut().answer(words))
     }));
     packages
+}
+
+/// An empty list is exit code 1 and nothing printed, as pacman does it.
+fn listing(lines: impl Iterator<Item = String>) -> Output {
+    let text: String = lines.collect();
+    if text.is_empty() {
+        Output::failed(1, "")
+    } else {
+        Output::ok(text)
+    }
 }

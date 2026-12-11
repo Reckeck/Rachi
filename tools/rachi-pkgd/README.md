@@ -20,7 +20,7 @@ This is a platform crate: it may name system paths and the system package manage
 | `pacman::query` | the output of the reading commands, parsed, and the command lines that ask for it | written |
 | `pacman::plan` | what an operation would do, asked of the tool itself; needs no rights | written |
 | `pacman::change` | package names checked, command lines built, output turned into progress, failures told apart, the verdict after a failure | written |
-| `pacman::backend` | the backend of the system package manager | empty |
+| `pacman::backend` | the backend of the system package manager (`PacmanBackend`) | written, not used by the binary yet |
 | `helper::core` | the steps of one privileged operation and what a failure leaves | written |
 | `helper::service` | the D-Bus interface over the core, the question to polkit, the one place for an operation | written |
 | `helper::mailbox` | messages from the thread of an operation to the async code that waits | written |
@@ -43,6 +43,29 @@ tool's text in `reason`), and `changed` is true when the list of packages, which
 were there as dependencies are marked as asked for (`-D --asexplicit`), which `-S --needed` does not do.
 `ProgressParser` and `ProgressWatch` turn the printed lines into `Progress`; `settings_refusal` checks that
 `CheckSpace` is on. The signature and network texts come from knowledge of pacman, not from a recording.
+
+### `pacman::backend`
+
+`PacmanBackend<H: Host, S: SystemSteps>` is the `PkgBackend` the user's daemon uses. It never runs as root: it reads
+through `pacman::query` and asks for every change through the port `SystemSteps`.
+
+| Method | What it does |
+|---|---|
+| `list_installed` | `-Qqe` minus `-Qqm` (foreign packages belong to `aur`), versions from `-Q`; `requested` is `None` |
+| `info` | `-Qi`, then `-Si` for what is not installed; `pkg.not_found` when neither knows it. `installed` is true also for a package there only as a dependency, which `list_installed` leaves out |
+| `search` | `-Ss` with the text escaped as a literal; hits are `PkgRef`s without a version, so `plan::choose` finds exact names |
+| `list_updates` | in a private database directory given to `new`: a link `local` to `/var/lib/pacman/local`, `unshare -r pacman -Sy --dbpath <dir>`, then `-Qu --dbpath <dir>`. A refresh that fails (user namespaces forbidden, the mirror silent) is `pkg.failed` with the reason, never an empty list |
+| `install`, `remove`, `update` | a `PkgRef.version` or any `settings` is `input.invalid` before anything; a dry run is `SystemSteps::plan`, else `apply` with the job's progress and cancel flag; the errors of the port pass untouched |
+
+`install` hands over only the names not installed explicitly (a dependency is handed over to be marked as asked for);
+when none is left, or for an empty list, the port is not called. An installed package with a newer version on offer is
+left to `update`. `remove` hands over only what is installed. `rachi-paths` has no path for the private database yet:
+the daemon can use a directory under `UserPaths::cache_dir()` (for example `pkg/db`).
+
+Its tests (`tests/pacman_backend.rs`) read recordings and the package manager in memory, with a port that changes the
+same model, and run the contract cases of `rachi-pkg-core` over it. Never run for real: `unshare -r pacman -Sy` on a
+real machine (also with `DownloadUser` set), a mirror that does not answer, the link to the real `local` database
+made by `ln`, a search text with a real regular-expression engine.
 
 ### `helper::core`
 

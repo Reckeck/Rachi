@@ -953,6 +953,7 @@ dependencies = [
  "futures-util",
  "insta",
  "rachi-agent",
+ "rachi-caps",
  "rachi-dbus",
  "rachi-host",
  "rachi-ipc",

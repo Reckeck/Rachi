@@ -56,6 +56,12 @@ impl<'call> Job<'call> {
         }
     }
 
+    /// The flag itself, for a callee that polls it (the port to the system
+    /// steps); `None` when nobody can cancel this call.
+    pub fn cancel_flag(&self) -> Option<&'call AtomicBool> {
+        self.cancelled
+    }
+
     /// Asked between steps: a backend stops at the next point where stopping
     /// leaves nothing half done.
     pub fn is_cancelled(&self) -> bool {
