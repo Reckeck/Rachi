@@ -1,4 +1,4 @@
-//! The skeleton of `rachi pkg` and `rachi module`: the commands exist, parse
+//! The skeleton of `rachi pkg`: the commands exist, parse
 //! their arguments and say that they are not written yet.
 
 mod common;
@@ -30,14 +30,5 @@ fn a_deferred_command_leaves_the_system_as_it_was() {
     let sandbox = Sandbox::new();
     let before = sandbox.files();
     sandbox.rachi(&["pkg", "sync", "--prune"]);
-    sandbox.rachi(&["module", "enable", "pkg.flatpak"]);
     assert_eq!(sandbox.files(), before);
-}
-
-#[test]
-fn module_disable_names_the_module_it_was_asked_about() {
-    let sandbox = Sandbox::new();
-    let output = sandbox.rachi(&["module", "disable", "pkg.mise"]);
-    let refusal = assert_json_error(&output, &catalog(), "module.deferred");
-    assert_eq!(refusal.error.details["module"], "pkg.mise");
 }

@@ -1,0 +1,21 @@
+---
+source: tools/rachi/tests/module.rs
+expression: done
+---
+{
+  "dry_run": false,
+  "plan": {
+    "change": "disable",
+    "data": "none",
+    "module": "pkg.flatpak",
+    "steps": [
+      {
+        "change": "disable",
+        "module": "pkg.flatpak",
+        "polkit_action": null,
+        "scope": "user",
+        "transaction": false
+      }
+    ]
+  }
+}

@@ -93,6 +93,37 @@ fn a_module_is_installed(sandbox: &Sandbox) {
     );
 }
 
+fn a_system_module_is_installed(sandbox: &Sandbox) {
+    sandbox.put(
+        "usr/share/rachi/modules/shell/fish.toml",
+        "id = \"fish\"\nkind = \"shell\"\ncontract = 1\n",
+    );
+}
+
+fn a_user_module_is_enabled(sandbox: &Sandbox) {
+    a_module_is_installed(sandbox);
+    sandbox.write_user_modules("schema = 1\nenabled = [\"pkg.flatpak\"]\n");
+}
+
+fn the_filesystem_module_is_enabled(sandbox: &Sandbox) {
+    sandbox.put(
+        "usr/share/rachi/modules/fs/btrfs.toml",
+        "id = \"btrfs\"\nkind = \"fs\"\ncontract = 1\n",
+    );
+    sandbox.put(
+        "etc/rachi/modules.toml",
+        "schema = 1\nenabled = [\"fs.btrfs\"]\n",
+    );
+}
+
+fn a_system_module_is_installed_and_enabled(sandbox: &Sandbox) {
+    a_system_module_is_installed(sandbox);
+    sandbox.put(
+        "etc/rachi/modules.toml",
+        "schema = 1\nenabled = [\"shell.fish\"]\n",
+    );
+}
+
 fn a_modules_list_nobody_can_read(sandbox: &Sandbox) {
     sandbox.put("etc/rachi/modules.toml", "enabled = 3\n");
 }
@@ -253,10 +284,38 @@ const TABLE: &[Row] = &[
         .with(&["pkg.flatpak"])
         .on(a_modules_list_nobody_can_read),
     refuses("module info", 2, "module.not_installed").with(&["pkg.flatpak"]),
+    gives("module enable", 0)
+        .with(&["pkg.flatpak"])
+        .on(a_module_is_installed)
+        .as_user(),
+    refuses("module enable", 1, "internal.error")
+        .with(&["pkg.flatpak"])
+        .on(a_module_is_installed)
+        .as_user()
+        .without_home(),
     refuses("module enable", 2, "input.invalid"),
-    refuses("module enable", 6, "module.deferred").with(&["pkg.flatpak"]),
+    refuses("module enable", 2, "module.not_installed")
+        .with(&["pkg.flatpak"])
+        .as_user(),
+    refuses("module enable", 3, "auth.required")
+        .with(&["shell.fish"])
+        .on(a_system_module_is_installed)
+        .as_user(),
+    gives("module disable", 0)
+        .with(&["pkg.flatpak"])
+        .on(a_user_module_is_enabled)
+        .as_user(),
+    refuses("module disable", 1, "module.protected")
+        .with(&["fs.btrfs"])
+        .on(the_filesystem_module_is_enabled),
     refuses("module disable", 2, "input.invalid"),
-    refuses("module disable", 6, "module.deferred").with(&["pkg.flatpak", "--dry-run"]),
+    refuses("module disable", 2, "module.not_installed")
+        .with(&["pkg.flatpak"])
+        .as_user(),
+    refuses("module disable", 3, "auth.required")
+        .with(&["shell.fish"])
+        .on(a_system_module_is_installed_and_enabled)
+        .as_user(),
     gives("schema", 0).with(&["errors"]),
     refuses("schema", 2, "input.invalid").with(&["nothing"]),
 ];
@@ -346,7 +405,7 @@ fn the_table_has_every_subcommand_and_no_other() {
 /// A command whose implementation is deferred has no success to show yet:
 /// its rows are the refusal `module.deferred` and invalid input. A group
 /// leaves this list in the change that writes its first command.
-const DEFERRED_GROUPS: &[&str] = &["pkg ", "module enable", "module disable"];
+const DEFERRED_GROUPS: &[&str] = &["pkg "];
 
 fn is_deferred(command: &str) -> bool {
     DEFERRED_GROUPS

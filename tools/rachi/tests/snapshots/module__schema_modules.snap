@@ -4,6 +4,254 @@ expression: schema
 ---
 {
   "commands": {
+    "disable": {
+      "$defs": {
+        "Change": {
+          "enum": [
+            "enable",
+            "disable"
+          ],
+          "type": "string"
+        },
+        "DataFate": {
+          "description": "What happens to the data a module keeps (the apps of `pkg.flatpak`).",
+          "oneOf": [
+            {
+              "const": "none",
+              "description": "The module has none, or the plan is not a disable.",
+              "type": "string"
+            },
+            {
+              "const": "kept",
+              "description": "It stays where it is; the default.",
+              "type": "string"
+            },
+            {
+              "const": "removed",
+              "description": "It goes with the module, because it was asked for.",
+              "type": "string"
+            }
+          ]
+        },
+        "Plan": {
+          "properties": {
+            "change": {
+              "$ref": "#/$defs/Change"
+            },
+            "data": {
+              "$ref": "#/$defs/DataFate"
+            },
+            "module": {
+              "type": "string"
+            },
+            "steps": {
+              "description": "In the order to run them; empty when there is nothing to do.",
+              "items": {
+                "$ref": "#/$defs/Step"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "module",
+            "change",
+            "steps",
+            "data"
+          ],
+          "type": "object"
+        },
+        "Scope": {
+          "description": "Whose list a module is in, and so whether enabling it needs root.",
+          "oneOf": [
+            {
+              "const": "system",
+              "description": "`/etc/rachi/modules.toml`: changes the machine, so root.",
+              "type": "string"
+            },
+            {
+              "const": "user",
+              "description": "`~/.config/rachi/modules.toml`: no root.",
+              "type": "string"
+            }
+          ]
+        },
+        "Step": {
+          "description": "One change of one list.",
+          "properties": {
+            "change": {
+              "$ref": "#/$defs/Change"
+            },
+            "module": {
+              "type": "string"
+            },
+            "polkit_action": {
+              "description": "The polkit action it asks for; none for the user's steps.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "scope": {
+              "$ref": "#/$defs/Scope",
+              "description": "The list it changes."
+            },
+            "transaction": {
+              "description": "Whether it must run inside a transaction: the system's steps do.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "module",
+            "change",
+            "scope",
+            "transaction"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What `rachi module enable` and `rachi module disable` print.",
+      "properties": {
+        "dry_run": {
+          "description": "Nothing was written: this is what would change.",
+          "type": "boolean"
+        },
+        "plan": {
+          "$ref": "#/$defs/Plan",
+          "description": "The steps taken, in order: the requirements an enable brought in first,\nthe module last. No steps: the module was in the wanted state already."
+        }
+      },
+      "required": [
+        "dry_run",
+        "plan"
+      ],
+      "title": "Changed",
+      "type": "object"
+    },
+    "enable": {
+      "$defs": {
+        "Change": {
+          "enum": [
+            "enable",
+            "disable"
+          ],
+          "type": "string"
+        },
+        "DataFate": {
+          "description": "What happens to the data a module keeps (the apps of `pkg.flatpak`).",
+          "oneOf": [
+            {
+              "const": "none",
+              "description": "The module has none, or the plan is not a disable.",
+              "type": "string"
+            },
+            {
+              "const": "kept",
+              "description": "It stays where it is; the default.",
+              "type": "string"
+            },
+            {
+              "const": "removed",
+              "description": "It goes with the module, because it was asked for.",
+              "type": "string"
+            }
+          ]
+        },
+        "Plan": {
+          "properties": {
+            "change": {
+              "$ref": "#/$defs/Change"
+            },
+            "data": {
+              "$ref": "#/$defs/DataFate"
+            },
+            "module": {
+              "type": "string"
+            },
+            "steps": {
+              "description": "In the order to run them; empty when there is nothing to do.",
+              "items": {
+                "$ref": "#/$defs/Step"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "module",
+            "change",
+            "steps",
+            "data"
+          ],
+          "type": "object"
+        },
+        "Scope": {
+          "description": "Whose list a module is in, and so whether enabling it needs root.",
+          "oneOf": [
+            {
+              "const": "system",
+              "description": "`/etc/rachi/modules.toml`: changes the machine, so root.",
+              "type": "string"
+            },
+            {
+              "const": "user",
+              "description": "`~/.config/rachi/modules.toml`: no root.",
+              "type": "string"
+            }
+          ]
+        },
+        "Step": {
+          "description": "One change of one list.",
+          "properties": {
+            "change": {
+              "$ref": "#/$defs/Change"
+            },
+            "module": {
+              "type": "string"
+            },
+            "polkit_action": {
+              "description": "The polkit action it asks for; none for the user's steps.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "scope": {
+              "$ref": "#/$defs/Scope",
+              "description": "The list it changes."
+            },
+            "transaction": {
+              "description": "Whether it must run inside a transaction: the system's steps do.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "module",
+            "change",
+            "scope",
+            "transaction"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What `rachi module enable` and `rachi module disable` print.",
+      "properties": {
+        "dry_run": {
+          "description": "Nothing was written: this is what would change.",
+          "type": "boolean"
+        },
+        "plan": {
+          "$ref": "#/$defs/Plan",
+          "description": "The steps taken, in order: the requirements an enable brought in first,\nthe module last. No steps: the module was in the wanted state already."
+        }
+      },
+      "required": [
+        "dry_run",
+        "plan"
+      ],
+      "title": "Changed",
+      "type": "object"
+    },
     "info": {
       "$defs": {
         "Finding": {

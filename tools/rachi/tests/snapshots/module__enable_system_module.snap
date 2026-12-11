@@ -1,0 +1,21 @@
+---
+source: tools/rachi/tests/module.rs
+expression: done
+---
+{
+  "dry_run": false,
+  "plan": {
+    "change": "enable",
+    "data": "none",
+    "module": "shell.fish",
+    "steps": [
+      {
+        "change": "enable",
+        "module": "shell.fish",
+        "polkit_action": "org.rachi.module.manage",
+        "scope": "system",
+        "transaction": true
+      }
+    ]
+  }
+}

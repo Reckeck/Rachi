@@ -1,0 +1,6 @@
+---
+source: tools/rachi/tests/module.rs
+expression: text
+---
+would enable pkg.flatpak (user list, required by pkg.mise)
+would enable pkg.mise (user list)

@@ -28,8 +28,8 @@ only; the logic lives in the `rachi-*` crates so that other front ends share it.
 | `rachi pkg sync [--prune] [--via <id>] [--dry-run]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
 | `rachi module list [--kind <kind>]` | lists every installed module (`rachi-module`): address, the list that enables it (`system`, `user`, both or `no`), capabilities, the findings of its manifest; then the modules an enabled list names that are not installed, the files that are no manifest, and the findings over the whole set. Sorted by address. Findings do not change the exit code: telling them is `doctor`'s job. Without a home directory only the system's list is read, and the output says so (`user_list_read`) | 0, 2, 4 | no | nothing |
 | `rachi module info <kind>.<id>` | prints the manifest of one module, the lists that enable it, its findings (own and over the set), the installed modules that require it and the ones it conflicts with (declared on either side). An address that is not `<kind>.<id>` is `input.invalid`, one nobody installed is `module.not_installed` | 0, 2, 4 | no | nothing |
-| `rachi module enable <kind>.<id> [--dry-run]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
-| `rachi module disable <kind>.<id> [--dry-run]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
+| `rachi module enable <kind>.<id> [--dry-run]` | enables a module with the requirements that are not enabled yet (the plan of `rachi-module`: they come first, the module last) and prints the steps; a module that is enabled already gives no steps, so repeating it changes nothing. A `pkg` module goes into the user's list, every other kind into the system's. Nothing starts or stops a service | 0, 1, 2, 3 | the system's list only | the user's list (`~/.config/rachi/modules.toml`, no transaction) or the system's (`/etc/rachi/modules.toml`; guarded like `tx begin`, joins the open transaction) |
+| `rachi module disable <kind>.<id> [--dry-run]` | disables one module and prints the step; its data stays. It refuses a module that another enabled module requires (`module.required_by`) and a protected one (`module.protected`): it never takes dependants down with it | 0, 1, 2, 3 | the system's list only | the same lists |
 | `rachi schema errors\|state\|doctor\|tx\|config\|modules` | prints a JSON Schema: the exit codes and every error id with the fields of its `details`, or what the command prints (for `tx` the state file too, for `config` every configuration file, for `modules` the manifest, `list`, `info`, the findings over the set and the plan of `enable`/`disable`) | 0, 2 | no | nothing |
 
 All take `--json`. Under `--dry-run` a command changes nothing and gives the same refusals.
@@ -48,19 +48,21 @@ What stands behind a code:
 | 1 | `tx begin` | `tx.busy`: a transaction is open; `tx.open`: one was left open by a crash or a reboot |
 | 1 | `tx commit`, `tx rollback` | `tx.none`: no transaction is open |
 | 1 | `tx begin`, `tx commit`, `tx rollback` | `system.busy`: another `rachi` is changing the system; `system.reboot_pending`: a rollback waits for its reboot |
+| 1 | `module enable`, `module disable` | `module.conflict`, `module.has_findings`, `module.requires_cycle`, `module.required_by`, `module.protected`: the refusals of the plan, passed on; `tx.open`, `system.busy`, `system.reboot_pending` for a change of the system's list; `internal.error` when a user module has no home directory to keep its list in |
 | 1 | any | `internal.error`: the snapshots cannot be read, the user's configuration has no place (neither `HOME` nor `XDG_CONFIG_HOME`, and the local user database names no home for the user) |
 | 2 | any | `input.invalid`: an unknown flag, a missing argument, a value outside the list, `--root` without `--fs mem` |
 | 2 | `config get`, `config set`, `config reset` | `config.unknown_key` |
-| 2 | `module info` | `module.not_installed`: no installed manifest declares it; `input.invalid`: not a `<kind>.<id>` |
+| 2 | `module info`, `module enable`, `module disable` | `module.not_installed`: no installed manifest declares it; `input.invalid`: not a `<kind>.<id>`; for `enable` and `disable` also root changing a user module (below) |
 | 2 | `tx rollback` | `tx.unknown`: no transaction with this id; `input.invalid`: not an id at all |
 | 3 | `tx begin`, `tx commit`, `tx rollback`, `doctor --fix` | `auth.required`: not root |
+| 3 | `module enable`, `module disable` | `auth.required` with `details.action` `org.rachi.module.manage`: the plan changes the system's list and the caller is not root (the polkit way comes with the helper) |
 | 4 | `doctor` | no error: the report, with a finding that is a warning or worse |
 | 4 | `config validate`, `config diff` | no error: the issues, the differences |
 | 4 | `module list`, `module info` | `module.config_invalid`: a `modules.toml` cannot be read; it is left as it is |
 | 4 | `config get`, `config diff`, `tx commit` | `config.invalid`: the user's file cannot be trusted; the transaction stays open |
 | 5 | `tx begin`, `tx commit`, `tx rollback` | `system.snapshot_boot`: the system is booted from a snapshot |
 | 6 | `tx begin --home` | `module.unsupported`: the home directories are not snapshotted on this system |
-| 6 | `pkg …`, `module enable`, `module disable` | `module.deferred`: the skeleton of milestone M5; the arguments are parsed and nothing else happens |
+| 6 | `pkg …` | `module.deferred`: the skeleton of milestone M5; the arguments are parsed and nothing else happens |
 
 The table lists what `tests/contract.rs` proves.
 
@@ -82,6 +84,12 @@ The table lists what `tests/contract.rs` proves.
   system while it works: a second one at the same moment is refused with `system.busy` (1).
   A second `tx begin` while a transaction is open is `tx.busy` (1); after a crash or a reboot
   the transaction left open is `tx.open` (1) for everything but `tx commit` and `tx rollback`.
+- `rachi module enable|disable` change the list of the user who runs them: a user module (kind `pkg`)
+  without root, in `~/.config/rachi/modules.toml`; run as root it is refused (`input.invalid`, say to
+  run it without `sudo`), because root's list is almost never what was meant. A module of any other
+  kind changes the system's list and needs root. A plan that has both kinds is refused for each
+  caller, one way or the other. `--dry-run` gives the refusals that depend on the plan and on who
+  runs it, but takes no lock and does not look at the state of the transactions.
 - `--dry-run` of `tx begin|commit|rollback` gives the same refusals as the command, takes no
   snapshot, no lock and writes nothing; what it prints has `dry_run: true` and `null` (or an
   empty list) where the result would be.
@@ -123,7 +131,7 @@ build, `--fs mem` (`src/sandbox.rs`), and refuse with `input.invalid` without it
 every code every subcommand can give in such a system, each refusal one `error` object with
 an id of the catalogue. The subcommands are read from the binary's help, so a new one without
 rows fails the test, and so does a row of the table above whose codes differ. `tests/tx.rs` runs the full circle on it, the refusals,
-`--dry-run`, and eight `tx begin` at once of which exactly one may win; `tests/module.rs` the modules (snapshots of JSON and text for an empty system, several modules, broken files, an enabled module that is not installed; the refusals; no home directory); `tests/doctor.rs` the
+`--dry-run`, and eight `tx begin` at once of which exactly one may win; `tests/module.rs` the modules (snapshots of JSON and text for an empty system, several modules, broken files, an enabled module that is not installed; the refusals; no home directory; `enable` and `disable` on both lists, with root and without, the file byte for byte, `--dry-run`, the open transaction); `tests/doctor.rs` the
 clean system, a transaction left open by another boot, and the two repairs of `--fix`.
 
 ## Check

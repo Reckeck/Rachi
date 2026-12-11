@@ -320,3 +320,344 @@ fn the_error_catalogue_lists_the_ids_of_the_modules() {
         assert!(text.contains(id), "{id}");
     }
 }
+
+const SYSTEM_LIST: &str = "etc/rachi/modules.toml";
+const SYSTEM_BEFORE: &str = "# the machine's own\nschema = 1\nenabled = [\"fs.btrfs\"]\n";
+const USER_BEFORE: &str = "schema = 1\n# mine\nenabled = [\"pkg.box\"]\n";
+
+fn user_list(sandbox: &Sandbox) -> Option<String> {
+    std::fs::read_to_string(sandbox.home().join(".config/rachi/modules.toml")).ok()
+}
+
+fn system_list(sandbox: &Sandbox) -> String {
+    String::from_utf8(sandbox.files()[&sandbox.root().join(SYSTEM_LIST)].clone()).unwrap()
+}
+
+fn changeable_modules(sandbox: &Sandbox) {
+    manifest(sandbox, "fs", "btrfs", "");
+    manifest(sandbox, "shell", "fish", "");
+    manifest(sandbox, "pkg", "box", "");
+    manifest(sandbox, "pkg", "oci", "conflicts = [\"pkg.box\"]\n");
+    manifest(sandbox, "pkg", "flatpak", "");
+    manifest(sandbox, "pkg", "mise", "requires = [\"pkg.flatpak\"]\n");
+    sandbox.put(SYSTEM_LIST, SYSTEM_BEFORE);
+    sandbox.write_user_modules(USER_BEFORE);
+}
+
+fn untouched_lists(sandbox: &Sandbox) {
+    assert_eq!(system_list(sandbox), SYSTEM_BEFORE);
+    assert_eq!(user_list(sandbox).as_deref(), Some(USER_BEFORE));
+}
+
+#[test]
+fn a_user_module_is_enabled_without_root_with_what_it_requires() {
+    let sandbox = Sandbox::new();
+    changeable_modules(&sandbox);
+    sandbox.write_user_modules("schema = 1\n# mine\nenabled = []\n");
+    let before = sandbox.files();
+    let done = assert_json_ok(
+        &sandbox.rachi_as(USER_UID, &["module", "enable", "pkg.mise"]),
+        ExitCode::Ok,
+    );
+    insta::assert_json_snapshot!("enable_user_module", done);
+    assert_eq!(
+        user_list(&sandbox).unwrap(),
+        "schema = 1\n# mine\nenabled = [\"pkg.flatpak\", \"pkg.mise\"]\n"
+    );
+    assert_eq!(sandbox.files(), before, "the system was not touched");
+}
+
+#[test]
+fn the_text_says_what_changed_and_what_was_brought_in() {
+    let sandbox = Sandbox::new();
+    changeable_modules(&sandbox);
+    let output = sandbox.command(USER_UID, &["module", "enable", "pkg.mise"]);
+    let text = plain(&{ output }.output().unwrap());
+    insta::assert_snapshot!("enable_user_module_text", text);
+}
+
+#[test]
+fn a_dry_run_prints_the_plan_and_writes_nothing() {
+    let sandbox = Sandbox::new();
+    changeable_modules(&sandbox);
+    let before = sandbox.files();
+    let planned = assert_json_ok(
+        &sandbox.rachi_as(USER_UID, &["module", "enable", "pkg.mise", "--dry-run"]),
+        ExitCode::Ok,
+    );
+    assert_eq!(planned["dry_run"], true);
+    assert_eq!(planned["plan"]["steps"].as_array().unwrap().len(), 2);
+    insta::assert_json_snapshot!("enable_dry_run", planned);
+    let text = plain(
+        &sandbox
+            .command(USER_UID, &["module", "enable", "pkg.mise", "--dry-run"])
+            .output()
+            .unwrap(),
+    );
+    insta::assert_snapshot!("enable_dry_run_text", text);
+    assert_eq!(sandbox.files(), before);
+    assert_eq!(user_list(&sandbox).as_deref(), Some(USER_BEFORE));
+}
+
+#[test]
+fn enabling_twice_changes_nothing_the_second_time() {
+    let sandbox = Sandbox::new();
+    changeable_modules(&sandbox);
+    sandbox.rachi_as(USER_UID, &["module", "enable", "pkg.flatpak"]);
+    let after_first = user_list(&sandbox);
+    let again = assert_json_ok(
+        &sandbox.rachi_as(USER_UID, &["module", "enable", "pkg.flatpak"]),
+        ExitCode::Ok,
+    );
+    assert_eq!(again["plan"]["steps"], serde_json::json!([]));
+    assert_eq!(user_list(&sandbox), after_first);
+    let text = plain(
+        &sandbox
+            .command(USER_UID, &["module", "enable", "pkg.flatpak"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(text, "pkg.flatpak is enabled already\n");
+}
+
+#[test]
+fn a_user_module_is_disabled_and_its_neighbours_stay() {
+    let sandbox = Sandbox::new();
+    changeable_modules(&sandbox);
+    sandbox.write_user_modules("schema = 1\nenabled = [\"pkg.flatpak\", \"pkg.box\"]\n");
+    let done = assert_json_ok(
+        &sandbox.rachi_as(USER_UID, &["module", "disable", "pkg.flatpak"]),
+        ExitCode::Ok,
+    );
+    insta::assert_json_snapshot!("disable_user_module", done);
+    assert_eq!(
+        user_list(&sandbox).unwrap(),
+        "schema = 1\nenabled = [ \"pkg.box\"]\n"
+    );
+    let again = assert_json_ok(
+        &sandbox.rachi_as(USER_UID, &["module", "disable", "pkg.flatpak"]),
+        ExitCode::Ok,
+    );
+    assert_eq!(again["plan"]["steps"], serde_json::json!([]));
+}
+
+#[test]
+fn a_system_module_without_root_is_auth_required_and_nothing_is_written() {
+    let sandbox = Sandbox::new();
+    changeable_modules(&sandbox);
+    for arguments in [
+        &["module", "enable", "shell.fish"][..],
+        &["module", "enable", "shell.fish", "--dry-run"],
+        &["module", "disable", "fs.btrfs"],
+    ] {
+        let code = if arguments[1] == "disable" {
+            "module.protected"
+        } else {
+            "auth.required"
+        };
+        let refusal = assert_json_error(&sandbox.rachi_as(USER_UID, arguments), &catalog(), code);
+        if code == "auth.required" {
+            assert_eq!(refusal.error.code, ExitCode::AuthRequired);
+            assert_eq!(refusal.error.details["action"], "org.rachi.module.manage");
+            assert!(refusal.error.message.contains("as root"));
+        }
+        untouched_lists(&sandbox);
+    }
+}
+
+#[test]
+fn a_system_module_is_enabled_by_root_and_the_file_keeps_its_comments() {
+    let sandbox = Sandbox::new();
+    changeable_modules(&sandbox);
+    let done = assert_json_ok(
+        &sandbox.rachi(&["module", "enable", "shell.fish"]),
+        ExitCode::Ok,
+    );
+    insta::assert_json_snapshot!("enable_system_module", done);
+    assert_eq!(
+        system_list(&sandbox),
+        "# the machine's own\nschema = 1\nenabled = [\"fs.btrfs\", \"shell.fish\"]\n"
+    );
+    assert_eq!(user_list(&sandbox).as_deref(), Some(USER_BEFORE));
+    let disabled = assert_json_ok(
+        &sandbox.rachi(&["module", "disable", "shell.fish"]),
+        ExitCode::Ok,
+    );
+    assert_eq!(disabled["plan"]["steps"][0]["scope"], "system");
+    assert_eq!(system_list(&sandbox), SYSTEM_BEFORE);
+}
+
+#[test]
+fn a_system_dry_run_by_root_writes_nothing() {
+    let sandbox = Sandbox::new();
+    changeable_modules(&sandbox);
+    let before = sandbox.files();
+    let planned = assert_json_ok(
+        &sandbox.rachi(&["module", "enable", "shell.fish", "--dry-run"]),
+        ExitCode::Ok,
+    );
+    assert_eq!(planned["dry_run"], true);
+    assert_eq!(sandbox.files(), before);
+}
+
+#[test]
+fn a_system_change_joins_the_open_transaction() {
+    let sandbox = Sandbox::new();
+    changeable_modules(&sandbox);
+    assert_json_ok(&sandbox.rachi(&["tx", "begin"]), ExitCode::Ok);
+    assert_json_ok(
+        &sandbox.rachi(&["module", "enable", "shell.fish"]),
+        ExitCode::Ok,
+    );
+    let state = std::fs::read_to_string(sandbox.state_file()).unwrap();
+    assert!(state.contains("etc/rachi/modules.toml"), "{state}");
+}
+
+#[test]
+fn a_user_change_does_not_touch_the_transaction() {
+    let sandbox = Sandbox::new();
+    changeable_modules(&sandbox);
+    assert_json_ok(&sandbox.rachi(&["tx", "begin"]), ExitCode::Ok);
+    let before = std::fs::read(sandbox.state_file()).unwrap();
+    assert_json_ok(
+        &sandbox.rachi_as(USER_UID, &["module", "enable", "pkg.flatpak"]),
+        ExitCode::Ok,
+    );
+    assert_eq!(std::fs::read(sandbox.state_file()).unwrap(), before);
+}
+
+#[test]
+fn a_system_change_is_refused_when_a_transaction_was_left_by_another_boot() {
+    let sandbox = Sandbox::new();
+    changeable_modules(&sandbox);
+    assert_json_ok(&sandbox.rachi(&["tx", "begin"]), ExitCode::Ok);
+    sandbox.reboot();
+    assert_json_error(
+        &sandbox.rachi(&["module", "enable", "shell.fish"]),
+        &catalog(),
+        "tx.open",
+    );
+    assert_eq!(system_list(&sandbox), SYSTEM_BEFORE);
+}
+
+#[test]
+fn root_does_not_change_the_user_s_list_and_is_told_to_drop_sudo() {
+    let sandbox = Sandbox::new();
+    changeable_modules(&sandbox);
+    for arguments in [
+        &["module", "enable", "pkg.flatpak"][..],
+        &["module", "enable", "pkg.flatpak", "--dry-run"],
+        &["module", "disable", "pkg.box"],
+    ] {
+        let refusal = assert_json_error(&sandbox.rachi(arguments), &catalog(), "input.invalid");
+        assert_eq!(refusal.error.code, ExitCode::InvalidInput);
+        assert!(refusal.error.message.contains("without sudo"));
+        untouched_lists(&sandbox);
+    }
+}
+
+#[test]
+fn root_is_not_refused_when_there_is_nothing_to_change() {
+    let sandbox = Sandbox::new();
+    changeable_modules(&sandbox);
+    assert_json_ok(
+        &sandbox.rachi(&["module", "enable", "pkg.box"]),
+        ExitCode::Ok,
+    );
+}
+
+#[test]
+fn a_user_module_without_a_home_cannot_be_enabled() {
+    let sandbox = Sandbox::new();
+    changeable_modules(&sandbox);
+    let mut command = sandbox.command(USER_UID, &["module", "enable", "pkg.flatpak", "--json"]);
+    command.env_remove("HOME").env_remove("XDG_CONFIG_HOME");
+    let refusal = assert_json_error(&command.output().unwrap(), &catalog(), "internal.error");
+    assert_eq!(refusal.error.code, ExitCode::Failure);
+    assert!(refusal.error.message.contains("HOME"));
+    assert_eq!(system_list(&sandbox), SYSTEM_BEFORE);
+}
+
+#[test]
+fn what_the_plan_refuses_is_passed_on_as_it_is() {
+    let sandbox = Sandbox::new();
+    changeable_modules(&sandbox);
+    let cases: [(&[&str], &str, ExitCode); 5] = [
+        (
+            &["module", "enable", "pkg.nothing"],
+            "module.not_installed",
+            ExitCode::InvalidInput,
+        ),
+        (
+            &["module", "enable", "pkg.oci"],
+            "module.conflict",
+            ExitCode::Failure,
+        ),
+        (
+            &["module", "disable", "pkg.nothing"],
+            "module.not_installed",
+            ExitCode::InvalidInput,
+        ),
+        (
+            &["module", "enable", "pkg"],
+            "input.invalid",
+            ExitCode::InvalidInput,
+        ),
+        (
+            &["module", "disable", "../etc"],
+            "input.invalid",
+            ExitCode::InvalidInput,
+        ),
+    ];
+    for (arguments, id, code) in cases {
+        let refusal = assert_json_error(&sandbox.rachi_as(USER_UID, arguments), &catalog(), id);
+        assert_eq!(refusal.error.code, code, "{arguments:?}");
+    }
+    untouched_lists(&sandbox);
+}
+
+#[test]
+fn a_module_that_others_require_and_a_protected_one_stay() {
+    let sandbox = Sandbox::new();
+    changeable_modules(&sandbox);
+    sandbox.write_user_modules("schema = 1\nenabled = [\"pkg.flatpak\", \"pkg.mise\"]\n");
+    let required = assert_json_error(
+        &sandbox.rachi_as(USER_UID, &["module", "disable", "pkg.flatpak"]),
+        &catalog(),
+        "module.required_by",
+    );
+    assert_eq!(required.error.details["required_by"][0], "pkg.mise");
+    let protected = assert_json_error(
+        &sandbox.rachi(&["module", "disable", "fs.btrfs"]),
+        &catalog(),
+        "module.protected",
+    );
+    assert_eq!(protected.error.code, ExitCode::Failure);
+    assert_eq!(system_list(&sandbox), SYSTEM_BEFORE);
+}
+
+#[test]
+fn a_dry_run_gives_the_refusals_of_the_real_command() {
+    let sandbox = Sandbox::new();
+    changeable_modules(&sandbox);
+    sandbox.write_user_modules("schema = 1\nenabled = [\"pkg.flatpak\", \"pkg.mise\"]\n");
+    assert_json_error(
+        &sandbox.rachi_as(USER_UID, &["module", "disable", "pkg.flatpak", "--dry-run"]),
+        &catalog(),
+        "module.required_by",
+    );
+}
+
+#[test]
+fn the_output_of_a_change_does_not_name_the_user_s_home() {
+    let sandbox = Sandbox::new();
+    changeable_modules(&sandbox);
+    let home = sandbox.home().display().to_string();
+    let json = String::from_utf8(
+        sandbox
+            .rachi_as(USER_UID, &["module", "enable", "pkg.mise"])
+            .stdout,
+    )
+    .unwrap();
+    assert!(!json.contains(&home));
+}

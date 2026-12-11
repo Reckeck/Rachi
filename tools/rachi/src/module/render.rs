@@ -6,6 +6,9 @@ use rachi_module::registry::SetFinding;
 use serde::Serialize;
 use serde_json::Value;
 
+use rachi_module::ops::{Change, Step};
+
+use super::change::Changed;
 use super::report::{Described, Listing};
 
 const NO_USER_LIST: &str = "no home directory: only the system's list of enabled modules was read";
@@ -155,4 +158,35 @@ pub fn described(described: &Described) -> String {
         lines.push(NO_USER_LIST.to_owned());
     }
     lines.join("\n")
+}
+
+fn step_line(step: &Step, target: &str, dry_run: bool) -> String {
+    let verb = match (step.change, dry_run) {
+        (Change::Enable, false) => "enabled",
+        (Change::Enable, true) => "would enable",
+        (Change::Disable, false) => "disabled",
+        (Change::Disable, true) => "would disable",
+    };
+    let list = word(step.scope);
+    if step.module == target {
+        format!("{verb} {} ({list} list)", step.module)
+    } else {
+        format!("{verb} {} ({list} list, required by {target})", step.module)
+    }
+}
+
+pub fn changed(changed: &Changed) -> String {
+    let plan = &changed.plan;
+    if plan.is_empty() {
+        let state = match plan.change {
+            Change::Enable => "enabled",
+            Change::Disable => "disabled",
+        };
+        return format!("{} is {state} already", plan.module);
+    }
+    plan.steps
+        .iter()
+        .map(|step| step_line(step, &plan.module, changed.dry_run))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
