@@ -51,8 +51,9 @@ jobs:
           retention-days: 3
           compression-level: 0
 
-  # Two machines side by side: one boots the image and tries every way to
-  # install from it, the other installs once and works on what was installed.
+  # Machines side by side: one boots the image and tries every way to install
+  # from it, the others install once and work on what was installed, one for
+  # each firmware.
   vm:
     name: ${{ matrix.name }}
     needs: image
@@ -66,6 +67,12 @@ jobs:
             screenshots: screenshots
           - name: rachi on an installed system
             script: scripts/vmtest-core.sh out/*.iso
+          - name: rachi on an installed system that BIOS starts
+            script: >-
+              bash -euc '
+              VMTEST_FIRMWARE=bios scripts/vmtest-core.sh out/*.iso;
+              VMTEST_FIRMWARES= VMTEST_INSTALL_FIRMWARE=bios
+              scripts/vmtest-live.sh out/*.iso out/screenshots install_hibernate_resume'
     steps:
       - name: Checkout
         run: |
