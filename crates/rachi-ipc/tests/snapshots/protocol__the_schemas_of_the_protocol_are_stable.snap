@@ -1,0 +1,121 @@
+---
+source: crates/rachi-ipc/tests/protocol.rs
+expression: schemas()
+---
+{
+  "hello": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "The data of the event `hello`.",
+    "properties": {
+      "proto": {
+        "description": "The version of the protocol the server speaks.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "service": {
+        "description": "The name of the service, as in the name of its socket.",
+        "type": "string"
+      },
+      "topics": {
+        "description": "The topics the server answers and sends.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "version": {
+        "description": "The version of the package the server comes from.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "proto",
+      "service",
+      "version",
+      "topics"
+    ],
+    "title": "Hello",
+    "type": "object"
+  },
+  "message": {
+    "$defs": {
+      "Kind": {
+        "description": "What a message is.",
+        "oneOf": [
+          {
+            "enum": [
+              "request"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "response",
+            "description": "Carries the `id` of its request.",
+            "type": "string"
+          },
+          {
+            "const": "event",
+            "description": "Carries an `id` of its own.",
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "A kind of a later version of the protocol: the message is ignored.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "One line of the protocol.",
+    "properties": {
+      "data": {
+        "default": null,
+        "description": "What the topic defines; `{\"error\": {…}}` in a response that refuses."
+      },
+      "id": {
+        "description": "Chosen by whoever starts the exchange; a response repeats it.",
+        "type": "string"
+      },
+      "kind": {
+        "$ref": "#/$defs/Kind"
+      },
+      "topic": {
+        "description": "`<service>.<name>`, or one of `hello`, `sub`, `unsub`.",
+        "type": "string"
+      },
+      "v": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "v",
+      "id",
+      "kind",
+      "topic"
+    ],
+    "title": "Message",
+    "type": "object"
+  },
+  "topics": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "The data of the requests `sub` and `unsub`.",
+    "properties": {
+      "topics": {
+        "description": "Topics or patterns ending in `.*`.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "topics"
+    ],
+    "title": "Topics",
+    "type": "object"
+  }
+}

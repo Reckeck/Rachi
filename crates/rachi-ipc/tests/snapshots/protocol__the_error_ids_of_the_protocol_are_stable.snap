@@ -1,0 +1,54 @@
+---
+source: crates/rachi-ipc/tests/protocol.rs
+expression: own
+---
+[
+  {
+    "code": 2,
+    "details": [
+      {
+        "description": "The longest line allowed, in bytes",
+        "name": "limit",
+        "required": true
+      }
+    ],
+    "id": "ipc.frame_too_large",
+    "summary": "A line is longer than the protocol allows; the connection is closed"
+  },
+  {
+    "code": 2,
+    "details": [
+      {
+        "description": "What the parser says, not localised",
+        "name": "reason",
+        "required": false
+      }
+    ],
+    "id": "ipc.invalid_message",
+    "summary": "A line is not a message of the protocol"
+  },
+  {
+    "code": 1,
+    "details": [
+      {
+        "description": "How many messages the server keeps for one connection",
+        "name": "queue",
+        "required": true
+      }
+    ],
+    "id": "ipc.slow_consumer",
+    "summary": "The client did not read its events in time; the connection is closed"
+  },
+  {
+    "code": 2,
+    "details": [
+      {
+        "description": "The topic nobody answers",
+        "name": "topic",
+        "required": true
+      }
+    ],
+    "id": "ipc.unknown_topic",
+    "summary": "The service has no such topic; the other topics of the request stand"
+  }
+]
