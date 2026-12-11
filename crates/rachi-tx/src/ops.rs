@@ -144,6 +144,15 @@ pub struct RolledBack {
     pub outcome: RollbackOutcome,
 }
 
+/// A transaction given up because nothing had changed in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Discarded {
+    pub id: TxId,
+    /// Snapshots of it that could not be deleted. They do no harm: they are
+    /// orphans, and a health check names them.
+    pub left: Vec<SnapshotId>,
+}
+
 /// What `recover` found to complete.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Recovered {
@@ -563,6 +572,32 @@ impl<'a, H: Host> Transactions<'a, H> {
             id: state.id.clone(),
             outcome,
         })
+    }
+
+    /// Gives up the open transaction `id` without a rollback: its state file
+    /// is removed, then its snapshots. For the program that opened it and
+    /// knows that nothing was changed since; what was changed all the same
+    /// stays and cannot be taken back any more.
+    ///
+    /// Only a transaction of this boot: after a crash nobody knows what
+    /// was changed. Interrupted after the file is gone it leaves snapshots
+    /// nobody needs, as an interrupted `begin` does.
+    pub fn discard(&self, id: &TxId) -> Result<Discarded> {
+        let _lock = self.enter()?;
+        let state = match self.prepare()? {
+            Condition::Open(state) if &state.id == id => state,
+            Condition::Open(state) => return Err(Self::busy(&state)),
+            Condition::Stale(state) => return Err(Self::left_open(&state)),
+            Condition::None => return Err(Self::none_open()),
+        };
+        self.store.clear(&mut *self.host.borrow_mut())?;
+        let left = state
+            .configs
+            .into_iter()
+            .map(|taking_part| taking_part.pre)
+            .filter(|pre| self.fs.delete(pre).is_err())
+            .collect();
+        Ok(Discarded { id: state.id, left })
     }
 
     fn closed_pre(&self, id: &TxId) -> Result<SnapshotId> {

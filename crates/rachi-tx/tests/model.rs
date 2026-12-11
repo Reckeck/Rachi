@@ -88,6 +88,11 @@ fn open_state(condition: Condition) -> TxState {
     }
 }
 
+fn any_id() -> TxId {
+    let (moment, salt) = clock();
+    TxId::generate(moment, salt)
+}
+
 struct Refusing;
 
 impl Validate for Refusing {
@@ -369,6 +374,7 @@ fn booted_from_a_snapshot_every_change_is_refused_with_code_5() {
         tx.track(&root(), &[]).unwrap_err(),
         tx.commit(&NoChecks).unwrap_err(),
         tx.rollback(None).unwrap_err(),
+        tx.discard(&any_id()).unwrap_err(),
     ];
     for error in refusals {
         assert_eq!(error.id(), "system.snapshot_boot");
@@ -390,6 +396,7 @@ fn until_the_reboot_after_a_rollback_every_change_is_refused() {
         tx.begin(Who::Agent, "", false).unwrap_err(),
         tx.commit(&NoChecks).unwrap_err(),
         tx.rollback(None).unwrap_err(),
+        tx.discard(&any_id()).unwrap_err(),
     ];
     for error in refusals {
         assert_eq!(error.id(), "system.reboot_pending");
@@ -410,6 +417,7 @@ fn without_root_every_change_is_refused_with_code_3_and_reading_is_not() {
         tx.track(&root(), &[]).unwrap_err(),
         tx.commit(&NoChecks).unwrap_err(),
         tx.rollback(None).unwrap_err(),
+        tx.discard(&any_id()).unwrap_err(),
     ];
     for error in refusals {
         assert_eq!(error.id(), "auth.required");
@@ -796,5 +804,83 @@ fn a_plan_refuses_as_the_operation_would_and_changes_nothing() {
         tx.plan_rollback(None).unwrap_err(),
     ] {
         assert_eq!(refusal.id(), "auth.required");
+    }
+}
+
+#[test]
+fn a_transaction_nothing_changed_in_is_given_up_without_a_trace() {
+    let world = home_world();
+    let opened = world
+        .tx()
+        .begin(Who::User, "a failed download", true)
+        .unwrap();
+    let given_up = world.tx().discard(&opened.id).unwrap();
+    assert_eq!(given_up.id, opened.id);
+    assert!(given_up.left.is_empty());
+    assert_eq!(world.tx().condition().unwrap(), Condition::None);
+    assert!(world.tx().list().unwrap().is_empty());
+    assert_eq!(
+        world.tx().rollback(Some(&opened.id)).unwrap_err().id(),
+        "tx.unknown"
+    );
+    assert_eq!(world.fs.read(&root(), "/conf/file").unwrap(), b"before");
+    world.tx().begin(Who::User, "the next", false).unwrap();
+}
+
+#[test]
+fn only_the_open_transaction_of_this_boot_is_given_up_and_by_its_id() {
+    let world = World::root_only();
+    let first = world.tx().begin(Who::User, "", false).unwrap();
+    world.tx().commit(&NoChecks).unwrap();
+    assert_eq!(world.tx().discard(&first.id).unwrap_err().id(), "tx.none");
+
+    let opened = world.tx().begin(Who::Agent, "", false).unwrap();
+    let other = TxId::generate(opened.opened_at, 7);
+    assert_ne!(other, opened.id);
+    assert_eq!(world.tx().discard(&other).unwrap_err().id(), "tx.busy");
+    world.reboot();
+    assert_eq!(world.tx().discard(&opened.id).unwrap_err().id(), "tx.open");
+    assert!(world.state_file().is_some(), "a refusal changes nothing");
+    world.tx().rollback(None).unwrap();
+}
+
+#[test]
+fn a_decided_commit_is_completed_and_not_given_up() {
+    let world = World::root_only();
+    let opened = world.tx().begin(Who::User, "", false).unwrap();
+    world.host.fail_on("remove:");
+    world.tx().commit(&NoChecks).unwrap_err();
+    assert_eq!(world.tx().discard(&opened.id).unwrap_err().id(), "tx.none");
+    assert_eq!(world.states(), [TxRecordState::Committed]);
+}
+
+#[test]
+fn giving_up_interrupted_before_any_step_leaves_it_open_or_leaves_orphans() {
+    let opened_world = || {
+        let world = home_world();
+        let opened = world.tx().begin(Who::User, "", true).unwrap();
+        (world, opened.id)
+    };
+    let (probe, id) = opened_world();
+    let steps = steps_of(&probe, |world| {
+        world.tx().discard(&id).unwrap();
+    });
+    assert_eq!(steps.len(), 3, "{steps:?}");
+    for step in &steps {
+        let (world, id) = opened_world();
+        interrupt(&world, step);
+        match (&step.0, world.tx().discard(&id)) {
+            (Party::Machine, result) => {
+                assert_eq!(result.unwrap_err().id(), "internal.error", "{step:?}");
+                assert_eq!(world.states(), [TxRecordState::Open], "{step:?}");
+                world.tx().discard(&id).unwrap();
+                assert!(world.states().is_empty(), "{step:?}");
+            }
+            (Party::Snapshots, result) => {
+                assert_eq!(result.unwrap().left.len(), 1, "{step:?}");
+                assert_eq!(world.states(), [TxRecordState::RolledBack], "{step:?}");
+            }
+        }
+        world.tx().begin(Who::User, "", false).unwrap();
     }
 }

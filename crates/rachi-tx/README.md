@@ -13,9 +13,9 @@ snapshots. Written against the snapshot trait, so it names no file system and no
 | `TxStore` | the state file at the path `rachi-paths` gives: `load`, `save` (replaced as a whole), `clear`, `condition` |
 | `Condition` | `None`, `Open` (opened in this boot) or `Stale` (opened in another boot: left behind by a crash or a reboot) |
 
-| `Transactions` | the operations over a `SnapshotFs`, a `Host` and the paths of a system: `condition`, `guard_mutation`, `begin`, `track`, `commit`, `rollback`, `list`, `sweep` (removes, as root and under the lock, the files a rollback left that no rollback owns; the repair of the doctor finding `rollback.stray_image`); for `--dry-run` `plan_begin`, `plan_commit`, `plan_rollback` (read only: the same refusals as the operation, no lock, no snapshot, nothing settled); for a health check `commit_debt` (reads: the transaction whose decided commit is not completed) and `recover` (changes: settles an interrupted rollback and completes a decided commit, under the same root check and lock) |
+| `Transactions` | the operations over a `SnapshotFs`, a `Host` and the paths of a system: `condition`, `guard_mutation`, `begin`, `track`, `commit`, `rollback`, `discard`, `list`, `sweep` (removes, as root and under the lock, the files a rollback left that no rollback owns; the repair of the doctor finding `rollback.stray_image`); for `--dry-run` `plan_begin`, `plan_commit`, `plan_rollback` (read only: the same refusals as the operation, no lock, no snapshot, nothing settled); for a health check `commit_debt` (reads: the transaction whose decided commit is not completed) and `recover` (changes: settles an interrupted rollback and completes a decided commit, under the same root check and lock) |
 | `Validate`, `NoChecks` | what a commit asks before its post snapshots; a refusal is passed on as it is and the transaction stays open |
-| `Committed`, `RolledBack`, `Recovered`, `TxRecord` | what the operations answer; all serialisable, with a JSON Schema |
+| `Committed`, `RolledBack`, `Discarded`, `Recovered`, `TxRecord` | what the operations answer; all serialisable, with a JSON Schema |
 | `errors` | the error ids of the crate for the catalogue of a binary: `tx.busy`, `tx.open`, `tx.none` (1), `tx.unknown` (2), `system.snapshot_boot` (5), `system.reboot_pending` (1), `system.busy` (1: another rachi holds the lock) |
 
 No file means no transaction. A file that cannot be read, or one of another schema number, is
@@ -47,6 +47,11 @@ the lock back when it returns, so it does not cover what its caller changes afte
 | `track` | pre snapshot of a configuration that joins on its first file, then the state file with the files added | the state file is as before |
 | `commit` | the checks, a post snapshot per configuration, then the state file is removed | before the first post snapshot: still open. After it the commit is decided: `commit` again, or any other changing operation, takes the missing post snapshots and removes the file |
 | `rollback` | the tracked files of the other configurations (needs `snapshot.file_restore`, refused with 6 before any change), the rollback of `root`, then the state file is removed | still open; repeating it ends the same |
+| `discard` | the state file is removed, then the pre snapshots | before the file is gone: still open; after it: snapshots without a transaction, shown as rolled back |
+
+`discard` is for the program that opened the transaction and knows that nothing changed in it,
+such as an installation whose download failed. It takes the id, works only on a transaction of
+this boot and undoes nothing: the snapshots it deletes were the only way back.
 
 `rollback` with the id of a closed transaction rolls `root` back to that transaction's pre
 snapshot and is allowed only while none is open. `list` reads the history from the snapshots
