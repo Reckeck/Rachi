@@ -15,7 +15,7 @@ rachi-agent = { workspace = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 schemars = "1.2.3"
-rustix = { version = "1.1.6", features = ["net"] }
+rustix = { version = "1.1.6", features = ["net", "process"] }
 
 [dev-dependencies]
 insta = { version = "1.49.0", features = ["json"] }

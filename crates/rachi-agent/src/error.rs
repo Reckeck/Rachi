@@ -1,5 +1,6 @@
 use std::fmt;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -99,8 +100,9 @@ pub struct ErrorEnvelope {
     pub error: ErrorBody,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ErrorBody {
+    #[schemars(with = "u8")]
     pub code: ExitCode,
     pub id: String,
     pub message: String,

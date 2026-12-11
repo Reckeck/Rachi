@@ -16,7 +16,7 @@ mod schema;
 pub mod testing;
 
 pub use catalog::{CORE_ERRORS, DetailField, ErrorCatalog, ErrorSpec, ids};
-pub use error::{AgentError, ErrorEnvelope};
+pub use error::{AgentError, ErrorBody, ErrorEnvelope};
 pub use exit::ExitCode;
 pub use flags::{DryRunFlag, OutputFlags};
 pub use output::{Report, emit, emit_to};

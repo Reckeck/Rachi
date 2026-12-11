@@ -5,7 +5,9 @@
 //! `kind` nobody knows (it arrives as [`Kind::Unknown`] and is dropped by
 //! whoever reads it).
 
-use rachi_agent::{AgentError, ErrorEnvelope, output_schema};
+use std::collections::BTreeMap;
+
+use rachi_agent::{AgentError, ErrorBody, ErrorEnvelope, output_schema};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -71,6 +73,12 @@ impl Message {
         Self::new(id, Kind::Response, topic, data)
     }
 
+    /// The error a server closes a connection with. It answers no request,
+    /// so its id and its topic are empty.
+    pub fn farewell(error: &AgentError) -> Self {
+        Self::refusal("", "", error)
+    }
+
     fn new(id: impl Into<String>, kind: Kind, topic: impl Into<String>, data: Value) -> Self {
         Self {
             v: PROTOCOL_VERSION,
@@ -119,12 +127,24 @@ pub struct Topics {
     pub topics: Vec<String>,
 }
 
+/// The answer to `sub`. A topic nobody knows does not stand in the way of
+/// the others.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Subscribed {
+    /// The current state of every topic subscribed to; its events follow.
+    pub state: BTreeMap<String, Value>,
+    /// One `ipc.unknown_topic` for every topic or pattern that meant nothing.
+    #[serde(default)]
+    pub errors: Vec<ErrorBody>,
+}
+
 /// The JSON Schemas of the protocol, by the name of the type.
 pub fn schemas() -> Value {
     let mut schemas = Map::new();
     schemas.insert("message".to_owned(), output_schema::<Message>());
     schemas.insert("hello".to_owned(), output_schema::<Hello>());
     schemas.insert("topics".to_owned(), output_schema::<Topics>());
+    schemas.insert("subscribed".to_owned(), output_schema::<Subscribed>());
     Value::Object(schemas)
 }
 

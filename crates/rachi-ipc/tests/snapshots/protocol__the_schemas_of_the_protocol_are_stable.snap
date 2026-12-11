@@ -100,6 +100,59 @@ expression: schemas()
     "title": "Message",
     "type": "object"
   },
+  "subscribed": {
+    "$defs": {
+      "ErrorBody": {
+        "properties": {
+          "code": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "id",
+          "message",
+          "details"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "The answer to `sub`. A topic nobody knows does not stand in the way of\nthe others.",
+    "properties": {
+      "errors": {
+        "default": [],
+        "description": "One `ipc.unknown_topic` for every topic or pattern that meant nothing.",
+        "items": {
+          "$ref": "#/$defs/ErrorBody"
+        },
+        "type": "array"
+      },
+      "state": {
+        "additionalProperties": true,
+        "description": "The current state of every topic subscribed to; its events follow.",
+        "type": "object"
+      }
+    },
+    "required": [
+      "state"
+    ],
+    "title": "Subscribed",
+    "type": "object"
+  },
   "topics": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "description": "The data of the requests `sub` and `unsub`.",
