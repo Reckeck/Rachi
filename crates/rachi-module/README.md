@@ -6,13 +6,12 @@ keep a list of the modules they enabled.
 
 ## What is inside
 
-The manifest is written; the rest is **a skeleton** still.
-
 | Module | Holds | State |
 |---|---|---|
 | `manifest` | `Manifest` (`id`, `kind`, `contract`, `caps`, `requires`, `conflicts`, `section_schema`, `polkit_actions`), `Manifest::parse` for the TOML text, `check()` for the findings, `Kind` with the registry of capabilities of each kind, `schema()` | written |
-| `registry` | the manifests installed on the system | empty |
-| `enabled` | the enabled modules: the system's list and the user's | empty |
+| `registry` | `Registry::read` of the manifests under `modules_dir` (`<kind>/<id>.toml`), `check(&Enabled)` for the findings over the whole set, `get`, `conflicts`, `cycle_through` | written |
+| `enabled` | `ModulesFile` (one `modules.toml`, edited in place, written atomically), `Enabled` (the system's and the user's), `Scope` (which kinds are whose) | written |
+| `errors` | the ids `module.*` of this crate (`ALL`) | written |
 | `ops` | the plans of `enable` and `disable` | empty |
 
 ## The check of a manifest
@@ -32,6 +31,42 @@ The registry is what `rachi-caps` holds: today the capabilities of `fs` and `pkg
 capabilities are added there. Fields nobody knows are ignored. Whether the required modules
 exist, cycles and conflicts between installed modules are the business of `registry`.
 
+Two findings come from the place of a manifest, not from its text: `module.manifest_misplaced`
+(the file name or the directory disagrees with the `id` and `kind` inside) and
+`module.manifest_duplicate` (two files declare one address; both are marked).
+
+## The registry
+
+`Registry::read` never fails for what a file says. A file that is not a manifest, a directory
+that is not a kind, and a stray file in the modules directory go to `broken`; a manifest with a
+finding stays in `modules` with the finding on it. Order is by path. `check` adds the findings
+over the set, sorted, each naming a `module` and its `evidence`:
+
+| Finding | When |
+|---|---|
+| `module.requires_missing` | `requires` names a module that is not installed |
+| `module.requires_cycle` | `requires` leads back to the module; every module on the cycle gets one |
+| `module.enabled_missing` | an enabled module is not installed |
+| `module.conflict` | two enabled modules, either side declares the conflict |
+| `module.requires_disabled` | an enabled module whose requirement is not enabled |
+| `module.enabled_invalid` | an enabled module whose manifest has findings |
+
+## The lists of enabled modules
+
+`/etc/rachi/modules.toml` (system) and `~/.config/rachi/modules.toml` (user):
+
+```toml
+schema = 1
+enabled = ["pkg.flatpak"]
+```
+
+`pkg` is the user's kind (ADR-0019: `flatpak --user`, `mise`, `box` need no root); `wm`, `fs`,
+`locale`, `hw`, `shell` are the system's. A missing file is an empty list. A file that is not
+valid TOML, or whose `schema` or `enabled` is of the wrong type or newer than this code, is
+`module.config_invalid` and is never written over. An edit keeps comments and unknown keys.
+
+
+
 ## Check
 
 ```
@@ -39,3 +74,5 @@ cargo test -p rachi-module
 ```
 
 `tests/manifest.rs`: a snapshot of the schema, a clean manifest, one test for each finding.
+`tests/registry.rs`, `tests/enabled.rs`, `tests/errors.rs`: on `FakeHost`, one test for each
+finding of the registry, the edits of the lists, a failed write, snapshots of the schemas.

@@ -4,10 +4,11 @@
 //! ships a manifest; the system and the user each keep a list of the enabled
 //! ones.
 //!
-//! A skeleton: the modules are declared and empty until their tasks fill
-//! them (see the README).
+//! `registry` reads what is installed, `enabled` the two lists of what is
+//! on, `ops` plans an enable or a disable without doing it.
 
 pub mod enabled;
+pub mod errors;
 pub mod manifest;
 pub mod ops;
 pub mod registry;

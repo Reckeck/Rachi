@@ -1,0 +1,70 @@
+---
+source: crates/rachi-module/tests/registry.rs
+expression: findings_schema()
+---
+{
+  "$defs": {
+    "SetFinding": {
+      "description": "Something wrong with the modules taken together.",
+      "properties": {
+        "evidence": {
+          "description": "The other module, or the way round a cycle.",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/SetFindingId"
+        },
+        "module": {
+          "description": "The module the finding is about, `<kind>.<id>`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "module",
+        "evidence"
+      ],
+      "type": "object"
+    },
+    "SetFindingId": {
+      "oneOf": [
+        {
+          "const": "module.requires_missing",
+          "description": "`requires` names a module nobody installed.",
+          "type": "string"
+        },
+        {
+          "const": "module.requires_cycle",
+          "description": "`requires` leads back to the module itself.",
+          "type": "string"
+        },
+        {
+          "const": "module.enabled_missing",
+          "description": "A module of the enabled lists is not installed.",
+          "type": "string"
+        },
+        {
+          "const": "module.conflict",
+          "description": "Two enabled modules, one of which declares the other a conflict.",
+          "type": "string"
+        },
+        {
+          "const": "module.requires_disabled",
+          "description": "An enabled module whose requirement is not enabled.",
+          "type": "string"
+        },
+        {
+          "const": "module.enabled_invalid",
+          "description": "An enabled module whose manifest has findings.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "items": {
+    "$ref": "#/$defs/SetFinding"
+  },
+  "title": "Array_of_SetFinding",
+  "type": "array"
+}

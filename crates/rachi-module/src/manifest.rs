@@ -110,9 +110,25 @@ pub enum FindingId {
     /// `id`, `requires` or `conflicts` holds something that is not a name.
     #[serde(rename = "module.manifest_bad_name")]
     BadName,
+    /// The file name or the directory disagrees with the `kind` and `id` inside.
+    #[serde(rename = "module.manifest_misplaced")]
+    Misplaced,
+    /// Another manifest declares the same address.
+    #[serde(rename = "module.manifest_duplicate")]
+    Duplicate,
 }
 
-fn finding(id: FindingId, evidence: impl Into<String>) -> Finding {
+impl FindingId {
+    /// The id as it is printed: `module.manifest_invalid`.
+    pub fn name(self) -> String {
+        serde_json::to_value(self)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_default()
+    }
+}
+
+pub(crate) fn finding(id: FindingId, evidence: impl Into<String>) -> Finding {
     Finding {
         id,
         evidence: evidence.into(),
