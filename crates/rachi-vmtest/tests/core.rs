@@ -13,9 +13,10 @@ mod common;
 use std::env;
 use std::time::{Duration, Instant};
 
-use rachi_vmtest::{Agent, ExecRequest, FirmwareKind};
+use rachi_vmtest::{Agent, FirmwareKind};
 use serde_json::Value;
 
+use common::reply::{RACHI_LIMIT, Reply, run};
 use common::{
     Scenario, USER, ask, boot, firmware, firmware_flag, installed_machine, on_firmware, power_off,
     required_path, restore_installed, shell,
@@ -42,56 +43,6 @@ const BEFORE: &str = "set -e; printf A > /etc/m4-modified; printf kept > /etc/m4
 /// deleted; two files are written outside the root.
 const CHANGES: &str = "set -e; printf B > /etc/m4-modified; printf new > /etc/m4-created; \
     rm /etc/m4-deleted; printf home > /home/rachi/m4-home; printf log > /var/log/m4-log; sync";
-/// A rollback builds a kernel image on the way.
-const RACHI_LIMIT: Duration = Duration::from_secs(900);
-
-/// What one call of `rachi` gave.
-struct Reply {
-    command: String,
-    code: Option<i32>,
-    stdout: String,
-    stderr: String,
-}
-
-impl Reply {
-    /// The one JSON object `--json` promises on stdout, data or error.
-    fn document(&self) -> Value {
-        let parsed: Value = serde_json::from_str(self.stdout.trim()).unwrap_or_else(|cause| {
-            panic!(
-                "`{}` did not print one JSON document ({cause}): {self}",
-                self.command
-            )
-        });
-        assert!(parsed.is_object(), "not an object: {self}");
-        parsed
-    }
-
-    /// The data of a call that must have succeeded.
-    fn data(&self) -> Value {
-        assert_eq!(self.code, Some(0), "{self}");
-        self.document()
-    }
-
-    /// The error id of a call that must have been refused with `code`.
-    fn refused(&self, code: i32) -> Value {
-        assert_eq!(self.code, Some(code), "{self}");
-        self.document()["error"].clone()
-    }
-}
-
-impl std::fmt::Display for Reply {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "`{}` exited with {:?}\nstdout: {}\nstderr: {}",
-            self.command,
-            self.code,
-            self.stdout.trim(),
-            self.stderr.trim()
-        )
-    }
-}
-
 /// Runs `rachi` as root, as the guest agent runs everything: a service,
 /// without a home directory in its environment.
 fn rachi(agent: &mut Agent, arguments: &[&str]) -> Reply {
@@ -105,18 +56,6 @@ fn rachi_as_user(agent: &mut Agent, arguments: &[&str]) -> Reply {
     let mut argv = vec!["runuser", "-u", USER, "--", RACHI];
     argv.extend(arguments);
     run(agent, &argv)
-}
-
-fn run(agent: &mut Agent, argv: &[&str]) -> Reply {
-    let mut request = ExecRequest::new(argv);
-    request.timeout = RACHI_LIMIT;
-    let output = agent.exec_with(request).expect("the agent runs rachi");
-    Reply {
-        command: argv.join(" "),
-        code: output.exit_code,
-        stdout: output.stdout_text(),
-        stderr: output.stderr_text(),
-    }
 }
 
 /// The started system gets `rachi` from the working copy.

@@ -5,6 +5,8 @@
 //! Each test binary uses its own part of this.
 #![allow(dead_code)]
 
+pub mod reply;
+
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
