@@ -43,12 +43,24 @@ pub struct RemovalTarget {
     pub version: String,
 }
 
-/// An entry of the package database that `pacman -Dk` found damaged.
+/// One thing `pacman -Dk` complains about.
+///
+/// `Damaged` is from a recording. `Dependency` (`missing 'X' dependency for
+/// 'Y'`, `'X' conflicts with 'Y'`) and `Other` are from knowledge of pacman:
+/// no recording has them.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DamagedEntry {
-    /// As pacman names it: `<name>-<version>-<release>`.
-    pub entry: String,
-    pub problem: String,
+pub enum DatabaseProblem {
+    Damaged {
+        /// As pacman names it: `<name>-<version>-<release>`.
+        entry: String,
+        problem: String,
+    },
+    Dependency {
+        text: String,
+    },
+    Other {
+        text: String,
+    },
 }
 
 /// Refuses with `input.invalid` (exit code 2) a name that could be taken for
@@ -123,9 +135,32 @@ pub fn search_command(pattern: &str) -> Result<Vec<String>, AgentError> {
         .to_vec())
 }
 
-/// `-Qu`: what the databases already known would upgrade.
-pub fn upgradable_command() -> Vec<String> {
-    fixed(&["-Qu"])
+/// `-Qu`: what the databases already known would upgrade; `dbpath` names a
+/// private database that needs no root.
+pub fn upgradable_command(dbpath: Option<&str>) -> Result<Vec<String>, AgentError> {
+    with_dbpath(&["-Qu"], dbpath)
+}
+
+/// `unshare -r pacman -Sy` on a private database: refreshes it without root.
+pub fn private_refresh_command(dbpath: &str) -> Result<Vec<String>, AgentError> {
+    let mut line = vec!["unshare".to_owned(), "-r".to_owned()];
+    line.extend(with_dbpath(&["-Sy"], Some(dbpath))?);
+    line.extend(["--logfile", "/dev/null"].map(str::to_owned));
+    Ok(line)
+}
+
+fn with_dbpath(options: &[&str], dbpath: Option<&str>) -> Result<Vec<String>, AgentError> {
+    let mut line = fixed(options);
+    if let Some(path) = dbpath {
+        if path.is_empty() || path.starts_with('-') || path.contains(['\n', '\0']) {
+            return Err(AgentError::invalid_input(
+                "a database path is not empty and does not start with -",
+            )
+            .detail("value", path));
+        }
+        line.extend(["--dbpath".to_owned(), path.to_owned()]);
+    }
+    Ok(line)
 }
 
 /// `-S --print`: what installing the names would fetch, dependencies first.
@@ -139,8 +174,8 @@ pub fn plan_remove_command(names: &[&str]) -> Result<Vec<String>, AgentError> {
 }
 
 /// `-Su --print`: what a system upgrade of the known databases would fetch.
-pub fn plan_upgrade_command() -> Vec<String> {
-    fixed(&["-Su", "--print", "--print-format", PRINT_FORMAT])
+pub fn plan_upgrade_command(dbpath: Option<&str>) -> Result<Vec<String>, AgentError> {
+    with_dbpath(&["-Su", "--print", "--print-format", PRINT_FORMAT], dbpath)
 }
 
 /// `-Dk`: whether every entry of the database is whole.
@@ -218,20 +253,29 @@ pub fn parse_search(output: &Output) -> Result<Vec<PkgInfo>, AgentError> {
     Ok(found)
 }
 
-/// `-Qu`: `name old -> new` per line.
+/// `-Qu`: `name old -> new` per line. A package in `IgnorePkg` is printed
+/// with a trailing `[ignored]` and is left out: an update would not bring it.
 pub fn parse_updates(output: &Output) -> Result<Vec<PkgUpdate>, AgentError> {
     let text = list_text(output)?;
-    text.lines()
-        .map(|line| match fields::<4>(line)? {
-            [name, from, "->", to] => Ok(PkgUpdate {
+    let mut updates = Vec::new();
+    for line in text.lines() {
+        let (entry, ignored) = match line.strip_suffix(" [ignored]") {
+            Some(entry) => (entry, true),
+            None => (line, false),
+        };
+        let [name, from, "->", to] = fields::<4>(entry)? else {
+            return Err(unexpected("an update", line));
+        };
+        if !ignored {
+            updates.push(PkgUpdate {
                 backend: backend_id()?,
                 name: check_listed_name(name)?.to_owned(),
                 from: from.to_owned(),
                 to: to.to_owned(),
-            }),
-            _ => Err(unexpected("an update", line)),
-        })
-        .collect()
+            });
+        }
+    }
+    Ok(updates)
 }
 
 /// `-S --print` and `-Su --print` with the format `%n %v %r %s`. Nothing
@@ -267,8 +311,8 @@ pub fn parse_removal_plan(output: &Output) -> Result<Vec<RemovalTarget>, AgentEr
         .collect()
 }
 
-/// `-Dk`: no entries when the database is whole, else the damaged ones.
-pub fn parse_database_check(output: &Output) -> Result<Vec<DamagedEntry>, AgentError> {
+/// `-Dk`: no problems when the database is whole, else every `error: ` line.
+pub fn parse_database_check(output: &Output) -> Result<Vec<DatabaseProblem>, AgentError> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     if output.success() {
@@ -282,20 +326,30 @@ pub fn parse_database_check(output: &Output) -> Result<Vec<DamagedEntry>, AgentE
     if output.status != 1 || stderr.trim().is_empty() {
         return Err(failure(output));
     }
-    stderr
-        .lines()
-        .map(|line| {
-            let (entry, problem) = line
-                .strip_prefix("error: '")
-                .and_then(|rest| rest.split_once("': "))
-                .filter(|(entry, problem)| !entry.is_empty() && !problem.is_empty())
-                .ok_or_else(|| unexpected("a damaged entry", line))?;
-            Ok(DamagedEntry {
-                entry: entry.to_owned(),
-                problem: problem.to_owned(),
-            })
-        })
-        .collect()
+    stderr.lines().map(database_problem).collect()
+}
+
+fn database_problem(line: &str) -> Result<DatabaseProblem, AgentError> {
+    let text = line
+        .strip_prefix("error: ")
+        .filter(|text| !text.trim().is_empty())
+        .ok_or_else(|| unexpected("a problem of the database", line))?;
+    let damaged = text
+        .strip_prefix('\'')
+        .and_then(|rest| rest.split_once("': "))
+        .filter(|(entry, problem)| !entry.is_empty() && !problem.is_empty());
+    if let Some((entry, problem)) = damaged {
+        return Ok(DatabaseProblem::Damaged {
+            entry: entry.to_owned(),
+            problem: problem.to_owned(),
+        });
+    }
+    let text = text.to_owned();
+    if text.starts_with("missing '") || text.contains("' conflicts with '") {
+        Ok(DatabaseProblem::Dependency { text })
+    } else {
+        Ok(DatabaseProblem::Other { text })
+    }
 }
 
 /// stdout of a command that must succeed.

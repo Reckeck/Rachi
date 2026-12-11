@@ -1,0 +1,15 @@
+---
+source: tools/rachi-pkgd/tests/pacman_query.rs
+expression: problems
+---
+[
+    Dependency {
+        text: "missing 'x' dependency for 'y'",
+    },
+    Dependency {
+        text: "'x' conflicts with 'y'",
+    },
+    Other {
+        text: "odd",
+    },
+]

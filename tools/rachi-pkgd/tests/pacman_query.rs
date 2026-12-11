@@ -91,6 +91,28 @@ fn damaged_database_entries() {
 }
 
 #[test]
+fn an_ignored_package_is_not_an_update() {
+    let text = "a 1.0-1 -> 2.0-1 [ignored]\nb 1.0-1 -> 2.0-1\n";
+    let updates = query::parse_updates(&typed(0, text, "")).unwrap();
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].name, "b");
+    assert!(query::parse_updates(&typed(0, "a 1 -> 2 [other]\n", "")).is_err());
+}
+
+#[test]
+fn dependency_lines_of_the_database_check() {
+    let text = "error: missing 'x' dependency for 'y'\nerror: 'x' conflicts with 'y'\nerror: odd\n";
+    let problems = query::parse_database_check(&typed(1, "", text)).unwrap();
+    insta::assert_debug_snapshot!(problems);
+}
+
+#[test]
+fn a_private_database_path_cannot_be_an_option() {
+    assert!(query::private_refresh_command("-x").is_err());
+    assert!(query::upgradable_command(Some("")).is_err());
+}
+
+#[test]
 fn an_empty_list_is_exit_1_and_nothing_printed() {
     let nothing = typed(1, "", "");
     assert!(query::parse_names(&nothing).unwrap().is_empty());
@@ -152,6 +174,7 @@ fn text_of_another_shape_is_an_error() {
         query::parse_plan(&typed(0, ":: Synchronizing package databases...\n", "")).map(drop),
         query::parse_removal_plan(&typed(0, "a\n", "")).map(drop),
         query::parse_database_check(&typed(1, "", "boom\n")).map(drop),
+        query::parse_updates(&typed(0, "a 1.0 -> 2.0 extra\n", "")).map(drop),
         query::parse_database_check(&typed(1, "", "")).map(drop),
         query::parse_database_check(&typed(0, "something else\n", "")).map(drop),
     ];
@@ -208,11 +231,14 @@ fn command_lines() {
         query::installed_info_command(&["a", "b"]).unwrap(),
         query::sync_info_command(&["b"]).unwrap(),
         query::search_command("rust.*").unwrap(),
-        query::upgradable_command(),
+        query::upgradable_command(None).unwrap(),
         query::plan_install_command(&["a", "b"]).unwrap(),
         query::plan_remove_command(&["a"]).unwrap(),
-        query::plan_upgrade_command(),
+        query::plan_upgrade_command(None).unwrap(),
         query::database_check_command(),
+        query::upgradable_command(Some("/tmp/db")).unwrap(),
+        query::plan_upgrade_command(Some("/tmp/db")).unwrap(),
+        query::private_refresh_command("/tmp/db").unwrap(),
     ];
     insta::assert_debug_snapshot!(lines);
 }

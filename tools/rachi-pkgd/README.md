@@ -27,7 +27,7 @@ manager.
 
 `pacman::query` runs nothing: a builder returns an argument list (`env LC_ALL=C pacman …`, names
 after `--`), a parser takes the `Output` of a command somebody ran. It reads `-Qqe`, `-Qqm`, `-Q`,
-`-Qi`, `-Si`, `-Ss`, `-Qu`, `--print` of `-S`, `-R` and `-Su`, and `-Dk`. A name that is empty,
+`-Qi`, `-Si`, `-Ss`, `-Qu`, `--print` of `-S`, `-R` and `-Su`, and `-Dk` (damaged entries, dependency problems, other `error:` lines). A name that is empty,
 starts with `-` or has a character outside `[A-Za-z0-9@._+-]` is `input.invalid` before any
 command line exists. An empty list (exit code 1, nothing printed) is an empty list; any other
 failure is `pkg.not_found` for an unknown name and `pkg.failed` with `changed: false` and the
