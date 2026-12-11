@@ -109,8 +109,8 @@ rollback (the time in hexadecimal). The caller holds the lock; none is taken her
 A failure before the exchange undoes what was done (mounts, side image, copy) and returns the
 error; the running system is as before. A failure after it returns `rollback.interrupted` and the
 next `settle` completes the rollback. `rollback.refused` (detail `reason`: `snapshot_boot`,
-`reboot_pending`, `image_unknown`, `loader_config`, `boot_space`, `secure_boot`,
-`measurement_keys`) means a check of step 0 did not hold and nothing was changed.
+`reboot_pending`, `kernel_updated`, `image_unknown`, `loader_config`, `boot_space`,
+`secure_boot`, `measurement_keys`) means a check of step 0 did not hold and nothing was changed.
 
 The table is the order on a system that starts a unified kernel image. The kernel preset of
 the running system tells the layout (`rachi_boot::BootLayout::from_preset`), the layout tells
@@ -119,6 +119,7 @@ which boot switch does steps 4 and 7 (see "The boot switch") and which checks of
 | Check of step 0 | Unified image (UEFI) | Kernel and initramfs (BIOS) |
 |---|---|---|
 | `image_unknown` | the preset builds neither kind; the snapshot's preset builds another image; the image is not there or not on a partition of its own | the same for the pair, and: the preset builds its initramfs elsewhere than `/boot/initramfs-linux.img`; the snapshot does not hold exactly one kernel of the package `linux` (a directory `usr/lib/modules/<version>` with `vmlinuz` and `pkgbase` = `linux`; the directory an earlier rollback carried over, named in the snapshot's own record, does not count) |
+| `kernel_updated` | the root has no `usr/lib/modules/<uname -r>`: the kernel package was updated and the system not restarted, so the image on the partition is of another kernel than the modules a rollback would carry over. Not told, and not refused: an image rebuilt for another kernel while the modules of the running one are still in the root | the same, and: `usr/lib/modules/<uname -r>/vmlinuz` is another file than `vmlinuz-linux` on the partition. Not told, and not refused: the modules are there without their `vmlinuz` |
 | `loader_config` | — | the main `limine.conf` is not exactly what this system writes, or names another pair (`PairSwitch::config_refusal`) |
 | `boot_space` | free room below 5/4 of the present image | free room below `btrfs::boot::pair_room`: the kernel of the snapshot + 5/4 of the present initramfs + the configuration (the side files), plus the largest of the three once more (the temporary copy `finish` writes before each rename), plus 1 MiB for rounding |
 | `secure_boot` | with the capability `boot.secureboot` of the layout | never: the layout has no such capability, keys in the root decide nothing |
@@ -314,6 +315,9 @@ root rolled back before, with another kernel version, with Secure Boot; one fail
 time; the Secure Boot refusals; the modules copy and its removal.
 
 `tests/boot_uki.rs`, `tests/boot_pair.rs`: the two switches (see "The boot switch").
+`tests/rollback_kernel_updated.rs`: the refusal `kernel_updated` on both layouts, and the case
+that cannot be told.
+
 `tests/rollback_bios.rs`: the rollback on the BIOS machine of the model. The transcript of a
 clean rollback; a power cut before every changing call, then restart, `settle`, a repeated
 rollback (fresh root, another kernel in the snapshot, a root rolled back before); a second cut

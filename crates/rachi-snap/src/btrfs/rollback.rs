@@ -32,7 +32,7 @@ pub mod errors {
         summary: "The root cannot be rolled back to this snapshot now; nothing was changed",
         details: &[DetailField::required(
             "reason",
-            "snapshot_boot, reboot_pending, image_unknown, loader_config, boot_space, secure_boot or measurement_keys",
+            "snapshot_boot, reboot_pending, kernel_updated, image_unknown, loader_config, boot_space, secure_boot or measurement_keys",
         )],
     };
 
@@ -549,6 +549,18 @@ impl<H: Host> Btrfs<H> {
             })?);
         }
 
+        let running_kernel = self.ask_host(&["uname", "-r"])?.trim().to_owned();
+        if self.kernel_updated(&running_kernel, &present)? {
+            return Err(refused(
+                "kernel_updated",
+                format!(
+                    "the kernel was updated since the system started: the kernel {running_kernel} \
+                     runs and is not the one the next start uses; restart the system first, then \
+                     roll back"
+                ),
+            ));
+        }
+
         let image = self.in_root(&started[0]);
         let image_text = image.to_string_lossy().into_owned();
         let printed = self.ask_host(&["findmnt", "-n", "-o", "TARGET", "--target", &image_text])?;
@@ -617,7 +629,6 @@ impl<H: Host> Btrfs<H> {
                  than this machine uses; a disk key bound to them would stop unlocking",
             ));
         }
-        let running_kernel = self.ask_host(&["uname", "-r"])?.trim().to_owned();
         let replaced = self.mark_of(self.paths.root())?;
         let earlier = match &replaced {
             Mark::Absent => Some(Vec::new()),
@@ -724,6 +735,27 @@ impl<H: Host> Btrfs<H> {
             }
             BootScheme::Bios => Box::new(PairSwitch::new(&self.host, root, &record.id)),
         }
+    }
+
+    /// Whether the kernel that runs is certainly not the one the boot
+    /// partition holds, as after an update of the kernel package that no
+    /// restart followed. The modules a rollback carries over are those of
+    /// the running kernel, so the root rolled back to could not be started
+    /// by the kernel on the partition. Told by reading only: the modules of
+    /// the running kernel are gone from the root, or, where the kernel is a
+    /// file of its own (`present` is the kernel and the initramfs), the
+    /// kernel kept with those modules is another file than the one on the
+    /// partition. Where neither can be read the answer is no.
+    fn kernel_updated(&self, running_kernel: &str, present: &[Vec<u8>]) -> Result<bool> {
+        let own = self.in_root(MODULES).join(running_kernel);
+        if !self.exists(&own)? {
+            return Ok(true);
+        }
+        let [on_partition, _] = present else {
+            return Ok(false);
+        };
+        let kept = self.read(&own.join(KERNEL_IN_MODULES))?;
+        Ok(kept.is_some_and(|kept| kept != *on_partition))
     }
 
     /// The version of the kernel a snapshot would be started with where
