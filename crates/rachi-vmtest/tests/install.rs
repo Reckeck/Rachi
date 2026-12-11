@@ -254,6 +254,12 @@ fn assert_rachi_agrees(agent: &mut Agent) {
         Duration::from_secs(300),
     );
     println!("doctor ({code:?}): {printed}");
+    let (_, errors) = shell(
+        agent,
+        "journalctl --boot --priority=err --quiet --no-pager",
+        Duration::from_secs(60),
+    );
+    println!("errors in the journal:\n{errors}");
     assert!(matches!(code, Some(0 | 4)), "rachi doctor failed");
     let report: Value = serde_json::from_str(printed.lines().next().unwrap_or_default())
         .expect("rachi doctor prints one JSON document");
