@@ -11,7 +11,7 @@ use rachi_agent::{AgentError, OutputFlags, emit};
 use rachi_dbus::polkit::SystemAuthority;
 use rachi_host::{Host, RealHost};
 use rachi_paths::SystemPaths;
-use rachi_pkgd::helper::service::{BUS_NAME, Helper, Keeper, OBJECT_PATH, RealSteps};
+use rachi_pkgd::helper::service::{BUS_NAME, Helper, Keeper, OBJECT_PATH, RealSteps, leave};
 use rachi_pkgd::mailbox::Mailbox;
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
@@ -92,7 +92,7 @@ async fn serve() -> Result<(), AgentError> {
     while keeper.is_working() {
         wakes.take().await;
     }
-    connection.graceful_shutdown().await;
+    leave::<SystemAuthority>(connection).await;
     Ok(())
 }
 

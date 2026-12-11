@@ -26,6 +26,7 @@ use rachi_snap::btrfs::Btrfs;
 use rachi_tx::Who;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use zbus::Connection;
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 
@@ -165,6 +166,21 @@ impl Keeper {
             slot.cancel.store(true, Ordering::SeqCst);
         }
     }
+}
+
+/// Ends the connection once the answers on their way have left. The end comes
+/// when nobody holds the connection any more, and the interface does, through
+/// its authority: it goes first.
+pub async fn leave<Asked>(connection: Connection)
+where
+    Asked: Authority + Send + Sync + 'static,
+{
+    // Nothing to remove is the same end.
+    let _ = connection
+        .object_server()
+        .remove::<Helper<Asked>, _>(OBJECT_PATH)
+        .await;
+    connection.graceful_shutdown().await;
 }
 
 pub struct Helper<Asked> {

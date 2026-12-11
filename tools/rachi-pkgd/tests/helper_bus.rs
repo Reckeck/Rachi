@@ -14,7 +14,9 @@ use rachi_dbus::polkit::{Answer, Authority, FakeAuthority, Question};
 use rachi_pkg_core::engine::{SystemOp, SystemOutcome, SystemPlan, SystemSteps};
 use rachi_pkg_core::errors;
 use rachi_pkg_core::types::{BackendId, Phase, Progress};
-use rachi_pkgd::helper::service::{ACTION, BUS_NAME, Helper, Keeper, OBJECT_PATH, State, catalog};
+use rachi_pkgd::helper::service::{
+    ACTION, BUS_NAME, Helper, Keeper, OBJECT_PATH, State, catalog, leave,
+};
 use serde_json::{Value, json};
 use zbus::connection::Builder;
 use zbus::{Connection, Proxy, block_on};
@@ -324,4 +326,40 @@ fn a_service_that_stops_lets_the_operation_end_and_takes_no_other() {
         assert!(Instant::now() < until, "still busy");
         thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Asks over the connection the interface is served on, as polkit is asked.
+struct OverTheSameBus {
+    _connection: Connection,
+}
+
+impl Authority for OverTheSameBus {
+    async fn check(&self, _: &Question) -> Result<Answer, AgentError> {
+        panic!("nobody asks")
+    }
+}
+
+#[test]
+fn the_helper_ends_although_its_authority_holds_the_connection() {
+    let bus = Bus::start();
+    let address = bus.address.clone();
+    let (ended, end) = mpsc::channel();
+    thread::spawn(move || {
+        block_on(async move {
+            let connection = Builder::address(address.as_str()).build().await.unwrap();
+            let authority = OverTheSameBus {
+                _connection: connection.clone(),
+            };
+            let helper = Helper::new(authority, Arc::new(|| panic!("nothing runs")));
+            connection
+                .object_server()
+                .at(OBJECT_PATH, helper)
+                .await
+                .unwrap();
+            leave::<OverTheSameBus>(connection).await;
+            ended.send(()).unwrap();
+        });
+    });
+    end.recv_timeout(PATIENCE)
+        .expect("the helper waits for itself");
 }
