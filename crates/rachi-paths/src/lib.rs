@@ -318,6 +318,12 @@ impl UserPaths {
         self.cache_dir().join("pkg").join("build")
     }
 
+    /// The private package databases the list of updates is read from:
+    /// refreshed without root, so the system's own stay as they are.
+    pub fn pkg_database_dir(&self) -> PathBuf {
+        self.cache_dir().join("pkg/db")
+    }
+
     /// Socket of a user daemon; `None` outside a session.
     pub fn socket(&self, service: &str) -> Option<PathBuf> {
         self.runtime_dir

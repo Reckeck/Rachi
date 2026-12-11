@@ -1,8 +1,6 @@
 //! The helper's interface over a bus of its own: a real `dbus-daemon`, two
 //! callers, an authority and steps that do what the test says.
 
-use std::io::{BufRead, BufReader};
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -21,46 +19,19 @@ use serde_json::{Value, json};
 use zbus::connection::Builder;
 use zbus::{Connection, Proxy, block_on};
 
+#[path = "common/bus.rs"]
+mod bus;
+use bus::Bus;
+
 const PATIENCE: Duration = Duration::from_secs(10);
-
-/// A bus for one test.
-struct Bus {
-    daemon: Child,
-    address: String,
-}
-
-impl Bus {
-    fn start() -> Self {
-        let mut daemon = Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--nopidfile", "--print-address"])
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("dbus-daemon is installed");
-        let mut address = String::new();
-        BufReader::new(daemon.stdout.take().unwrap())
-            .read_line(&mut address)
-            .unwrap();
-        Self {
-            daemon,
-            address: address.trim().to_owned(),
-        }
-    }
-
-    fn caller(&self) -> Caller {
-        Caller(block_on(Builder::address(self.address.as_str()).build()).unwrap())
-    }
-}
-
-impl Drop for Bus {
-    fn drop(&mut self) {
-        let _ = self.daemon.kill();
-        let _ = self.daemon.wait();
-    }
-}
 
 struct Caller(Connection);
 
 impl Caller {
+    fn on(bus: &Bus) -> Self {
+        Self(block_on(Builder::address(bus.address.as_str()).build()).unwrap())
+    }
+
     async fn proxy(&self) -> Proxy<'_> {
         Proxy::new(&self.0, BUS_NAME, OBJECT_PATH, BUS_NAME)
             .await
@@ -221,7 +192,7 @@ fn install(names: &[&str]) -> SystemOp {
 #[test]
 fn a_confirmed_operation_runs_and_the_question_names_all_of_it() {
     let served = serve(Answer::Allowed, Behaviour::Succeed);
-    let caller = served.bus.caller();
+    let caller = Caller::on(&served.bus);
     let outcome = block_on(caller.apply(&install(&["tool", "other"]))).unwrap();
     assert_eq!(outcome.tx.as_deref(), Some("7f"));
     let asked = served.authority.0.asked();
@@ -236,7 +207,7 @@ fn a_confirmed_operation_runs_and_the_question_names_all_of_it() {
 fn without_a_confirmation_nothing_runs() {
     for (answer, reason) in [(Answer::NoAgent, "no_agent"), (Answer::Refused, "refused")] {
         let served = serve(answer, Behaviour::Succeed);
-        let error = block_on(served.bus.caller().apply(&SystemOp::Update)).unwrap_err();
+        let error = block_on(Caller::on(&served.bus).apply(&SystemOp::Update)).unwrap_err();
         assert_eq!(error.id(), "auth.required");
         assert_eq!(error.details()["reason"], reason);
         assert_eq!(served.runs.load(Ordering::SeqCst), 0);
@@ -246,7 +217,7 @@ fn without_a_confirmation_nothing_runs() {
 #[test]
 fn a_caller_that_forbids_the_question_is_taken_at_its_word() {
     let served = serve(Answer::NoAgent, Behaviour::Succeed);
-    let refused = block_on(served.bus.caller().apply_text(r#"{"op":"update"}"#, false));
+    let refused = block_on(Caller::on(&served.bus).apply_text(r#"{"op":"update"}"#, false));
     assert_eq!(refused.unwrap_err().id(), "auth.required");
     assert!(!served.authority.0.asked()[0].ask);
 }
@@ -254,7 +225,7 @@ fn a_caller_that_forbids_the_question_is_taken_at_its_word() {
 #[test]
 fn what_cannot_be_done_is_refused_before_anybody_is_asked() {
     let served = serve(Answer::Allowed, Behaviour::Succeed);
-    let caller = served.bus.caller();
+    let caller = Caller::on(&served.bus);
     let refused = [
         ("not json".to_owned(), "input.invalid"),
         (json!({"op": "format"}).to_string(), "input.invalid"),
@@ -286,7 +257,7 @@ fn what_cannot_be_done_is_refused_before_anybody_is_asked() {
 #[test]
 fn while_one_runs_others_see_it_wait_outside_and_cannot_stop_it() {
     let served = serve(Answer::Allowed, Behaviour::WaitForCancel);
-    let (first, second) = (served.bus.caller(), served.bus.caller());
+    let (first, second) = (Caller::on(&served.bus), Caller::on(&served.bus));
     let operation = install(&["tool"]);
     let (ended, ()) = block_on(join(first.apply(&operation), async {
         let state = second.running().await.running.unwrap();
@@ -310,7 +281,7 @@ fn while_one_runs_others_see_it_wait_outside_and_cannot_stop_it() {
 #[test]
 fn the_steps_are_signals_anybody_can_hear() {
     let served = serve(Answer::Allowed, Behaviour::Succeed);
-    let (caller, listener) = (served.bus.caller(), served.bus.caller());
+    let (caller, listener) = (Caller::on(&served.bus), Caller::on(&served.bus));
     let step = block_on(async {
         let mut steps = listener
             .proxy()
@@ -329,7 +300,7 @@ fn the_steps_are_signals_anybody_can_hear() {
 #[test]
 fn an_operation_that_breaks_off_is_an_error_and_frees_the_place() {
     let served = serve(Answer::Allowed, Behaviour::Panic);
-    let caller = served.bus.caller();
+    let caller = Caller::on(&served.bus);
     for _ in 0..2 {
         let error = block_on(caller.apply(&SystemOp::Update)).unwrap_err();
         assert_eq!(error.id(), "internal.error");
@@ -340,7 +311,7 @@ fn an_operation_that_breaks_off_is_an_error_and_frees_the_place() {
 #[test]
 fn a_service_that_stops_lets_the_operation_end_and_takes_no_other() {
     let served = serve(Answer::Allowed, Behaviour::WaitForCancel);
-    let (first, second) = (served.bus.caller(), served.bus.caller());
+    let (first, second) = (Caller::on(&served.bus), Caller::on(&served.bus));
     let (ended, ()) = block_on(join(first.apply(&SystemOp::Update), async {
         second.running().await;
         served.keeper.stop();

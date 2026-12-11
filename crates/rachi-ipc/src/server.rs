@@ -491,7 +491,8 @@ impl Publisher {
     }
 }
 
-/// Ends [`Server::run`] from another thread.
+/// Looks after a [`Server`] from another thread: ends [`Server::run`] and
+/// tells whether anybody is connected.
 #[derive(Clone)]
 pub struct Stopper {
     hub: Weak<Hub>,
@@ -499,6 +500,13 @@ pub struct Stopper {
 }
 
 impl Stopper {
+    /// How many clients are connected now.
+    pub fn connections(&self) -> usize {
+        self.hub
+            .upgrade()
+            .map_or(0, |hub| locked(&hub.connections).len())
+    }
+
     pub fn stop(&self) {
         if let Some(hub) = self.hub.upgrade() {
             hub.stopping.store(true, Ordering::SeqCst);

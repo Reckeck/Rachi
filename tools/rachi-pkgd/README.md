@@ -2,9 +2,9 @@
 
 One package, two binaries:
 
-| Binary | Runs as | Will be |
+| Binary | Runs as | Is |
 |---|---|---|
-| `rachi-pkgd` | the user | the package daemon: serves `rachi-ipc`, drives the engine of `rachi-pkg-core`, reads the system package manager, starts the backend processes |
+| `rachi-pkgd` | the user, started by its socket | the package daemon: serves `rachi-ipc`, drives the engine of `rachi-pkg-core`, reads the system package manager, starts the backend processes |
 | `rachi-pkg-helper` | root, started by the system bus | the only process that changes system packages: D-Bus `dev.rachios.Pkg1`, a polkit check, the change inside a transaction of `rachi-tx` |
 
 This is a platform crate: it may name system paths and the system package manager
@@ -12,19 +12,18 @@ This is a platform crate: it may name system paths and the system package manage
 
 ## What is inside
 
-`rachi-pkg-helper` is written. **`rachi-pkgd` is a skeleton**: it parses `--json`, `--help` and
-`--version`, answers `module.deferred` (exit code 6) and exits.
-
-| Module | Will hold | State |
-|---|---|---|
-| `pacman::query` | the output of the reading commands, parsed, and the command lines that ask for it | written |
-| `pacman::plan` | what an operation would do, asked of the tool itself; needs no rights | written |
-| `pacman::change` | package names checked, command lines built, output turned into progress, failures told apart, the verdict after a failure | written |
-| `pacman::backend` | the backend of the system package manager (`PacmanBackend`) | written, not used by the binary yet |
-| `helper::core` | the steps of one privileged operation and what a failure leaves | written |
-| `helper::service` | the D-Bus interface over the core, the question to polkit, the one place for an operation | written |
-| `helper::mailbox` | messages from the thread of an operation to the async code that waits | written |
-| `daemon::topics` | the topics the daemon answers | empty |
+| Module | Holds |
+|---|---|
+| `pacman::query` | the output of the reading commands, parsed, and the command lines that ask for it |
+| `pacman::plan` | what an operation would do, asked of the tool itself; needs no rights |
+| `pacman::change` | package names checked, command lines built, output turned into progress, failures told apart, the verdict after a failure |
+| `pacman::backend` | the backend of the system package manager (`PacmanBackend`) |
+| `helper::core` | the steps of one privileged operation and what a failure leaves |
+| `helper::service` | the D-Bus interface over the core, the question to polkit, the one place for an operation |
+| `mailbox` | messages from the thread of an operation to the async code that waits |
+| `daemon::topics` | the topics the daemon answers and its events, the one place for a change |
+| `daemon::backends` | which backends are on, the engine over them, a backend process started on demand |
+| `daemon::helper` | the steps that need root, asked of the helper over the bus |
 
 `pacman::query` runs nothing: a builder returns an argument list (`env LC_ALL=C pacman …`, names
 after `--`), a parser takes the `Output` of a command somebody ran. It reads `-Qqe`, `-Qqm`, `-Q`,
@@ -60,7 +59,7 @@ through `pacman::query` and asks for every change through the port `SystemSteps`
 `install` hands over only the names not installed explicitly (a dependency is handed over to be marked as asked for);
 when none is left, or for an empty list, the port is not called. An installed package with a newer version on offer is
 left to `update`. `remove` hands over only what is installed. `rachi-paths` has no path for the private database yet:
-the daemon can use a directory under `UserPaths::cache_dir()` (for example `pkg/db`).
+the daemon uses `UserPaths::pkg_database_dir()`.
 
 Its tests (`tests/pacman_backend.rs`) read recordings and the package manager in memory, with a port that changes the
 same model, and run the contract cases of `rachi-pkg-core` over it. Never run for real: `unshare -r pacman -Sy` on a
@@ -120,6 +119,37 @@ asks the running one to stop at its next safe point and waits for it. The files 
 Its tests (`tests/helper_bus.rs`) run over a real `dbus-daemon` of their own with an authority and steps in memory; the
 daemon has to be installed. Never run yet: the system bus, the activation, the real polkit, a stop by systemd.
 
+### The daemon
+
+It serves `rachi-ipc` on `$XDG_RUNTIME_DIR/rachi/pkgd.sock` (`--socket PATH`, or `--socket-on-stdin` when the service
+manager made the socket).
+
+| Topic | Data → answer |
+|---|---|
+| `pkg.search`, `pkg.info`, `pkg.list`, `pkg.updates` | `{query\|name, via?}` → the answers of the backends, and who could not answer |
+| `pkg.diff`, `pkg.plan` | the manifest against the system; `{prune?}` → what `pkg.sync` would do |
+| `pkg.install`, `pkg.remove`, `pkg.update`, `pkg.sync` | names, `via?`, `version?`, `settings?`, `shape?`, `prune?`, `dry_run?`, `ask?` → what was done |
+| `pkg.cancel` | → whether something ran |
+| `pkg.daemon` | → `{pid}`, for an agent that asks for a password |
+| `pkg.progress`, `pkg.done` | events; their state on `sub` is what runs now and how the last operation ended |
+
+A change belongs to the daemon: a client that goes away does not end it. One runs at a time, the next is `pkg.busy`.
+`ask` says whether a person may be asked to confirm a step that needs root; without it such a step ends with
+`auth.required` unless a rule of polkit allows it.
+
+`pacman` is always on; every sound and enabled module `pkg.<id>` adds the program `rachi-pkg-backend-<id>` from the
+directory of the daemon, started by the first call (one process for reading, one for changing). The set is looked at
+before every request, so a module enabled meanwhile counts at once. A program that cannot be started answers its own
+error and the other backends go on.
+
+On SIGTERM or SIGINT the daemon takes no new change, asks the running one to stop and waits for it. With
+`--exit-when-idle SECONDS` it ends once nobody is connected and nothing runs. The units are in
+`distributions/arch/packaging/pkgd`.
+
+Tests: `tests/daemon.rs` over a real socket with backends in memory, `tests/daemon_helper.rs` with the helper on a
+real bus of the test's own. The binary was run by hand over a real `pacman` for reading only. Never run: as a user unit,
+against the real helper, with a real backend process of a module.
+
 The library half (`src/lib.rs`) is what the two binaries share; `src/daemon/main.rs` and
 `src/helper/main.rs` are the binaries.
 
@@ -129,7 +159,5 @@ The library half (`src/lib.rs`) is what the two binaries share; `src/daemon/main
 cargo test -p rachi-pkgd
 cargo test -p rachi-pkgd --test pacman_query
 scripts/test-pacman.sh
-cargo run -q -p rachi-pkgd --bin rachi-pkgd -- --json; echo $?
 ```
 
-The last one prints the envelope with `module.deferred` and `6`.

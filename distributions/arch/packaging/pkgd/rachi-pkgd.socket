@@ -1,0 +1,10 @@
+[Unit]
+Description=Socket of the package daemon
+
+[Socket]
+ListenStream=%t/rachi/pkgd.sock
+SocketMode=0600
+DirectoryMode=0700
+
+[Install]
+WantedBy=sockets.target

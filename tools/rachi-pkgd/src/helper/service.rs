@@ -30,7 +30,7 @@ use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 
 use super::core::Core;
-use super::mailbox::Mailbox;
+use crate::mailbox::Mailbox;
 use crate::pacman::{plan, query};
 
 pub const BUS_NAME: &str = "dev.rachios.Pkg1";

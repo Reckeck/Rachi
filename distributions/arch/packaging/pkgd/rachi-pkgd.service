@@ -1,0 +1,13 @@
+[Unit]
+Description=Runs package operations for the programs of this user
+Documentation=https://github.com/Reckeck/Rachi
+Requires=rachi-pkgd.socket
+
+[Service]
+ExecStart=/usr/bin/rachi-pkgd --socket-on-stdin --exit-when-idle 300
+StandardInput=socket
+StandardOutput=journal
+# Only the daemon hears the stop: it asks the running operation to end and
+# waits for it. Its backends and their tools are in the same group.
+KillMode=mixed
+TimeoutStopSec=5min
