@@ -5,7 +5,7 @@
 //! out the difference; the transaction and the privileges live behind a
 //! port, not here.
 //!
-//! The engine is a skeleton until its task fills it (see the README).
+//! The engine runs the operations over the enabled backends; see the README.
 
 pub mod backend;
 pub mod contract;

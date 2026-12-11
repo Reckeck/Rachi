@@ -1,0 +1,1245 @@
+---
+source: crates/rachi-pkg-core/tests/engine.rs
+expression: "rachi_pkg_core::engine::schemas()"
+---
+{
+  "change": {
+    "$defs": {
+      "BackendId": {
+        "description": "The id of a backend: the `<id>` of the module `pkg.<id>`, of the manifest\nsection `[<id>]` and of `--via <id>`.",
+        "type": "string"
+      },
+      "Diff": {
+        "description": "What differs between the manifest and the system, in a stable order:\nbackends by priority (see [`BackendId::priority`]), then names.",
+        "properties": {
+          "drift": {
+            "description": "Installed, but not as the manifest says.",
+            "items": {
+              "$ref": "#/$defs/Drift"
+            },
+            "type": "array"
+          },
+          "extra": {
+            "description": "Taken out of the manifest, applied by rachi before, still installed.",
+            "items": {
+              "$ref": "#/$defs/PkgRef"
+            },
+            "type": "array"
+          },
+          "missing": {
+            "description": "Wanted and not installed.",
+            "items": {
+              "$ref": "#/$defs/PkgRef"
+            },
+            "type": "array"
+          },
+          "skipped": {
+            "description": "Sections of backends that are not enabled.",
+            "items": {
+              "$ref": "#/$defs/Skipped"
+            },
+            "type": "array"
+          },
+          "unmanaged": {
+            "description": "Installed neither by the manifest nor by rachi from it: the base\nsystem, what a person installed by hand. Never a difference.",
+            "items": {
+              "$ref": "#/$defs/PkgRef"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "missing",
+          "extra",
+          "unmanaged",
+          "drift",
+          "skipped"
+        ],
+        "type": "object"
+      },
+      "Done": {
+        "description": "One call to one backend that succeeded. For `update` the packages are\nthe updates the backend had before the call: a backend updates\neverything it has.",
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/$defs/PkgRef"
+            },
+            "type": "array"
+          },
+          "verb": {
+            "$ref": "#/$defs/Verb"
+          }
+        },
+        "required": [
+          "backend",
+          "verb",
+          "packages"
+        ],
+        "type": "object"
+      },
+      "Drift": {
+        "properties": {
+          "have": {
+            "description": "What it was compared with: the version asked for, or else the\nversion installed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "package": {
+            "$ref": "#/$defs/PkgRef",
+            "description": "What the manifest wants."
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/$defs/DriftReason"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "package",
+          "reasons"
+        ],
+        "type": "object"
+      },
+      "DriftReason": {
+        "oneOf": [
+          {
+            "const": "version",
+            "description": "The wanted version is not the one asked for, or installed.",
+            "type": "string"
+          },
+          {
+            "const": "settings",
+            "description": "The settings are not those that were applied.",
+            "type": "string"
+          }
+        ]
+      },
+      "ErrorBody": {
+        "properties": {
+          "code": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "id",
+          "message",
+          "details"
+        ],
+        "type": "object"
+      },
+      "PkgRef": {
+        "description": "One package of one backend, as a person names it.",
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "name": {
+            "description": "The name in the words of the source: a package, an application id, a\ntool, an image.",
+            "type": "string"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "description": "What the manifest says about the package beyond name and version\n(`remote`, `url`, `checksum`), in the words of the backend.",
+            "type": "object"
+          },
+          "version": {
+            "description": "The version, tag or channel that is wanted; `None` is whatever the\nsource offers.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "backend",
+          "name"
+        ],
+        "type": "object"
+      },
+      "Skipped": {
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "packages": {
+            "description": "The names the section wants.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "backend",
+          "reason",
+          "packages"
+        ],
+        "type": "object"
+      },
+      "Unavailable": {
+        "description": "A backend that could not answer: its own error, untouched. The answers\nof the others stand.",
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "error": {
+            "$ref": "#/$defs/ErrorBody"
+          }
+        },
+        "required": [
+          "backend",
+          "error"
+        ],
+        "type": "object"
+      },
+      "Verb": {
+        "enum": [
+          "install",
+          "remove",
+          "update"
+        ],
+        "type": "string"
+      },
+      "Warning": {
+        "description": "What is not done, and why a person should know.",
+        "oneOf": [
+          {
+            "description": "Taken out of the manifest and still installed; only `--prune` removes it.",
+            "properties": {
+              "kind": {
+                "const": "extra_kept",
+                "type": "string"
+              },
+              "package": {
+                "$ref": "#/$defs/PkgRef"
+              }
+            },
+            "required": [
+              "kind",
+              "package"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The section of a backend that is not enabled.",
+            "properties": {
+              "backend": {
+                "$ref": "#/$defs/BackendId"
+              },
+              "kind": {
+                "const": "skipped",
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "backend",
+              "reason"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "What a changing operation did.",
+    "properties": {
+      "changed": {
+        "description": "Whether the system is another one now: false for an empty plan and\nfor a dry run.",
+        "type": "boolean"
+      },
+      "diff": {
+        "$ref": "#/$defs/Diff",
+        "description": "What still differs between the manifest and the system."
+      },
+      "done": {
+        "description": "The calls that succeeded, in the order they were made.",
+        "items": {
+          "$ref": "#/$defs/Done"
+        },
+        "type": "array"
+      },
+      "unavailable": {
+        "items": {
+          "$ref": "#/$defs/Unavailable"
+        },
+        "type": "array"
+      },
+      "warnings": {
+        "description": "The warnings of the plan of `sync`.",
+        "items": {
+          "$ref": "#/$defs/Warning"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "done",
+      "changed",
+      "warnings",
+      "unavailable",
+      "diff"
+    ],
+    "title": "Change",
+    "type": "object"
+  },
+  "diff": {
+    "$defs": {
+      "BackendId": {
+        "description": "The id of a backend: the `<id>` of the module `pkg.<id>`, of the manifest\nsection `[<id>]` and of `--via <id>`.",
+        "type": "string"
+      },
+      "Diff": {
+        "description": "What differs between the manifest and the system, in a stable order:\nbackends by priority (see [`BackendId::priority`]), then names.",
+        "properties": {
+          "drift": {
+            "description": "Installed, but not as the manifest says.",
+            "items": {
+              "$ref": "#/$defs/Drift"
+            },
+            "type": "array"
+          },
+          "extra": {
+            "description": "Taken out of the manifest, applied by rachi before, still installed.",
+            "items": {
+              "$ref": "#/$defs/PkgRef"
+            },
+            "type": "array"
+          },
+          "missing": {
+            "description": "Wanted and not installed.",
+            "items": {
+              "$ref": "#/$defs/PkgRef"
+            },
+            "type": "array"
+          },
+          "skipped": {
+            "description": "Sections of backends that are not enabled.",
+            "items": {
+              "$ref": "#/$defs/Skipped"
+            },
+            "type": "array"
+          },
+          "unmanaged": {
+            "description": "Installed neither by the manifest nor by rachi from it: the base\nsystem, what a person installed by hand. Never a difference.",
+            "items": {
+              "$ref": "#/$defs/PkgRef"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "missing",
+          "extra",
+          "unmanaged",
+          "drift",
+          "skipped"
+        ],
+        "type": "object"
+      },
+      "Drift": {
+        "properties": {
+          "have": {
+            "description": "What it was compared with: the version asked for, or else the\nversion installed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "package": {
+            "$ref": "#/$defs/PkgRef",
+            "description": "What the manifest wants."
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/$defs/DriftReason"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "package",
+          "reasons"
+        ],
+        "type": "object"
+      },
+      "DriftReason": {
+        "oneOf": [
+          {
+            "const": "version",
+            "description": "The wanted version is not the one asked for, or installed.",
+            "type": "string"
+          },
+          {
+            "const": "settings",
+            "description": "The settings are not those that were applied.",
+            "type": "string"
+          }
+        ]
+      },
+      "ErrorBody": {
+        "properties": {
+          "code": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "id",
+          "message",
+          "details"
+        ],
+        "type": "object"
+      },
+      "PkgRef": {
+        "description": "One package of one backend, as a person names it.",
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "name": {
+            "description": "The name in the words of the source: a package, an application id, a\ntool, an image.",
+            "type": "string"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "description": "What the manifest says about the package beyond name and version\n(`remote`, `url`, `checksum`), in the words of the backend.",
+            "type": "object"
+          },
+          "version": {
+            "description": "The version, tag or channel that is wanted; `None` is whatever the\nsource offers.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "backend",
+          "name"
+        ],
+        "type": "object"
+      },
+      "Skipped": {
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "packages": {
+            "description": "The names the section wants.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "backend",
+          "reason",
+          "packages"
+        ],
+        "type": "object"
+      },
+      "Unavailable": {
+        "description": "A backend that could not answer: its own error, untouched. The answers\nof the others stand.",
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "error": {
+            "$ref": "#/$defs/ErrorBody"
+          }
+        },
+        "required": [
+          "backend",
+          "error"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "The output of `diff`.",
+    "properties": {
+      "diff": {
+        "$ref": "#/$defs/Diff"
+      },
+      "unavailable": {
+        "items": {
+          "$ref": "#/$defs/Unavailable"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "diff",
+      "unavailable"
+    ],
+    "title": "Compared",
+    "type": "object"
+  },
+  "event": {
+    "$defs": {
+      "BackendId": {
+        "description": "The id of a backend: the `<id>` of the module `pkg.<id>`, of the manifest\nsection `[<id>]` and of `--via <id>`.",
+        "type": "string"
+      },
+      "Phase": {
+        "description": "What a long operation is doing.",
+        "oneOf": [
+          {
+            "enum": [
+              "resolve",
+              "download",
+              "build",
+              "install",
+              "remove",
+              "configure"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "other",
+            "description": "A phase of a later version: shown as activity without a name.",
+            "type": "string"
+          }
+        ]
+      },
+      "Progress": {
+        "description": "One step of a long operation. An operation that sends none for too long\nis taken for hung.",
+        "properties": {
+          "done": {
+            "description": "How much of `total` is done, in the unit of the phase.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "package": {
+            "description": "The package the step is about, when it is about one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phase": {
+            "$ref": "#/$defs/Phase"
+          },
+          "total": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "phase"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "Progress of a backend, with the backend it comes from.",
+    "properties": {
+      "backend": {
+        "$ref": "#/$defs/BackendId"
+      },
+      "progress": {
+        "$ref": "#/$defs/Progress"
+      }
+    },
+    "required": [
+      "backend",
+      "progress"
+    ],
+    "title": "Event",
+    "type": "object"
+  },
+  "failure": {
+    "$defs": {
+      "BackendId": {
+        "description": "The id of a backend: the `<id>` of the module `pkg.<id>`, of the manifest\nsection `[<id>]` and of `--via <id>`.",
+        "type": "string"
+      },
+      "Done": {
+        "description": "One call to one backend that succeeded. For `update` the packages are\nthe updates the backend had before the call: a backend updates\neverything it has.",
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/$defs/PkgRef"
+            },
+            "type": "array"
+          },
+          "verb": {
+            "$ref": "#/$defs/Verb"
+          }
+        },
+        "required": [
+          "backend",
+          "verb",
+          "packages"
+        ],
+        "type": "object"
+      },
+      "ErrorBody": {
+        "properties": {
+          "code": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "id",
+          "message",
+          "details"
+        ],
+        "type": "object"
+      },
+      "PkgRef": {
+        "description": "One package of one backend, as a person names it.",
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "name": {
+            "description": "The name in the words of the source: a package, an application id, a\ntool, an image.",
+            "type": "string"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "description": "What the manifest says about the package beyond name and version\n(`remote`, `url`, `checksum`), in the words of the backend.",
+            "type": "object"
+          },
+          "version": {
+            "description": "The version, tag or channel that is wanted; `None` is whatever the\nsource offers.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "backend",
+          "name"
+        ],
+        "type": "object"
+      },
+      "Verb": {
+        "enum": [
+          "install",
+          "remove",
+          "update"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "The error of a changing operation as it goes out.",
+    "properties": {
+      "done": {
+        "items": {
+          "$ref": "#/$defs/Done"
+        },
+        "type": "array"
+      },
+      "error": {
+        "$ref": "#/$defs/ErrorBody"
+      }
+    },
+    "required": [
+      "error",
+      "done"
+    ],
+    "title": "Failure",
+    "type": "object"
+  },
+  "info": {
+    "$defs": {
+      "BackendId": {
+        "description": "The id of a backend: the `<id>` of the module `pkg.<id>`, of the manifest\nsection `[<id>]` and of `--via <id>`.",
+        "type": "string"
+      },
+      "ErrorBody": {
+        "properties": {
+          "code": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "id",
+          "message",
+          "details"
+        ],
+        "type": "object"
+      },
+      "PkgInfo": {
+        "description": "What a backend knows about a package.",
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "description": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "installed": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "origin": {
+            "default": null,
+            "description": "Where it comes from inside the source: a repository, a remote.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requested": {
+            "description": "The version as it was asked for (`lts`, a tag, an image), when the\nsource remembers it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "size": {
+            "default": null,
+            "description": "Bytes on the disk once installed.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "version": {
+            "default": null,
+            "description": "The installed version when `installed`, else the one the source offers.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "backend",
+          "name",
+          "installed"
+        ],
+        "type": "object"
+      },
+      "Unavailable": {
+        "description": "A backend that could not answer: its own error, untouched. The answers\nof the others stand.",
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "error": {
+            "$ref": "#/$defs/ErrorBody"
+          }
+        },
+        "required": [
+          "backend",
+          "error"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "The answer of a read over the backends that could give one.",
+    "properties": {
+      "items": {
+        "items": {
+          "$ref": "#/$defs/PkgInfo"
+        },
+        "type": "array"
+      },
+      "unavailable": {
+        "items": {
+          "$ref": "#/$defs/Unavailable"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "items",
+      "unavailable"
+    ],
+    "title": "Answered",
+    "type": "object"
+  },
+  "plan": {
+    "$defs": {
+      "Action": {
+        "enum": [
+          "install",
+          "remove"
+        ],
+        "type": "string"
+      },
+      "BackendId": {
+        "description": "The id of a backend: the `<id>` of the module `pkg.<id>`, of the manifest\nsection `[<id>]` and of `--via <id>`.",
+        "type": "string"
+      },
+      "ErrorBody": {
+        "properties": {
+          "code": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "id",
+          "message",
+          "details"
+        ],
+        "type": "object"
+      },
+      "PkgRef": {
+        "description": "One package of one backend, as a person names it.",
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "name": {
+            "description": "The name in the words of the source: a package, an application id, a\ntool, an image.",
+            "type": "string"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "description": "What the manifest says about the package beyond name and version\n(`remote`, `url`, `checksum`), in the words of the backend.",
+            "type": "object"
+          },
+          "version": {
+            "description": "The version, tag or channel that is wanted; `None` is whatever the\nsource offers.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "backend",
+          "name"
+        ],
+        "type": "object"
+      },
+      "Plan": {
+        "properties": {
+          "steps": {
+            "description": "Installs and the changes of what drifts first, then removals; inside\neach group the backends by priority.",
+            "items": {
+              "$ref": "#/$defs/Step"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/$defs/Warning"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "steps",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "Step": {
+        "description": "One call to one backend.",
+        "properties": {
+          "action": {
+            "$ref": "#/$defs/Action"
+          },
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/$defs/PkgRef"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "backend",
+          "action",
+          "packages"
+        ],
+        "type": "object"
+      },
+      "Unavailable": {
+        "description": "A backend that could not answer: its own error, untouched. The answers\nof the others stand.",
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "error": {
+            "$ref": "#/$defs/ErrorBody"
+          }
+        },
+        "required": [
+          "backend",
+          "error"
+        ],
+        "type": "object"
+      },
+      "Warning": {
+        "description": "What is not done, and why a person should know.",
+        "oneOf": [
+          {
+            "description": "Taken out of the manifest and still installed; only `--prune` removes it.",
+            "properties": {
+              "kind": {
+                "const": "extra_kept",
+                "type": "string"
+              },
+              "package": {
+                "$ref": "#/$defs/PkgRef"
+              }
+            },
+            "required": [
+              "kind",
+              "package"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The section of a backend that is not enabled.",
+            "properties": {
+              "backend": {
+                "$ref": "#/$defs/BackendId"
+              },
+              "kind": {
+                "const": "skipped",
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "backend",
+              "reason"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "The output of `plan`: what `sync` would do.",
+    "properties": {
+      "plan": {
+        "$ref": "#/$defs/Plan"
+      },
+      "unavailable": {
+        "items": {
+          "$ref": "#/$defs/Unavailable"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "plan",
+      "unavailable"
+    ],
+    "title": "Planned",
+    "type": "object"
+  },
+  "search": {
+    "$defs": {
+      "BackendId": {
+        "description": "The id of a backend: the `<id>` of the module `pkg.<id>`, of the manifest\nsection `[<id>]` and of `--via <id>`.",
+        "type": "string"
+      },
+      "ErrorBody": {
+        "properties": {
+          "code": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "id",
+          "message",
+          "details"
+        ],
+        "type": "object"
+      },
+      "PkgRef": {
+        "description": "One package of one backend, as a person names it.",
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "name": {
+            "description": "The name in the words of the source: a package, an application id, a\ntool, an image.",
+            "type": "string"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "description": "What the manifest says about the package beyond name and version\n(`remote`, `url`, `checksum`), in the words of the backend.",
+            "type": "object"
+          },
+          "version": {
+            "description": "The version, tag or channel that is wanted; `None` is whatever the\nsource offers.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "backend",
+          "name"
+        ],
+        "type": "object"
+      },
+      "Unavailable": {
+        "description": "A backend that could not answer: its own error, untouched. The answers\nof the others stand.",
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "error": {
+            "$ref": "#/$defs/ErrorBody"
+          }
+        },
+        "required": [
+          "backend",
+          "error"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "The answer of a read over the backends that could give one.",
+    "properties": {
+      "items": {
+        "items": {
+          "$ref": "#/$defs/PkgRef"
+        },
+        "type": "array"
+      },
+      "unavailable": {
+        "items": {
+          "$ref": "#/$defs/Unavailable"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "items",
+      "unavailable"
+    ],
+    "title": "Answered",
+    "type": "object"
+  },
+  "updates": {
+    "$defs": {
+      "BackendId": {
+        "description": "The id of a backend: the `<id>` of the module `pkg.<id>`, of the manifest\nsection `[<id>]` and of `--via <id>`.",
+        "type": "string"
+      },
+      "ErrorBody": {
+        "properties": {
+          "code": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "id",
+          "message",
+          "details"
+        ],
+        "type": "object"
+      },
+      "PkgUpdate": {
+        "description": "An installed package the source has a newer version of.",
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "from": {
+            "description": "The installed version.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "to": {
+            "description": "The version an update would bring.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "backend",
+          "name",
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "Unavailable": {
+        "description": "A backend that could not answer: its own error, untouched. The answers\nof the others stand.",
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "error": {
+            "$ref": "#/$defs/ErrorBody"
+          }
+        },
+        "required": [
+          "backend",
+          "error"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "The answer of a read over the backends that could give one.",
+    "properties": {
+      "items": {
+        "items": {
+          "$ref": "#/$defs/PkgUpdate"
+        },
+        "type": "array"
+      },
+      "unavailable": {
+        "items": {
+          "$ref": "#/$defs/Unavailable"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "items",
+      "unavailable"
+    ],
+    "title": "Answered",
+    "type": "object"
+  }
+}

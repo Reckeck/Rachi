@@ -8,8 +8,8 @@ a port: this crate depends neither on `rachi-tx` nor on `rachi-module`.
 ## What is inside
 
 The types, the trait, the error ids, the protocol with both its sides, the backend in memory and
-the contract are written; the manifest and the record of what was applied are written; the comparison and the plan are written too; the
-engine is **a skeleton** still.
+the contract are written; the manifest and the record of what was applied are written; the comparison and the plan are written too; so is the
+engine.
 
 | Module | Holds | State |
 |---|---|---|
@@ -23,7 +23,7 @@ engine is **a skeleton** still.
 | `serve` | the loop of a backend process: one call after the other, a cancel heard during a call | written |
 | `process` | `ProcessBackend`: a backend that is another process, with `Patience` (the limits of waiting) | written |
 | `mem` | `MemBackend`: a source and a machine in memory, with failures and delays on order | written |
-| `engine` | the operations over the enabled backends | empty |
+| `engine` | `Engine`: reads and changes over the enabled backends; `Control`, the results (`Change`, `Answered`, `Compared`, `Planned`, `EngineError`), `schemas()`; the port `SystemSteps` with `SystemOp` and `SystemOutcome` | written |
 | `contract` | `Fixture` and `CASES`: what every backend passes | written |
 
 ## The manifest
@@ -68,6 +68,44 @@ and `drift` are empty.
 exactly that name the first by priority `pacman > flatpak > aur > box`, the others after them by
 id. Two of that name in one backend, or hits without an exact name, are `Ambiguous` with the
 candidates; no hits at all is `NotFound`.
+
+## The engine
+
+`Engine::new(host, manifest_path, applied_path)`, then `enable(reader, changer)` per backend (or
+`enable_shared` for one whose clones are one machine). Every operation takes `&self`.
+
+- **Two handles per backend.** The trait takes `&mut self`, so a call to a backend holds it. A
+  read must not wait for a change that takes minutes, so a backend is given as a *reader* and a
+  *changer* over the same source, each behind its own lock. The host is locked only while a file
+  is read or written. The daemon starts two processes per backend for it.
+- **Reads** (`search`, `info`, `list_installed`, `list_updates`, `diff`, `plan`) go over all
+  backends or `via` one. A backend that fails is an `Unavailable` (its id and its error) next to
+  the others' answers; when every one fails the first error is returned. A backend that does not
+  know a package is no warning for `info` while another knows it. A `via` that is not enabled is
+  `input.invalid`.
+- **Changes** (`install`, `remove`, `sync`, `update`) run one at a time: a second is `pkg.busy` at
+  once, and the cell is given back on an error and on a panic. The order is always the action,
+  then the manifest, then the record (`Applied`), each written when its turn has come; a failure
+  leaves the system ahead of the files and a repeat ends the same. A manifest that is not valid
+  (code 4) or a record that cannot be read refuses the operation before any call.
+- `install` takes the source by `plan::choose` without `via`; all names are resolved before
+  anything changes (`pkg.not_found`, or `input.invalid` whose `expected` lists the candidates).
+  One call per backend in priority order. Settings that differ from those of an existing
+  `packages` section are refused before any change (`expected` holds the section's); none given
+  means the section's. `remove` takes the backend whose section or record names the package,
+  else the one that reports it installed; two are refused with the candidates. `sync` never writes
+  the manifest, records after each step and calls no backend for an empty plan. `update` writes
+  neither the manifest nor the record; a backend updates everything it has, so names only choose
+  the backends.
+- At every changing operation a record that is neither in the manifest nor installed is
+  forgotten, so that a package put there by hand later is not `extra`.
+- Progress arrives as `Event { backend, progress }`; `Control` carries the transaction context
+  (or a dry run: nothing is written), the sink and the cancel flag, which is looked at between
+  backends too. A failure is an `EngineError`: the backend's error untouched (its `pkg.failed`
+  details such as `changed`, `rolled_back`, `outcome`, `tx` included) and the `Done` steps that
+  succeeded before it.
+- `SystemSteps` is the port to the steps that need root (`plan(op)`, `apply(op, progress,
+  cancel)`); only its words are here.
 
 ## The trait
 
@@ -120,5 +158,7 @@ touched.
 `tests/types.rs`: snapshots of the schemas and of the error ids, the JSON of the types, the
 tolerance for fields and phases of a later version, the trait through `dyn`.
 `tests/contract_mem.rs`: the contract over `MemBackend` with every set of capabilities.
+`tests/engine.rs`: the engine over `MemBackend` and `FakeHost`, one test per rule (the failure
+table for user backends, the order, `pkg.busy` across threads, cancel, the schemas).
 `tests/mem.rs`: the failures, delays and cancels on order. `tests/process.rs`: the contract
 through the protocol over pipes, and backends that lie, hang, die and print garbage.

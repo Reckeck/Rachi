@@ -1,0 +1,141 @@
+---
+source: crates/rachi-pkg-core/tests/engine.rs
+expression: schemas
+---
+{
+  "op": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "What is asked of the system.",
+    "oneOf": [
+      {
+        "properties": {
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "op": {
+            "const": "install",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "names"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "op": {
+            "const": "remove",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "names"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "No names: every package that has an update.",
+        "properties": {
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "op": {
+            "const": "update",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "names"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Packages built elsewhere and installed from files.",
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "op": {
+            "const": "install_files",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "files"
+        ],
+        "type": "object"
+      }
+    ],
+    "title": "SystemOp"
+  },
+  "outcome": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "What a call of the port did, as far as it can tell.",
+    "properties": {
+      "changed": {
+        "description": "Whether the set of installed packages is another one now.",
+        "type": "boolean"
+      },
+      "reboot": {
+        "description": "Whether the change takes effect only after a restart.",
+        "type": "boolean"
+      },
+      "rolled_back": {
+        "description": "Whether a failed change was taken back by rolling the transaction back.",
+        "type": "boolean"
+      },
+      "tx": {
+        "description": "The transaction the change ran in, when there was one.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "changed",
+      "rolled_back",
+      "reboot"
+    ],
+    "title": "SystemOutcome",
+    "type": "object"
+  },
+  "plan": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "What the helper would do, worked out without the right to do it.",
+    "properties": {
+      "targets": {
+        "description": "The exact packages that would be installed, removed or updated.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "targets"
+    ],
+    "title": "SystemPlan",
+    "type": "object"
+  }
+}
