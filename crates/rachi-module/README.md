@@ -12,7 +12,7 @@ keep a list of the modules they enabled.
 | `registry` | `Registry::read` of the manifests under `modules_dir` (`<kind>/<id>.toml`), `check(&Enabled)` for the findings over the whole set, `get`, `conflicts`, `cycle_through` | written |
 | `enabled` | `ModulesFile` (one `modules.toml`, edited in place, written atomically), `Enabled` (the system's and the user's), `Scope` (which kinds are whose) | written |
 | `errors` | the ids `module.*` of this crate (`ALL`) | written |
-| `ops` | the plans of `enable` and `disable` | empty |
+| `ops` | `enable` and `disable` build a `Plan` of `Step`s; nothing is executed | written |
 
 ## The check of a manifest
 
@@ -66,6 +66,27 @@ valid TOML, or whose `schema` or `enabled` is of the wrong type or newer than th
 `module.config_invalid` and is never written over. An edit keeps comments and unknown keys.
 
 
+
+## The plans
+
+`ops::enable(registry, enabled, address)` and `ops::disable(registry, enabled, address, options)`
+return a `Plan`: the steps in order, and for each its `scope` (`user`: no root; `system`: a
+transaction and the polkit action `org.rachi.module.manage`) and what happens to the data.
+
+| Case | Result |
+|---|---|
+| enable, already enabled | empty plan |
+| enable, requirements not enabled | their steps first, deepest first, then the module |
+| enable, not installed (also a requirement) | `module.not_installed`, code 2 |
+| enable, manifest with findings (also a requirement) | `module.has_findings`, code 1 |
+| enable, cycle in `requires` | `module.requires_cycle`, code 1 |
+| enable, a conflict with an enabled module or inside the plan | `module.conflict`, code 1 |
+| disable, not enabled | empty plan; not installed either: `module.not_installed` |
+| disable, required by an enabled module | `module.required_by`, code 1 |
+| disable, an `fs` module or the only enabled `wm` | `module.protected`, code 1 |
+| disable, the module keeps data | `data` is `kept`, or `removed` when `remove_data` is asked |
+
+The manifest does not say whether a module holds data, so the caller passes `has_data`.
 
 ## Check
 

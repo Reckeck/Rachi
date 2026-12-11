@@ -1,0 +1,110 @@
+---
+source: crates/rachi-module/tests/ops.rs
+expression: schema()
+---
+{
+  "$defs": {
+    "Change": {
+      "enum": [
+        "enable",
+        "disable"
+      ],
+      "type": "string"
+    },
+    "DataFate": {
+      "description": "What happens to the data a module keeps (the apps of `pkg.flatpak`).",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "The module has none, or the plan is not a disable.",
+          "type": "string"
+        },
+        {
+          "const": "kept",
+          "description": "It stays where it is; the default.",
+          "type": "string"
+        },
+        {
+          "const": "removed",
+          "description": "It goes with the module, because it was asked for.",
+          "type": "string"
+        }
+      ]
+    },
+    "Scope": {
+      "description": "Whose list a module is in, and so whether enabling it needs root.",
+      "oneOf": [
+        {
+          "const": "system",
+          "description": "`/etc/rachi/modules.toml`: changes the machine, so root.",
+          "type": "string"
+        },
+        {
+          "const": "user",
+          "description": "`~/.config/rachi/modules.toml`: no root.",
+          "type": "string"
+        }
+      ]
+    },
+    "Step": {
+      "description": "One change of one list.",
+      "properties": {
+        "change": {
+          "$ref": "#/$defs/Change"
+        },
+        "module": {
+          "type": "string"
+        },
+        "polkit_action": {
+          "description": "The polkit action it asks for; none for the user's steps.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope",
+          "description": "The list it changes."
+        },
+        "transaction": {
+          "description": "Whether it must run inside a transaction: the system's steps do.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "module",
+        "change",
+        "scope",
+        "transaction"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "change": {
+      "$ref": "#/$defs/Change"
+    },
+    "data": {
+      "$ref": "#/$defs/DataFate"
+    },
+    "module": {
+      "type": "string"
+    },
+    "steps": {
+      "description": "In the order to run them; empty when there is nothing to do.",
+      "items": {
+        "$ref": "#/$defs/Step"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "module",
+    "change",
+    "steps",
+    "data"
+  ],
+  "title": "Plan",
+  "type": "object"
+}
