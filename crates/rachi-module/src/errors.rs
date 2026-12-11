@@ -73,7 +73,7 @@ pub const PROTECTED: ErrorSpec = ErrorSpec {
 
 pub const CONFIG_INVALID: ErrorSpec = ErrorSpec {
     id: "module.config_invalid",
-    code: ExitCode::Failure,
+    code: ExitCode::ProblemsFound,
     summary: "A modules.toml cannot be read; the file is left as it is",
     details: &[
         DetailField::required("path", "The file"),

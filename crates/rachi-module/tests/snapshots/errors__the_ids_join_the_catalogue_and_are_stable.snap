@@ -59,7 +59,7 @@ expression: errors_schema(&catalog)
       "summary": "The command failed for a reason that has no id of its own"
     },
     {
-      "code": 1,
+      "code": 4,
       "details": [
         {
           "description": "The file",
