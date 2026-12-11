@@ -1,0 +1,2 @@
+error: could not open file /w/root/var/lib/pacman/local/many-2.0-1/desc: No such file or directory
+error: package 'zzzz' was not found

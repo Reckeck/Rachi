@@ -1,0 +1,14 @@
+rachi-test/a 2.0-1 [installed]
+    RachiOS test package a
+rachi-test/b 1.0-1 [installed]
+    RachiOS test package b
+rachi-test/big 1.0-1
+    RachiOS test package big
+rachi-test/c 1.0-1
+    RachiOS test package c
+rachi-test/d 1.0-1
+    RachiOS test package d
+rachi-test/many 1.0-1
+    RachiOS test package many
+rachi-test/slow 1.0-1
+    RachiOS test package slow

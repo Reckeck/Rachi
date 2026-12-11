@@ -1,0 +1,125 @@
+---
+source: tools/rachi-pkgd/tests/pacman_query.rs
+expression: "query::parse_search(&recorded(\"Ss-installed\", 0)).unwrap()"
+---
+[
+    PkgInfo {
+        backend: BackendId(
+            "pacman",
+        ),
+        name: "a",
+        version: Some(
+            "2.0-1",
+        ),
+        description: Some(
+            "RachiOS test package a",
+        ),
+        origin: Some(
+            "rachi-test",
+        ),
+        size: None,
+        installed: true,
+    },
+    PkgInfo {
+        backend: BackendId(
+            "pacman",
+        ),
+        name: "b",
+        version: Some(
+            "1.0-1",
+        ),
+        description: Some(
+            "RachiOS test package b",
+        ),
+        origin: Some(
+            "rachi-test",
+        ),
+        size: None,
+        installed: true,
+    },
+    PkgInfo {
+        backend: BackendId(
+            "pacman",
+        ),
+        name: "big",
+        version: Some(
+            "1.0-1",
+        ),
+        description: Some(
+            "RachiOS test package big",
+        ),
+        origin: Some(
+            "rachi-test",
+        ),
+        size: None,
+        installed: false,
+    },
+    PkgInfo {
+        backend: BackendId(
+            "pacman",
+        ),
+        name: "c",
+        version: Some(
+            "1.0-1",
+        ),
+        description: Some(
+            "RachiOS test package c",
+        ),
+        origin: Some(
+            "rachi-test",
+        ),
+        size: None,
+        installed: false,
+    },
+    PkgInfo {
+        backend: BackendId(
+            "pacman",
+        ),
+        name: "d",
+        version: Some(
+            "1.0-1",
+        ),
+        description: Some(
+            "RachiOS test package d",
+        ),
+        origin: Some(
+            "rachi-test",
+        ),
+        size: None,
+        installed: false,
+    },
+    PkgInfo {
+        backend: BackendId(
+            "pacman",
+        ),
+        name: "many",
+        version: Some(
+            "1.0-1",
+        ),
+        description: Some(
+            "RachiOS test package many",
+        ),
+        origin: Some(
+            "rachi-test",
+        ),
+        size: None,
+        installed: false,
+    },
+    PkgInfo {
+        backend: BackendId(
+            "pacman",
+        ),
+        name: "slow",
+        version: Some(
+            "1.0-1",
+        ),
+        description: Some(
+            "RachiOS test package slow",
+        ),
+        origin: Some(
+            "rachi-test",
+        ),
+        size: None,
+        installed: false,
+    },
+]

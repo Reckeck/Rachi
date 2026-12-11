@@ -1,0 +1,44 @@
+Name            : a
+Version         : 1.0-1
+Description     : RachiOS test package a
+Architecture    : any
+URL             : https://example.invalid/a
+Licenses        : MIT
+Groups          : None
+Provides        : None
+Depends On      : None
+Optional Deps   : None
+Required By     : b
+Optional For    : None
+Conflicts With  : None
+Replaces        : None
+Installed Size  : 22.00 B
+Packager        : RachiOS test <test@example.invalid>
+Build Date      : Tue Nov 14 22:13:20 2023
+Install Date    : Fri Dec 11 06:13:10 2026
+Install Reason  : Installed as a dependency for another package
+Install Script  : No
+Validated By    : SHA-256 Sum
+
+Name            : b
+Version         : 1.0-1
+Description     : RachiOS test package b
+Architecture    : any
+URL             : https://example.invalid/b
+Licenses        : MIT
+Groups          : None
+Provides        : None
+Depends On      : a
+Optional Deps   : None
+Required By     : None
+Optional For    : None
+Conflicts With  : None
+Replaces        : None
+Installed Size  : 17.00 B
+Packager        : RachiOS test <test@example.invalid>
+Build Date      : Tue Nov 14 22:13:20 2023
+Install Date    : Fri Dec 11 06:13:10 2026
+Install Reason  : Explicitly installed
+Install Script  : No
+Validated By    : SHA-256 Sum
+

@@ -1,0 +1,14 @@
+---
+source: tools/rachi-pkgd/tests/pacman_query.rs
+expression: damaged
+---
+[
+    DamagedEntry {
+        entry: "many-1.0-1",
+        problem: "description file is missing",
+    },
+    DamagedEntry {
+        entry: "many-1.0-1",
+        problem: "file list is missing",
+    },
+]

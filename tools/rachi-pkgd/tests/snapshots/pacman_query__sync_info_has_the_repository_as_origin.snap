@@ -1,0 +1,25 @@
+---
+source: tools/rachi-pkgd/tests/pacman_query.rs
+expression: "query::parse_sync_info(&recorded(\"Si-b\", 0)).unwrap()"
+---
+[
+    PkgInfo {
+        backend: BackendId(
+            "pacman",
+        ),
+        name: "b",
+        version: Some(
+            "1.0-1",
+        ),
+        description: Some(
+            "RachiOS test package b",
+        ),
+        origin: Some(
+            "rachi-test",
+        ),
+        size: Some(
+            17,
+        ),
+        installed: false,
+    },
+]

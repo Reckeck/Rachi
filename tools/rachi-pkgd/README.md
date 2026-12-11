@@ -18,12 +18,21 @@ manager.
 
 | Module | Will hold | State |
 |---|---|---|
-| `pacman::query` | the output of the reading commands, parsed | empty |
+| `pacman::query` | the output of the reading commands, parsed, and the command lines that ask for it | written |
 | `pacman::change` | package names checked, command lines built, output turned into progress | empty |
 | `pacman::backend` | the backend of the system package manager | empty |
 | `helper::core` | the steps of one privileged operation and what a failure leaves | empty |
 | `helper::service` | the D-Bus interface over the core | empty |
 | `daemon::topics` | the topics the daemon answers | empty |
+
+`pacman::query` runs nothing: a builder returns an argument list (`env LC_ALL=C pacman …`, names
+after `--`), a parser takes the `Output` of a command somebody ran. It reads `-Qqe`, `-Qqm`, `-Q`,
+`-Qi`, `-Si`, `-Ss`, `-Qu`, `--print` of `-S`, `-R` and `-Su`, and `-Dk`. A name that is empty,
+starts with `-` or has a character outside `[A-Za-z0-9@._+-]` is `input.invalid` before any
+command line exists. An empty list (exit code 1, nothing printed) is an empty list; any other
+failure is `pkg.not_found` for an unknown name and `pkg.failed` with `changed: false` and the
+tool's text for the rest, as is text of an unexpected shape. Its tests read the recordings in
+`tests/fixtures/pacman` (from the experiment on a real pacman 7.1, unchanged).
 
 The library half (`src/lib.rs`) is what the two binaries share; `src/daemon/main.rs` and
 `src/helper/main.rs` are the binaries.
@@ -32,6 +41,7 @@ The library half (`src/lib.rs`) is what the two binaries share; `src/daemon/main
 
 ```
 cargo test -p rachi-pkgd
+cargo test -p rachi-pkgd --test pacman_query
 cargo run -q -p rachi-pkgd --bin rachi-pkg-helper -- --json; echo $?
 ```
 

@@ -1,0 +1,38 @@
+---
+source: tools/rachi-pkgd/tests/pacman_query.rs
+expression: "(install, upgrade, removal)"
+---
+(
+    [
+        PlannedTarget {
+            name: "a",
+            version: "1.0-1",
+            repository: "rachi-test",
+            download_bytes: 790,
+        },
+        PlannedTarget {
+            name: "b",
+            version: "1.0-1",
+            repository: "rachi-test",
+            download_bytes: 712,
+        },
+    ],
+    [
+        PlannedTarget {
+            name: "a",
+            version: "2.0-1",
+            repository: "rachi-test",
+            download_bytes: 782,
+        },
+    ],
+    [
+        RemovalTarget {
+            name: "b",
+            version: "1.0-1",
+        },
+        RemovalTarget {
+            name: "a",
+            version: "1.0-1",
+        },
+    ],
+)

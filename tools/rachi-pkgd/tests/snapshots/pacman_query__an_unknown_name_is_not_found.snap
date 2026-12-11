@@ -1,0 +1,50 @@
+---
+source: tools/rachi-pkgd/tests/pacman_query.rs
+expression: "[installed, listed, sync, plan].map(|error| envelope(&error))"
+---
+[
+  {
+    "error": {
+      "code": 2,
+      "details": {
+        "backend": "pacman",
+        "package": "zzzz"
+      },
+      "id": "pkg.not_found",
+      "message": "no package `zzzz`"
+    }
+  },
+  {
+    "error": {
+      "code": 2,
+      "details": {
+        "backend": "pacman",
+        "package": "zzzz"
+      },
+      "id": "pkg.not_found",
+      "message": "no package `zzzz`"
+    }
+  },
+  {
+    "error": {
+      "code": 2,
+      "details": {
+        "backend": "pacman",
+        "package": "zzzz"
+      },
+      "id": "pkg.not_found",
+      "message": "no package `zzzz`"
+    }
+  },
+  {
+    "error": {
+      "code": 2,
+      "details": {
+        "backend": "pacman",
+        "package": "zzzz"
+      },
+      "id": "pkg.not_found",
+      "message": "no package `zzzz`"
+    }
+  }
+]

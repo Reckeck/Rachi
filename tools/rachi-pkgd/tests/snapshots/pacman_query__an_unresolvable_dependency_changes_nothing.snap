@@ -1,0 +1,30 @@
+---
+source: tools/rachi-pkgd/tests/pacman_query.rs
+expression: "[missing, required].map(|error| envelope(&error))"
+---
+[
+  {
+    "error": {
+      "code": 1,
+      "details": {
+        "backend": "pacman",
+        "changed": false,
+        "reason": ":: unable to satisfy dependency 'nosuch' required by d\nerror: failed to prepare transaction (could not satisfy dependencies)"
+      },
+      "id": "pkg.failed",
+      "message": "pacman failed: :: unable to satisfy dependency 'nosuch' required by d\nerror: failed to prepare transaction (could not satisfy dependencies)"
+    }
+  },
+  {
+    "error": {
+      "code": 1,
+      "details": {
+        "backend": "pacman",
+        "changed": false,
+        "reason": ":: removing a breaks dependency 'a' required by b\nerror: failed to prepare transaction (could not satisfy dependencies)"
+      },
+      "id": "pkg.failed",
+      "message": "pacman failed: :: removing a breaks dependency 'a' required by b\nerror: failed to prepare transaction (could not satisfy dependencies)"
+    }
+  }
+]

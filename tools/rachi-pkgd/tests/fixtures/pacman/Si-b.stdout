@@ -1,0 +1,19 @@
+Repository      : rachi-test
+Name            : b
+Version         : 1.0-1
+Description     : RachiOS test package b
+Architecture    : any
+URL             : https://example.invalid/b
+Licenses        : MIT
+Groups          : None
+Provides        : None
+Depends On      : a
+Optional Deps   : None
+Conflicts With  : None
+Replaces        : None
+Download Size   : 712.00 B
+Installed Size  : 17.00 B
+Packager        : RachiOS test <test@example.invalid>
+Build Date      : Tue Nov 14 22:13:20 2023
+Validated By    : SHA-256 Sum
+

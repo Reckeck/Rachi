@@ -1,0 +1,40 @@
+---
+source: tools/rachi-pkgd/tests/pacman_query.rs
+expression: "query::parse_installed_info(&recorded(\"Qi-two\", 0)).unwrap()"
+---
+[
+    PkgInfo {
+        backend: BackendId(
+            "pacman",
+        ),
+        name: "a",
+        version: Some(
+            "1.0-1",
+        ),
+        description: Some(
+            "RachiOS test package a",
+        ),
+        origin: None,
+        size: Some(
+            22,
+        ),
+        installed: true,
+    },
+    PkgInfo {
+        backend: BackendId(
+            "pacman",
+        ),
+        name: "b",
+        version: Some(
+            "1.0-1",
+        ),
+        description: Some(
+            "RachiOS test package b",
+        ),
+        origin: None,
+        size: Some(
+            17,
+        ),
+        installed: true,
+    },
+]

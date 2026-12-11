@@ -1,0 +1,32 @@
+---
+source: tools/rachi-pkgd/tests/pacman_query.rs
+expression: "query::parse_installed(&recorded(\"Q\", 0)).unwrap()"
+---
+[
+    PkgInfo {
+        backend: BackendId(
+            "pacman",
+        ),
+        name: "a",
+        version: Some(
+            "1.0-1",
+        ),
+        description: None,
+        origin: None,
+        size: None,
+        installed: true,
+    },
+    PkgInfo {
+        backend: BackendId(
+            "pacman",
+        ),
+        name: "b",
+        version: Some(
+            "1.0-1",
+        ),
+        description: None,
+        origin: None,
+        size: None,
+        installed: true,
+    },
+]
