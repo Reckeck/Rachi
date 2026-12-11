@@ -1,0 +1,7 @@
+---
+source: tools/rachi-pkg-backend-flatpak/tests/backend.rs
+expression: machine.log()
+---
+[
+    "env LC_ALL=C flatpak search --user --columns=application,branch,remotes -- hello",
+]

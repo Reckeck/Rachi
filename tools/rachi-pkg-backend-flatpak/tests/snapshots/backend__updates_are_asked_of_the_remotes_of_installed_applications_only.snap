@@ -1,0 +1,14 @@
+---
+source: tools/rachi-pkg-backend-flatpak/tests/backend.rs
+expression: updates
+---
+[
+    PkgUpdate {
+        backend: BackendId(
+            "flatpak",
+        ),
+        name: "org.rachi.test.Hello",
+        from: "32e6d5df12ea",
+        to: "cfba2d279ba8",
+    },
+]

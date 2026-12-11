@@ -1,0 +1,22 @@
+---
+source: tools/rachi-pkg-backend-flatpak/tests/parsing.rs
+expression: "steps(\"install\")"
+---
+[
+    Progress {
+        phase: Install,
+        package: Some(
+            "org.rachi.test.Platform",
+        ),
+        done: None,
+        total: None,
+    },
+    Progress {
+        phase: Install,
+        package: Some(
+            "org.rachi.test.Hello",
+        ),
+        done: None,
+        total: None,
+    },
+]

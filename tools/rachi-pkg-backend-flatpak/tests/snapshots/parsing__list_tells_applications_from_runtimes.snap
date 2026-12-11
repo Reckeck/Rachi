@@ -1,0 +1,20 @@
+---
+source: tools/rachi-pkg-backend-flatpak/tests/parsing.rs
+expression: listed
+---
+[
+    Installed {
+        id: "org.rachi.test.Hello",
+        branch: "1",
+        remote: "rachi-test",
+        commit: "32e6d5df12ea",
+        kind: Application,
+    },
+    Installed {
+        id: "org.rachi.test.Platform",
+        branch: "1",
+        remote: "rachi-test",
+        commit: "38505e8fc484",
+        kind: Runtime,
+    },
+]

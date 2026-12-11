@@ -865,6 +865,7 @@ dependencies = [
  "clap",
  "insta",
  "rachi-agent",
+ "rachi-caps",
  "rachi-host",
  "rachi-pkg-core",
  "serde",

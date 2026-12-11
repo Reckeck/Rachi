@@ -1,0 +1,8 @@
+---
+source: tools/rachi-pkg-backend-flatpak/tests/backend.rs
+expression: machine.log()
+---
+[
+    "env LC_ALL=C flatpak list --user --columns=application,branch,origin,arch,ref,active,runtime,options",
+    "env LC_ALL=C flatpak remote-ls --user --updates --columns=application,branch,origin,commit -- rachi-test",
+]

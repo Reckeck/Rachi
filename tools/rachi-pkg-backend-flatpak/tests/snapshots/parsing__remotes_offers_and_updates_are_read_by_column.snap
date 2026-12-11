@@ -1,0 +1,18 @@
+---
+source: tools/rachi-pkg-backend-flatpak/tests/parsing.rs
+expression: "listing::parse_offered(&text(\"remote-ls\")).unwrap()"
+---
+[
+    Offered {
+        id: "org.rachi.test.Hello",
+        branch: "1",
+        remote: "rachi-test",
+        last: "app/org.rachi.test.Hello/x86_64/1",
+    },
+    Offered {
+        id: "org.rachi.test.Platform",
+        branch: "1",
+        remote: "rachi-test",
+        last: "runtime/org.rachi.test.Platform/x86_64/1",
+    },
+]

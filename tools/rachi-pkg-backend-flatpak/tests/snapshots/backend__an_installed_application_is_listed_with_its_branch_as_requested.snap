@@ -1,0 +1,24 @@
+---
+source: tools/rachi-pkg-backend-flatpak/tests/backend.rs
+expression: listed
+---
+[
+    PkgInfo {
+        backend: BackendId(
+            "flatpak",
+        ),
+        name: "org.rachi.test.Hello",
+        version: Some(
+            "32e6d5df12ea",
+        ),
+        requested: Some(
+            "1",
+        ),
+        description: None,
+        origin: Some(
+            "rachi-test",
+        ),
+        size: None,
+        installed: true,
+    },
+]

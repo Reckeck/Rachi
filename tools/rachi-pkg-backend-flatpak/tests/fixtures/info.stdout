@@ -1,0 +1,14 @@
+            ID: org.rachi.test.Hello
+           Ref: app/org.rachi.test.Hello/x86_64/1
+          Arch: x86_64
+        Branch: 1
+        Origin: rachi-test
+    Collection: 
+  Installation: user
+Installed Size: 1.5 kB
+       Runtime: org.rachi.test.Platform/x86_64/1
+           Sdk: org.rachi.test.Platform/x86_64/1
+
+        Commit: 32e6d5df12ea316bae69325e895b4737b3d2dcc47cf049b5c34ba050c8e9e89d
+       Subject: Export org.rachi.test.Hello
+          Date: 2026-12-11 06:17:49 +0000
