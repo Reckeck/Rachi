@@ -7,13 +7,14 @@ a port: this crate depends neither on `rachi-tx` nor on `rachi-module`.
 
 ## What is inside
 
-**A skeleton.** The modules are declared and empty; each is filled by its own task.
+The types, the trait and the error ids are written; everything that does something is **a
+skeleton** still.
 
-| Module | Will hold | State |
+| Module | Holds | State |
 |---|---|---|
-| `types` | a package, its description, an update, progress, the context of a transaction | empty |
-| `backend` | the trait `PkgBackend` | empty |
-| `errors` | the error ids `pkg.*` | empty |
+| `types` | `BackendId` (a lowercase word; `module()` is `pkg.<id>`), `PkgRef` (backend, name, wanted version), `PkgInfo`, `PkgUpdate`, `Progress` with its `Phase`, `TxCtx` (transaction id, dry run), `schemas()` | written |
+| `backend` | the trait `PkgBackend` and `Job`, one changing call as a backend sees it: its `TxCtx`, where progress goes, whether it was cancelled | written |
+| `errors` | `pkg.busy`, `pkg.not_found`, `pkg.failed`, `pkg.backend_failed`, `pkg.db_stale`, `pkg.review_required`; `ALL` for a binary's catalogue | written |
 | `manifest` | `packages.toml` and the record of what was applied from it | empty |
 | `diff`, `plan` | the manifest, the system and the applied record compared; the steps that follow | empty |
 | `protocol`, `serve` | the messages between the daemon and a backend process; the backend's loop | empty |
@@ -22,10 +23,26 @@ a port: this crate depends neither on `rachi-tx` nor on `rachi-module`.
 | `engine` | the operations over the enabled backends | empty |
 | `contract` | the checks every backend passes | empty |
 
+## The trait
+
+`PkgBackend` differs from the sketch in the specification in three ways, each for a reason:
+
+- the methods take `&mut self`: a backend holds a machine to run commands on (`rachi-host`
+  takes `&mut`) or the pipes of another process;
+- `install`, `remove` and `update` take a `Job` instead of a bare `TxCtx`: progress and
+  cancelling are part of the contract every backend is checked against, and a struct can grow
+  without touching every implementation;
+- `caps()` is part of the trait and `require(cap)` refuses with `module.unsupported` (exit
+  code 6) naming `pkg.<id>`: a method that needs `pkg.search` or `pkg.rollback` asks first.
+
+No backend exists in this crate yet; `tests/types.rs` has one of thirty lines to prove the trait
+can be implemented and used through `dyn`.
+
 ## Check
 
 ```
 cargo test -p rachi-pkg-core
 ```
 
-There are no tests yet: the command only proves that the crate builds.
+`tests/types.rs`: snapshots of the schemas and of the error ids, the JSON of the types, the
+tolerance for fields and phases of a later version, the trait through `dyn`.

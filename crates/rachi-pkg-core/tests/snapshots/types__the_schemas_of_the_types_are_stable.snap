@@ -1,0 +1,221 @@
+---
+source: crates/rachi-pkg-core/tests/types.rs
+expression: schemas()
+---
+{
+  "backend_id": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "The id of a backend: the `<id>` of the module `pkg.<id>`, of the manifest\nsection `[<id>]` and of `--via <id>`.",
+    "title": "BackendId",
+    "type": "string"
+  },
+  "pkg_info": {
+    "$defs": {
+      "BackendId": {
+        "description": "The id of a backend: the `<id>` of the module `pkg.<id>`, of the manifest\nsection `[<id>]` and of `--via <id>`.",
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "What a backend knows about a package.",
+    "properties": {
+      "backend": {
+        "$ref": "#/$defs/BackendId"
+      },
+      "description": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "installed": {
+        "type": "boolean"
+      },
+      "name": {
+        "type": "string"
+      },
+      "origin": {
+        "default": null,
+        "description": "Where it comes from inside the source: a repository, a remote.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "size": {
+        "default": null,
+        "description": "Bytes on the disk once installed.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "version": {
+        "default": null,
+        "description": "The installed version when `installed`, else the one the source offers.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "backend",
+      "name",
+      "installed"
+    ],
+    "title": "PkgInfo",
+    "type": "object"
+  },
+  "pkg_ref": {
+    "$defs": {
+      "BackendId": {
+        "description": "The id of a backend: the `<id>` of the module `pkg.<id>`, of the manifest\nsection `[<id>]` and of `--via <id>`.",
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "One package of one backend, as a person names it.",
+    "properties": {
+      "backend": {
+        "$ref": "#/$defs/BackendId"
+      },
+      "name": {
+        "description": "The name in the words of the source: a package, an application id, a\ntool, an image.",
+        "type": "string"
+      },
+      "version": {
+        "description": "The version, tag or channel that is wanted; `None` is whatever the\nsource offers.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "backend",
+      "name"
+    ],
+    "title": "PkgRef",
+    "type": "object"
+  },
+  "pkg_update": {
+    "$defs": {
+      "BackendId": {
+        "description": "The id of a backend: the `<id>` of the module `pkg.<id>`, of the manifest\nsection `[<id>]` and of `--via <id>`.",
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "An installed package the source has a newer version of.",
+    "properties": {
+      "backend": {
+        "$ref": "#/$defs/BackendId"
+      },
+      "from": {
+        "description": "The installed version.",
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "to": {
+        "description": "The version an update would bring.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "backend",
+      "name",
+      "from",
+      "to"
+    ],
+    "title": "PkgUpdate",
+    "type": "object"
+  },
+  "progress": {
+    "$defs": {
+      "Phase": {
+        "description": "What a long operation is doing.",
+        "oneOf": [
+          {
+            "enum": [
+              "resolve",
+              "download",
+              "build",
+              "install",
+              "remove",
+              "configure"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "other",
+            "description": "A phase of a later version: shown as activity without a name.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "One step of a long operation. An operation that sends none for too long\nis taken for hung.",
+    "properties": {
+      "done": {
+        "description": "How much of `total` is done, in the unit of the phase.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "package": {
+        "description": "The package the step is about, when it is about one.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "phase": {
+        "$ref": "#/$defs/Phase"
+      },
+      "total": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "phase"
+    ],
+    "title": "Progress",
+    "type": "object"
+  },
+  "tx_ctx": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "The transaction a changing call belongs to.",
+    "properties": {
+      "dry_run": {
+        "default": false,
+        "description": "Work out what would change and change nothing.",
+        "type": "boolean"
+      },
+      "tx": {
+        "default": null,
+        "description": "The id of the open transaction; `None` for a change outside one, as\nthose in a home directory are.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "title": "TxCtx",
+    "type": "object"
+  }
+}

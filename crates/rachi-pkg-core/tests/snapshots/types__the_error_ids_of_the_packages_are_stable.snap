@@ -1,0 +1,122 @@
+---
+source: crates/rachi-pkg-core/tests/types.rs
+expression: own
+---
+[
+  {
+    "code": 1,
+    "details": [
+      {
+        "description": "Id of the backend",
+        "name": "backend",
+        "required": true
+      },
+      {
+        "description": "What went wrong, not localised",
+        "name": "reason",
+        "required": false
+      }
+    ],
+    "id": "pkg.backend_failed",
+    "summary": "The backend process crashed, hung or broke the protocol; the next call starts it again"
+  },
+  {
+    "code": 1,
+    "details": [],
+    "id": "pkg.busy",
+    "summary": "Another operation is changing packages; one runs at a time"
+  },
+  {
+    "code": 1,
+    "details": [
+      {
+        "description": "Id of the backend",
+        "name": "backend",
+        "required": true
+      },
+      {
+        "description": "The package the mirror no longer has",
+        "name": "package",
+        "required": false
+      }
+    ],
+    "id": "pkg.db_stale",
+    "summary": "The package database is older than the mirror; update first"
+  },
+  {
+    "code": 1,
+    "details": [
+      {
+        "description": "Id of the backend that failed",
+        "name": "backend",
+        "required": true
+      },
+      {
+        "description": "Whether the set of installed packages changed",
+        "name": "changed",
+        "required": true
+      },
+      {
+        "description": "What the tool said, not localised",
+        "name": "reason",
+        "required": false
+      },
+      {
+        "description": "Id of the transaction the operation ran in",
+        "name": "tx",
+        "required": false
+      },
+      {
+        "description": "Whether the change was taken back by rolling the transaction back",
+        "name": "rolled_back",
+        "required": false
+      },
+      {
+        "description": "The outcome of that rollback: applied or needs_reboot",
+        "name": "outcome",
+        "required": false
+      }
+    ],
+    "id": "pkg.failed",
+    "summary": "The operation failed; the details say what it left behind"
+  },
+  {
+    "code": 2,
+    "details": [
+      {
+        "description": "Id of the backend that was asked",
+        "name": "backend",
+        "required": true
+      },
+      {
+        "description": "The name nobody knows",
+        "name": "package",
+        "required": true
+      }
+    ],
+    "id": "pkg.not_found",
+    "summary": "The source has no package of this name"
+  },
+  {
+    "code": 3,
+    "details": [
+      {
+        "description": "Id of the backend",
+        "name": "backend",
+        "required": true
+      },
+      {
+        "description": "The package to be built",
+        "name": "package",
+        "required": true
+      },
+      {
+        "description": "Checksum of the recipe to confirm",
+        "name": "sha256",
+        "required": true
+      }
+    ],
+    "id": "pkg.review_required",
+    "summary": "A person has to read the build recipe and confirm its checksum"
+  }
+]
