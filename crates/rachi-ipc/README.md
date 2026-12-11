@@ -9,7 +9,7 @@ D-Bus, in `rachi-dbus`.
 | Module | Holds |
 |---|---|
 | `types` | `Message`, the envelope (`v`, `id`, `kind`, `topic`, `data`) with its makers `request`, `event`, `response`, `refusal`; `Hello` (the server's first event); `Topics` (the data of `sub` and `unsub`); `Subscribed` (the answer to `sub`: the state by topic, and one error per topic nobody knows); `schemas()`; the error ids `ipc.frame_too_large`, `ipc.invalid_message`, `ipc.unknown_topic`, `ipc.slow_consumer` in `errors` |
-| `codec` | `encode` and `decode` of one line, `write_message` and `read_message` over a stream, the limit `MAX_LINE_BYTES` (1 MiB without the line end) |
+| `codec` | `encode` and `decode` of one line, `write_message` and `read_message` over a stream, `write_document` and `read_document` for a protocol with messages of its own, the limit `MAX_LINE_BYTES` (1 MiB without the line end) |
 | `server` | `Server` on a socket, the trait `Service` a daemon answers with, `Reply` (the one answer to one request, now or later from another thread), `Publisher` (events), `Stopper`, `Options` (queue, the user served) |
 | `client` | `Client`: `connect` waits for `hello`, `request`, `request_with` (events go to a callback), `subscribe`, `unsubscribe`, `next_event`; `ClientError` |
 | `topics` | `matches`: what `pkg.*` means |

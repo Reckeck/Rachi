@@ -1,0 +1,473 @@
+---
+source: crates/rachi-pkg-core/tests/process.rs
+expression: schemas()
+---
+{
+  "answer": {
+    "$defs": {
+      "ErrorBody": {
+        "properties": {
+          "code": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "id",
+          "message",
+          "details"
+        ],
+        "type": "object"
+      },
+      "Phase": {
+        "description": "What a long operation is doing.",
+        "oneOf": [
+          {
+            "enum": [
+              "resolve",
+              "download",
+              "build",
+              "install",
+              "remove",
+              "configure"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "other",
+            "description": "A phase of a later version: shown as activity without a name.",
+            "type": "string"
+          }
+        ]
+      },
+      "Progress": {
+        "description": "One step of a long operation. An operation that sends none for too long\nis taken for hung.",
+        "properties": {
+          "done": {
+            "description": "How much of `total` is done, in the unit of the phase.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "package": {
+            "description": "The package the step is about, when it is about one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phase": {
+            "$ref": "#/$defs/Phase"
+          },
+          "total": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "phase"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "anyOf": [
+      {
+        "oneOf": [
+          {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/Progress"
+              },
+              "event": {
+                "const": "progress",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "data"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "id": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "id": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "result": true
+        },
+        "required": [
+          "id",
+          "result"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "error": {
+            "$ref": "#/$defs/ErrorBody"
+          },
+          "id": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "error"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Something of a later version, for the daemon to ignore.",
+        "properties": {
+          "id": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    ],
+    "description": "What a backend sends after its handshake.",
+    "title": "Answer"
+  },
+  "call": {
+    "$defs": {
+      "BackendId": {
+        "description": "The id of a backend: the `<id>` of the module `pkg.<id>`, of the manifest\nsection `[<id>]` and of `--via <id>`.",
+        "type": "string"
+      },
+      "PkgRef": {
+        "description": "One package of one backend, as a person names it.",
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "name": {
+            "description": "The name in the words of the source: a package, an application id, a\ntool, an image.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version, tag or channel that is wanted; `None` is whatever the\nsource offers.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "backend",
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "What the daemon sends: a call with an id the answers repeat.",
+    "oneOf": [
+      {
+        "properties": {
+          "method": {
+            "const": "search",
+            "type": "string"
+          },
+          "params": {
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "method",
+          "params"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "method": {
+            "const": "info",
+            "type": "string"
+          },
+          "params": {
+            "properties": {
+              "package": {
+                "$ref": "#/$defs/PkgRef"
+              }
+            },
+            "required": [
+              "package"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "method",
+          "params"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "method": {
+            "const": "install",
+            "type": "string"
+          },
+          "params": {
+            "description": "The transaction a changing call belongs to.",
+            "properties": {
+              "dry_run": {
+                "default": false,
+                "description": "Work out what would change and change nothing.",
+                "type": "boolean"
+              },
+              "packages": {
+                "items": {
+                  "$ref": "#/$defs/PkgRef"
+                },
+                "type": "array"
+              },
+              "tx": {
+                "default": null,
+                "description": "The id of the open transaction; `None` for a change outside one, as\nthose in a home directory are.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "packages"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "method",
+          "params"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "method": {
+            "const": "remove",
+            "type": "string"
+          },
+          "params": {
+            "description": "The transaction a changing call belongs to.",
+            "properties": {
+              "dry_run": {
+                "default": false,
+                "description": "Work out what would change and change nothing.",
+                "type": "boolean"
+              },
+              "packages": {
+                "items": {
+                  "$ref": "#/$defs/PkgRef"
+                },
+                "type": "array"
+              },
+              "tx": {
+                "default": null,
+                "description": "The id of the open transaction; `None` for a change outside one, as\nthose in a home directory are.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "packages"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "method",
+          "params"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "method": {
+            "const": "update",
+            "type": "string"
+          },
+          "params": {
+            "description": "The transaction a changing call belongs to.",
+            "properties": {
+              "dry_run": {
+                "default": false,
+                "description": "Work out what would change and change nothing.",
+                "type": "boolean"
+              },
+              "tx": {
+                "default": null,
+                "description": "The id of the open transaction; `None` for a change outside one, as\nthose in a home directory are.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "method",
+          "params"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "method": {
+            "const": "list_installed",
+            "type": "string"
+          },
+          "params": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "method",
+          "params"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "method": {
+            "const": "list_updates",
+            "type": "string"
+          },
+          "params": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "method",
+          "params"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Has no answer of its own: the call `target` ends sooner.",
+        "properties": {
+          "method": {
+            "const": "cancel",
+            "type": "string"
+          },
+          "params": {
+            "properties": {
+              "target": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "target"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "method",
+          "params"
+        ],
+        "type": "object"
+      }
+    ],
+    "properties": {
+      "id": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "title": "Call",
+    "type": "object"
+  },
+  "handshake": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "The first line of a backend.",
+    "properties": {
+      "backend": {
+        "type": "string"
+      },
+      "caps": {
+        "default": [],
+        "description": "Names from the registry of capabilities.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "protocol": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "protocol",
+      "backend"
+    ],
+    "title": "Handshake",
+    "type": "object"
+  }
+}

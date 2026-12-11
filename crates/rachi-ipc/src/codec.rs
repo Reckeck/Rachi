@@ -2,11 +2,16 @@
 //!
 //! The limit is checked while reading, before the line is held in memory: a
 //! peer that never sends a line end cannot make the reader grow.
+//!
+//! The line is the same for every document, so a protocol with messages of
+//! its own, as between the package daemon and its backends, uses it too.
 
 use std::fmt;
 use std::io::{self, BufRead, Read, Write};
 
 use rachi_agent::AgentError;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use crate::types::{Message, errors};
 
@@ -70,9 +75,9 @@ fn invalid(reason: impl fmt::Display) -> AgentError {
         .detail("reason", reason.to_string())
 }
 
-/// The message as its line, the line end included.
-pub fn encode(message: &Message) -> Result<Vec<u8>, AgentError> {
-    let mut line = serde_json::to_vec(message).map_err(invalid)?;
+/// The document as its line, the line end included.
+pub fn encode(document: &impl Serialize) -> Result<Vec<u8>, AgentError> {
+    let mut line = serde_json::to_vec(document).map_err(invalid)?;
     if line.len() > MAX_LINE_BYTES {
         return Err(too_large());
     }
@@ -89,17 +94,30 @@ pub fn decode(line: &[u8]) -> Result<Message, AgentError> {
     serde_json::from_slice(line).map_err(invalid)
 }
 
-/// Writes one message and flushes: the peer waits for whole lines.
-pub fn write_message(stream: &mut impl Write, message: &Message) -> Result<(), CodecError> {
-    stream.write_all(&encode(message)?)?;
+/// Writes one document and flushes: the peer waits for whole lines.
+pub fn write_document(
+    stream: &mut impl Write,
+    document: &impl Serialize,
+) -> Result<(), CodecError> {
+    stream.write_all(&encode(document)?)?;
     stream.flush()?;
     Ok(())
 }
 
-/// Reads the next message; `None` when the peer closed the stream between
+pub fn write_message(stream: &mut impl Write, message: &Message) -> Result<(), CodecError> {
+    write_document(stream, message)
+}
+
+pub fn read_message(stream: &mut impl BufRead) -> Result<Option<Message>, CodecError> {
+    read_document(stream)
+}
+
+/// Reads the next document; `None` when the peer closed the stream between
 /// two lines. Empty lines are skipped. After a protocol error the stream is
 /// in the middle of a line and must be closed.
-pub fn read_message(stream: &mut impl BufRead) -> Result<Option<Message>, CodecError> {
+pub fn read_document<Document: DeserializeOwned>(
+    stream: &mut impl BufRead,
+) -> Result<Option<Document>, CodecError> {
     // One byte over the limit tells a line of exactly the limit (its line
     // end is the extra byte) from a longer one.
     let allowed = u64::try_from(MAX_LINE_BYTES + 1).unwrap_or(u64::MAX);

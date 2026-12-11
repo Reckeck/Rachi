@@ -3,7 +3,9 @@
 //! Declared here, raised by the backends, the engine and the helper; a
 //! binary adds [`ALL`] to its catalogue. Ids are added and never renamed.
 
-use rachi_agent::{DetailField, ErrorSpec, ExitCode};
+use rachi_agent::{AgentError, DetailField, ErrorSpec, ExitCode};
+
+use crate::types::BackendId;
 
 pub const BUSY: ErrorSpec = ErrorSpec {
     id: "pkg.busy",
@@ -82,3 +84,26 @@ pub const ALL: &[ErrorSpec] = &[
     DB_STALE,
     REVIEW_REQUIRED,
 ];
+
+pub fn not_found(backend: &BackendId, package: &str) -> AgentError {
+    AgentError::new(NOT_FOUND, format!("{backend} has no package `{package}`"))
+        .detail("backend", backend.as_str())
+        .detail("package", package)
+}
+
+/// `changed` tells whether the set of installed packages is another one now.
+pub fn failed(backend: &BackendId, reason: &str, changed: bool) -> AgentError {
+    AgentError::new(FAILED, format!("{backend} failed: {reason}"))
+        .detail("backend", backend.as_str())
+        .detail("changed", changed)
+        .detail("reason", reason)
+}
+
+pub fn backend_failed(backend: &BackendId, reason: &str) -> AgentError {
+    AgentError::new(
+        BACKEND_FAILED,
+        format!("the backend {backend} stopped working: {reason}"),
+    )
+    .detail("backend", backend.as_str())
+    .detail("reason", reason)
+}

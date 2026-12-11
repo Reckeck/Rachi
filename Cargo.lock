@@ -922,6 +922,7 @@ dependencies = [
  "rachi-agent",
  "rachi-caps",
  "rachi-host",
+ "rachi-ipc",
  "rachi-paths",
  "schemars",
  "serde",
