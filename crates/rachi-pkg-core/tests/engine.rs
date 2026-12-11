@@ -327,6 +327,22 @@ fn install_takes_the_source_by_priority_and_records_manifest_then_applied() {
 }
 
 #[test]
+fn a_source_chosen_while_another_was_silent_is_said_so() {
+    let mut engine = Engine::new(FakeHost::new(), MANIFEST, APPLIED);
+    let silent = MemBackend::new(id("pacman")).with_caps(CapSet::new());
+    silent.offer("shared", "1.0");
+    let answering = MemBackend::new(id("flatpak"));
+    answering.offer("shared", "1.0");
+    engine.enable_shared(silent).unwrap();
+    engine.enable_shared(answering).unwrap();
+    let request = InstallRequest::of(["shared"]);
+    let change = engine.install(&request, &mut Control::outside()).unwrap();
+    assert_eq!(change.done[0].backend, id("flatpak"));
+    let unavailable: Vec<_> = change.unavailable.iter().map(|one| &one.backend).collect();
+    assert_eq!(unavailable, [&id("pacman")]);
+}
+
+#[test]
 fn install_through_via_asks_no_catalogue() {
     let world = world();
     world

@@ -257,8 +257,13 @@ impl<H: Host> Engine<H> {
     ) -> std::result::Result<Change, EngineError> {
         let _running = self.cell.enter()?;
         let mut session = Session::open(self, control)?;
-        let packages = resolve::install_targets(self, &session.manifest, request)
+        let (packages, silent) = resolve::install_targets(self, &session.manifest, request)
             .map_err(|error| session.fail(error))?;
+        for source in silent {
+            if !session.installed.unavailable.contains(&source) {
+                session.installed.unavailable.push(source);
+            }
+        }
         for (backend, group) in by_backend(packages) {
             let call_packages = group.clone();
             session.step(&backend, Verb::Install, group.clone(), |target, job| {

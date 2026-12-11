@@ -8,6 +8,7 @@ use rachi_host::Host;
 use serde_json::{Map, Value};
 
 use super::change::{InstallRequest, RemoveRequest, UpdateRequest};
+use super::report::Unavailable;
 use super::{Engine, Installed};
 use crate::backend::Result;
 use crate::errors;
@@ -85,31 +86,34 @@ fn settings_for(
 }
 
 /// The package of each name, from the backend of `--via` or the one the
-/// catalogues say (`plan::choose`).
+/// catalogues say (`plan::choose`). With them the sources that could not
+/// answer: a choice made without one of them must not look complete.
 pub(super) fn install_targets<H: Host>(
     engine: &Engine<H>,
     manifest: &Manifest,
     request: &InstallRequest,
-) -> Result<Vec<PkgRef>> {
+) -> Result<(Vec<PkgRef>, Vec<Unavailable>)> {
     let backends = engine.targets(request.via.as_ref())?;
     let mut found = Vec::new();
+    let mut unavailable = Vec::new();
     for name in unique(&request.names) {
         let backend = match &request.via {
             Some(via) => via.clone(),
-            None => choose_source(engine, &backends, name)?,
+            None => choose_source(engine, &backends, name, &mut unavailable)?,
         };
         let mut package = PkgRef::new(backend.clone(), name.as_str());
         package.version.clone_from(&request.version);
         package.settings = settings_for(manifest, &backend, &request.settings)?;
         found.push(package);
     }
-    Ok(found)
+    Ok((found, unavailable))
 }
 
 fn choose_source<H: Host>(
     engine: &Engine<H>,
     backends: &[BackendId],
     name: &str,
+    unavailable: &mut Vec<Unavailable>,
 ) -> Result<BackendId> {
     let mut hits = BTreeMap::new();
     let mut not_asked = Vec::new();
@@ -118,7 +122,13 @@ fn choose_source<H: Host>(
             Ok(found) => {
                 hits.insert(backend, found);
             }
-            Err(error) => not_asked.push(format!("{backend}: {}", error.message())),
+            Err(error) => {
+                not_asked.push(format!("{backend}: {}", error.message()));
+                let silent = Unavailable::new(&backend, &error);
+                if !unavailable.contains(&silent) {
+                    unavailable.push(silent);
+                }
+            }
         }
     }
     match plan::choose(name, &hits) {
