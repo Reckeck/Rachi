@@ -35,18 +35,24 @@ A new hypervisor is a new adapter and one more arm in the factory; scenarios do 
 | `tests/install.rs` `install_luks` | nothing but the boot partition is readable on the disk; a wrong passphrase does not open it, the right one does; the system's own journal records as many refusals as questions came again |
 | `tests/install.rs` `install_resume_after_failure` | the package manager is killed in the middle of a package (after `VMTEST_KILL_AFTER` recorded ones, 30 by default); `--resume` finishes without partitioning or formatting again, and the system boots with every package whole |
 | `tests/core.rs` `doctor_clean` | on a fresh installation `rachi doctor --json` is one document without a critical finding, for root and for a normal user; `rachi state --json` names the root `@`, a disk installation, no failed unit |
-| `tests/core.rs` `doctor_fix_stray_image` | a file `rachios.efi.rollback-<id>` put on the boot partition is found by doctor (`rollback.stray_image`) and removed by `doctor --fix`; the image the machine starts is byte for byte the same |
-| `tests/core.rs` `tx_rollback_root` | a transaction creates, changes and deletes files in the root and writes to `/home` and `/var/log`; `rachi tx rollback` asks for a reboot and refuses changes until then; after the reboot the root is `@` with the old content, the files outside it are kept, the replaced root is a `@backup-*` with the changes, nothing is left half-way, and doctor does not call the snapshot gone back to an orphan; then a committed transaction leaves a pre/post pair, is taken back by its id and is listed as `rolled_back` before and after the second reboot, with both replaced roots kept |
+| `tests/core.rs` `doctor_fix_stray_image` | a file `rachios.efi.rollback-<id>` put on the boot partition (on BIOS: `vmlinuz-linux.rollback-<id>`) is found by doctor (`rollback.stray_image`) and removed by `doctor --fix`; the image the machine starts (on BIOS: the kernel, the initramfs and both menus) is byte for byte the same |
+| `tests/core.rs` `tx_rollback_root` | a transaction creates, changes and deletes files in the root and writes to `/home` and `/var/log`; `rachi tx rollback` asks for a reboot and refuses changes until then; after the reboot the root is `@` with the old content, the files outside it are kept, the replaced root is a `@backup-*` with the changes, nothing is left half-way, and doctor does not call the snapshot gone back to an orphan; then a committed transaction leaves a pre/post pair, is taken back by its id and is listed as `rolled_back` before and after the second reboot, with both replaced roots kept. On BIOS the transaction also marks the initramfs (a file under `/etc/modprobe.d` and `mkinitcpio -P`): after the rollback, before and after the restart, the initramfs on `/boot` is without the mark, no side or temporary file is left, the menu and its spare copy are the same text and name the usual kernel and initramfs without a checksum, `/proc/cmdline` is the menu's line, and the kernel on the partition is the one whose modules the root holds |
+| `tests/core.rs` `tx_rollback_other_kernel` | only with `VMTEST_OTHER_KERNEL=<package>`, a package `linux` of another version than the image's: a transaction installs it; before a restart the rollback is refused (`kernel_updated`); after the restart with that kernel the transaction is taken back by its id, the machine starts the snapshot's kernel with its own modules, the partition holds its pair, and the modules directory that bridged one start is gone once the next transaction is closed |
+| `tests/core.rs` `bios_loader_refuses_a_damaged_side_file` | BIOS only: the rollback is stopped after the menu was renamed, one byte of the side initramfs is changed and the power cut; the boot loader stops with its checksum message and no kernel starts (the picture goes to `VMTEST_SCREENSHOT_DIR`) |
 | `tests/core.rs` `fs_contract_btrfs` | the contract tests of the snapshot trait (`rachi-snap`, `contract_btrfs`) pass as root on the guest's own snapper and btrfs, and leave no snapshot behind |
-| `tests/core.rs` `tx_rollback_power_cut` | the power is cut while a rollback stands after one of four steps (the copy, the built image, the exchange of the roots, the renamed image; `VMTEST_CUT_POINTS` picks some): the system starts from `@`, `rachi doctor --fix` leaves wholly the old root (the transaction open, taken back again) or wholly the new one, and no second root, image or mount |
+| `tests/core.rs` `tx_rollback_power_cut` | the power is cut while a rollback stands after one of four steps (the copy, the built image, the exchange of the roots, the renamed image; `VMTEST_CUT_POINTS` picks some): the system starts from `@`, `rachi doctor --fix` leaves wholly the old root (the transaction open, taken back again) or wholly the new one, and no second root, image or mount. On BIOS the points are `CopyMade`, `ImageBuilt` (the side initramfs), `SideWritten` (side kernel, initramfs and menu), `Exchanged`, `MenuRenamed`, `Finished` (usual names, side files gone, the replaced root not renamed yet) and, with `VMTEST_OTHER_KERNEL`, `KernelCopied` (the new kernel under its usual name, the old initramfs still under its own); at each the boot partition must show exactly the files of that point before the cut |
 | `tests/core.rs` `tx_rollback_secure_boot` | installed in Setup Mode as `install_secure_boot`: after a rollback the machine starts with Secure Boot on and the old content, its image signed and with the signed measurements; a rollback to a snapshot without the machine's signing keys is refused and changes nothing |
 
 The firmware is an axis, not a second set of scenarios: `VMTEST_FIRMWARE` (`uefi` by default,
 `bios`, `uefi-secure-boot`) names what the machines of a run get (`tests/common`, `firmware`),
 and a scenario that is about one firmware names it itself (`on_firmware`). `vmtest-live.sh`
 starts the live image once per firmware of `VMTEST_FIRMWARES` (`uefi bios` by default; the
-BIOS picture is `live_boots_rachios_bios.png`) and runs the installations on UEFI, but the
-two BIOS ones, which ask for SeaBIOS themselves (`live_machine_on`).
+BIOS picture is `live_boots_rachios_bios.png`; empty for none) and runs the installations on
+UEFI, but the two BIOS ones, which ask for SeaBIOS themselves (`live_machine_on`);
+`VMTEST_INSTALL_FIRMWARE=bios` puts the others on SeaBIOS, which is how
+`install_hibernate_resume` is run there. `vmtest-core.sh` runs on the firmware `VMTEST_FIRMWARE`
+names: `tx_rollback_secure_boot` is left out on BIOS and
+`bios_loader_refuses_a_damaged_side_file` on UEFI.
 
 All are ignored by default: they need QEMU, firmware images and a guest. `scripts/vmtest.sh`
 runs the self-check, `scripts/vmtest-live.sh <image.iso>` the live image and the
@@ -60,8 +66,8 @@ The scenarios of `tests/core.rs` do not install each for itself. The first one t
 machine installs it, plants the agent and saves the state as `installed`; the others go back
 to that state (`tests/common`, `installed_machine`). `vmtest-core.sh` keeps the machines for
 one run; with `VMTEST_INSTALLED=<directory>` they stay there, and a later run with the same
-image starts from the saved state at once. There are two machines: `core`, and
-`core-secureboot` with the keys enrolled in its firmware. `rachi` is no package yet, so
+image starts from the saved state at once. There are three machines: `core`, `core-bios` for
+a run on BIOS, and `core-secureboot` with the keys enrolled in its firmware. `rachi` is no package yet, so
 `vmtest-core.sh` builds it (release) and a scenario puts it into the started system, as it
 puts the contract test binary of `rachi-snap` there; `rachi` runs as the guest agent does, a
 service of root without `HOME`.
@@ -77,6 +83,10 @@ has no switch for it.
 | the image of the copy is built | the same for `chroot`, which runs `mkinitcpio` |
 | the roots have changed names | a watcher made of bash built-ins reads `/proc/self/mountinfo` until the running root is called `/@.next`, then sends `SIGSTOP` |
 | the new image has the first one's name | the watcher sees the second image on the boot partition and then sees it gone |
+| BIOS: the side files are written | the watcher sees the side menu, the last of the three to be written |
+| BIOS: the menu is renamed | the watcher sees the side menu and then sees it gone |
+| BIOS: the kernel is copied | the watcher sees the temporary file of the write of the usual kernel and then sees it gone |
+| BIOS: the usual names hold the pair | the watcher sees the side kernel, the last file to be removed, and then sees it gone |
 
 A stand-in stops `rachi` exactly: it waits for a command that does not end, and the stand-in
 syncs first, so the disk holds the state the point names. A watcher is as fast as a loop of

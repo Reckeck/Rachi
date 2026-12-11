@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use common::{
     INSTALL_LIMIT, INSTALLED_ROOT, QUESTIONS, Scenario, USER, agent_of, ask, console_tail,
-    firmware_flag, in_installed_root, install_command, live_machine, live_machine_of,
+    firmware, firmware_flag, in_installed_root, install_command, live_machine, live_machine_of,
     live_machine_on, on_firmware, plant_agent, power_off, reboot_to_prompt, required_path, shell,
     start_to_prompt, unlock,
 };
@@ -498,6 +498,7 @@ fn install_resume_bios_initramfs() {
 #[test]
 #[ignore = "needs a test image, QEMU and OVMF: the iso workflow runs it"]
 fn install_hibernate_resume() {
+    let began = Instant::now();
     let (mut scenario, mut live) = live_machine_of("hibernate", |spec| spec.accelerated_3d = false);
     let memory_kib: u64 = ask(&mut live, "awk '/^MemTotal:/ { print $2 }' /proc/meminfo")
         .parse()
@@ -514,6 +515,14 @@ fn install_hibernate_resume() {
     reboot_to_prompt(&mut scenario, live);
     unlock(scenario.vm.as_mut(), QUESTIONS);
     let mut agent = agent_of(scenario.vm.as_mut(), "the installed system");
+    // The firmware of the run is the one that started this system.
+    let (through_uefi, _) = shell(
+        &mut agent,
+        "test -e /sys/firmware/efi",
+        Duration::from_secs(10),
+    );
+    assert_eq!(through_uefi == Some(0), firmware().is_uefi());
+    println!("started through {:?}", firmware());
 
     // The swap file holds the memory the installer saw, in whole mebibytes,
     // and is in use.
@@ -539,6 +548,7 @@ fn install_hibernate_resume() {
         &mut agent,
         "btrfs inspect-internal map-swapfile -r /swap/swapfile",
     );
+    println!("resume_offset is {offset}");
     assert_eq!(ask(&mut agent, "cat /sys/power/resume_offset"), offset);
     let command_line = ask(&mut agent, "cat /proc/cmdline");
     let holder = ask(&mut agent, "findmnt -no UUID /");
@@ -602,6 +612,10 @@ fn install_hibernate_resume() {
     let failed = ask(&mut agent, "systemctl --failed --no-legend");
     assert!(failed.is_empty(), "failed units:\n{failed}");
     power_off(&mut scenario, agent);
+    println!(
+        "timing: install_hibernate_resume took {} s",
+        began.elapsed().as_secs()
+    );
 }
 
 /// No TPM here either: binding the disk key to it is for the first start

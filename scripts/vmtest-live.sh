@@ -13,7 +13,10 @@
 #   VMTEST_KILL_AFTER=N  install_resume_after_failure kills the package manager
 #                       once N packages are recorded (30 by default)
 #   VMTEST_FIRMWARES="uefi bios"  the firmwares the live image is started on
-#                       (both by default)
+#                       (both by default; empty for none)
+#   VMTEST_INSTALL_FIRMWARE=bios  the firmware of the installations that are
+#                       not about one firmware (UEFI by default):
+#                       install_hibernate_resume runs on either
 set -euo pipefail
 
 iso="$(realpath "${1:?usage: vmtest-live.sh <image.iso> [<screenshot-dir>]}")"
@@ -31,13 +34,13 @@ if [ -n "${VMTEST_INSTALLER-}" ]; then
     cargo build -q --release -p rachi-install
     export VMTEST_INSTALLER="${CARGO_TARGET_DIR:-target}/release/rachi-install"
 fi
-for firmware in ${VMTEST_FIRMWARES:-uefi bios}; do
+for firmware in ${VMTEST_FIRMWARES-uefi bios}; do
     echo "== the live image on $firmware"
     VMTEST_FIRMWARE="$firmware" cargo test -p rachi-vmtest --test live -- --ignored --nocapture "${@:3}"
 done
 # `rachi` is no package yet: the BIOS scenarios put this one into the system.
 cargo build -q --release -p rachi
 export VMTEST_RACHI="${CARGO_TARGET_DIR:-target}/release/rachi"
-export VMTEST_FIRMWARE=uefi
+export VMTEST_FIRMWARE="${VMTEST_INSTALL_FIRMWARE:-uefi}"
 # Each installation has a machine of its own with 4 GiB: one at a time.
 cargo test -p rachi-vmtest --test install -- --ignored --nocapture --test-threads=1 "${@:3}"

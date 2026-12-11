@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 use rachi_vmtest::disk_prompt::{self, PROMPT};
 use rachi_vmtest::{Agent, ExecRequest, FirmwareKind, Hypervisor, Machine, MachineSpec, machine};
 
+/// What the installed system asks for the passphrase with.
+pub const PROMPT_TEXT: &str = PROMPT;
 /// The disk passphrase of the test answers; public on purpose.
 pub const PASSPHRASE: &str = "rachi-test";
 /// The installed system asks three times and then gives the start up.

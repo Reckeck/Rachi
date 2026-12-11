@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
 # Installs a system from a test image in a VM, puts `rachi` built from the
 # working copy into it and runs the scenarios of crates/rachi-vmtest/tests/core.rs.
-# Runs where QEMU and OVMF are available: inside the development container.
+# Runs where QEMU, OVMF and SeaBIOS are available: inside the development container.
 #
 #   vmtest-core.sh <image.iso> [<test filter>...]
 #
 #   VMTEST_INSTALLED=<dir>  keep the installed machines there: the next run
 #                           goes back to their saved state instead of
 #                           installing again. Without it they live for one run
+#   VMTEST_FIRMWARE=bios    run on a machine that starts through SeaBIOS
+#                           instead of UEFI; it has an installation of its
+#                           own. tx_rollback_secure_boot is left out there,
+#                           bios_loader_refuses_a_damaged_side_file on UEFI
+#   VMTEST_OTHER_KERNEL=<package>  a package `linux` of another version than
+#                           the image's, for tx_rollback_other_kernel and the
+#                           cut point KernelCopied; both are left out without
+#   VMTEST_CUT_POINTS=A,B   tx_rollback_power_cut cuts only at these points
 #   VMTEST_INSTALLER=1      install with rachi-install built from the working
 #                           copy instead of the one in the image
 set -euo pipefail
