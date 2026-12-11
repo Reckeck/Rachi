@@ -2,16 +2,17 @@
 //! `podman volume rm`, and a `Volume=` of the file is named in the answer.
 //!
 //! Per service: `stop`, see that it is not active, remove the file,
-//! `daemon-reload`, see that systemd has forgotten the unit, then `rmi` of
-//! the image unless another file uses it. A step that fails ends the call
-//! and says what is already gone.
+//! `daemon-reload`, see that systemd has forgotten the unit. The image is
+//! removed (`rmi`) only when this backend pulled it, so it can be pulled
+//! again, and no other file uses it; any other image stays and the answer
+//! names it. A step that fails ends the call and says what is already gone.
 
 use rachi_host::Host;
 use rachi_pkg_core::backend::{Job, Result};
 use rachi_pkg_core::errors;
 use rachi_pkg_core::types::{Phase, PkgRef, Progress};
 
-use crate::backend::{KeptVolume, OciBackend};
+use crate::backend::{OciBackend, Removal};
 use crate::driver::Outcome;
 use crate::failure::Problem;
 use crate::quadlet::Quadlet;
@@ -20,11 +21,7 @@ use crate::validate::check_name;
 
 impl<H: Host> OciBackend<H> {
     /// What `remove` does, with the volumes it left in its answer.
-    pub fn remove_reporting(
-        &mut self,
-        packages: &[PkgRef],
-        job: &mut Job<'_>,
-    ) -> Result<Vec<KeptVolume>> {
+    pub fn remove_reporting(&mut self, packages: &[PkgRef], job: &mut Job<'_>) -> Result<Removal> {
         let mut found = Vec::new();
         for package in packages {
             let name = check_name(&package.name)?;
@@ -35,9 +32,9 @@ impl<H: Host> OciBackend<H> {
                 Err(problem) => return Err(self.untouched(problem)),
             }
         }
-        let mut kept = Vec::new();
+        let mut left = Removal::default();
         if job.dry_run() {
-            return Ok(kept);
+            return Ok(left);
         }
         let mut changed = false;
         for (name, file) in &found {
@@ -45,14 +42,22 @@ impl<H: Host> OciBackend<H> {
                 return Err(errors::failed(&self.id, "cancelled", changed));
             }
             job.report(Progress::of(Phase::Remove).package(name));
-            self.take_away(name, file, &mut changed)
+            let image_stays = self
+                .take_away(name, file, &mut changed)
                 .map_err(|problem| self.refusal(problem, name, changed))?;
-            kept.extend(Self::kept_volumes(name, file));
+            left.volumes.extend(Self::kept_volumes(name, file));
+            left.images.extend(image_stays);
         }
-        Ok(kept)
+        Ok(left)
     }
 
-    fn take_away(&mut self, name: &str, file: &Quadlet, changed: &mut bool) -> Outcome<()> {
+    /// The image that stays, if one does.
+    fn take_away(
+        &mut self,
+        name: &str,
+        file: &Quadlet,
+        changed: &mut bool,
+    ) -> Outcome<Option<String>> {
         let unit = Self::unit(name);
         let _ = self.driver.stop(&unit);
         if self.driver.is_active(&unit)? {
@@ -70,13 +75,17 @@ impl<H: Host> OciBackend<H> {
             )));
         }
         let Some(image) = file.image.as_deref() else {
-            return Ok(());
+            return Ok(None);
         };
-        if self.store.shared(self.driver.host(), image, name)?
-            || !self.driver.image_present(image)?
+        if !self.driver.image_present(image)?
+            || self.store.shared(self.driver.host(), image, name)?
         {
-            return Ok(());
+            return Ok(None);
         }
-        self.driver.remove_image(image)
+        if !file.pulled {
+            return Ok(Some(image.to_owned()));
+        }
+        self.driver.remove_image(image)?;
+        Ok(None)
     }
 }

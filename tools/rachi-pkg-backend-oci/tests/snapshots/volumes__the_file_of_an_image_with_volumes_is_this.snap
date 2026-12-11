@@ -1,0 +1,17 @@
+---
+source: tools/rachi-pkg-backend-oci/tests/volumes.rs
+expression: "text_of(&host, \"db\")"
+---
+# Written by rachi-pkg-backend-oci. Do not edit: a change is overwritten.
+# The image was pulled by this backend.
+[Unit]
+Description=Container db
+
+[Container]
+Image=docker.io/library/postgres:17
+Pull=never
+Volume=2-db-_2fdocker_2dentrypoint_2dinitdb_2ed:/docker-entrypoint-initdb.d
+Volume=2-db-_2fpgdata:/pgdata
+
+[Install]
+WantedBy=default.target

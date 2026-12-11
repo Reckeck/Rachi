@@ -129,6 +129,25 @@ impl<H: Host> Driver<H> {
         images::id_of(&output.stdout_text(), image).map_err(Problem::other)
     }
 
+    /// The JSON of what the image declares as volumes: `null` or `{}` for
+    /// none. `.Config.Volumes` is the field of the OCI image configuration;
+    /// not run on a real podman.
+    pub fn image_volumes(&mut self, image: &str) -> Outcome<String> {
+        let line = podman(&[
+            "image",
+            "inspect",
+            "--format",
+            "{{json .Config.Volumes}}",
+            image,
+        ]);
+        let output = self.read(&line)?;
+        if output.success() {
+            Ok(output.stdout_text())
+        } else {
+            Err(Problem::of_command(&describe(&line), &output))
+        }
+    }
+
     /// `podman rmi`: an absent image is exit 1 (recorded), so callers ask
     /// [`Driver::image_present`] first.
     pub fn remove_image(&mut self, image: &str) -> Outcome<()> {

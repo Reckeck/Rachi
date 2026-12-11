@@ -27,6 +27,17 @@ pub struct KeptVolume {
     pub volume: String,
 }
 
+/// What a removal leaves for the person.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Removal {
+    /// The volumes named in the files; none is deleted.
+    pub volumes: Vec<KeptVolume>,
+    /// Images that stay because this backend did not pull them (they may
+    /// come from `podman load` and cannot be fetched again) or another file
+    /// uses them. `podman rmi IMAGE` removes one.
+    pub images: Vec<String>,
+}
+
 pub struct OciBackend<H: Host> {
     pub(crate) id: BackendId,
     pub(crate) driver: Driver<H>,

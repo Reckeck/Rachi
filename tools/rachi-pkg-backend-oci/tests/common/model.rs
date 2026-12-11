@@ -18,6 +18,8 @@ struct State {
     loaded: BTreeSet<String>,
     active: BTreeSet<String>,
     replies: Vec<(String, Output)>,
+    /// The paths an image declares as volumes.
+    declared: BTreeMap<String, Vec<String>>,
 }
 
 /// `podman` and `systemctl --user` as the backend sees them. A clone is the
@@ -47,6 +49,11 @@ impl Model {
             .borrow_mut()
             .images
             .insert(full_name(image), id.to_owned());
+    }
+
+    pub fn declare_volumes(&self, image: &str, paths: &[&str]) {
+        let paths = paths.iter().map(|path| (*path).to_owned()).collect();
+        self.0.borrow_mut().declared.insert(full_name(image), paths);
     }
 
     /// The answer to every command whose line starts with `prefix`, before
@@ -119,6 +126,20 @@ impl State {
                     .map_or_else(|failure| failure, |_| Output::ok("{}"))
             }
             ["image", "ls", "--format", "json"] => Output::ok(self.listing()),
+            [
+                "image",
+                "inspect",
+                "--format",
+                "{{json .Config.Volumes}}",
+                image,
+            ] => match self.declared.get(&full_name(image)) {
+                None => Output::ok("null\n"),
+                Some(paths) => {
+                    let keys: Vec<String> =
+                        paths.iter().map(|path| format!("{path:?}:{{}}")).collect();
+                    Output::ok(format!("{{{}}}\n", keys.join(",")))
+                }
+            },
             ["rmi", image] => match self.images.remove(&full_name(image)) {
                 Some(_) => Output::ok("Untagged\n"),
                 None => Output::failed(1, format!("Error: {image}: image not known\n")),

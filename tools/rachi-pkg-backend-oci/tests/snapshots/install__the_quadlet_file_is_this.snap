@@ -3,6 +3,7 @@ source: tools/rachi-pkg-backend-oci/tests/install.rs
 expression: text
 ---
 # Written by rachi-pkg-backend-oci. Do not edit: a change is overwritten.
+# The image was pulled by this backend.
 [Unit]
 Description=Container postgres
 

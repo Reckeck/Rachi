@@ -60,14 +60,18 @@ fn a_file_a_person_wrote_is_never_removed() {
 fn the_volumes_of_the_file_are_named_and_never_removed() {
     let (host, _model) = modelled();
     let text = format!(
-        "{}\n[Container]\nImage={POSTGRES}\nVolume=pgdata:/var/lib/postgresql/data:Z\nVolume=/srv/backup:/backup\n",
+        "{}\n[Container]\nImage={POSTGRES}\nVolume=pgdata:/pgdata:Z\nVolume=/srv/backup:/backup\n",
         rachi_pkg_backend_oci::MARK
     );
     let host = host.with_file(file_of("postgres"), text);
     let kept = backend(&host)
         .remove_reporting(&[named("postgres")], &mut job())
         .unwrap();
-    let kept: Vec<_> = kept.iter().map(|entry| entry.volume.as_str()).collect();
+    let kept: Vec<_> = kept
+        .volumes
+        .iter()
+        .map(|entry| entry.volume.as_str())
+        .collect();
     assert_eq!(kept, ["pgdata", "/srv/backup"]);
     assert!(
         !transcript(&host).contains("volume"),
@@ -141,4 +145,42 @@ fn a_dry_run_removes_nothing() {
     oci.remove(&[named("postgres")], &mut Job::new(TxCtx::dry_run()))
         .unwrap();
     assert_eq!(host.transcript().len(), mark);
+}
+
+#[test]
+fn an_image_this_backend_did_not_pull_stays_and_the_answer_names_it() {
+    let (host, model) = modelled();
+    model.store(POSTGRES, "id-1");
+    let mut oci = backend(&host);
+    oci.install(&[service("postgres", POSTGRES)], &mut job())
+        .unwrap();
+    let left = oci
+        .remove_reporting(&[named("postgres")], &mut job())
+        .unwrap();
+    assert_eq!(left.images, [POSTGRES]);
+    assert!(model.has_image(POSTGRES));
+    assert!(!transcript(&host).contains("rmi"), "{}", transcript(&host));
+}
+
+#[test]
+fn the_named_volumes_of_an_image_survive_a_removal() {
+    let (host, model) = modelled();
+    model.offer(POSTGRES, "id-1");
+    model.declare_volumes(POSTGRES, &["/pgdata"]);
+    let mut oci = backend(&host);
+    oci.install(&[service("postgres", POSTGRES)], &mut job())
+        .unwrap();
+    let left = oci
+        .remove_reporting(&[named("postgres")], &mut job())
+        .unwrap();
+    assert_eq!(left.volumes.len(), 1);
+    assert_eq!(
+        left.volumes[0].volume,
+        rachi_pkg_backend_oci::volume_name("postgres", "/pgdata")
+    );
+    assert!(
+        !transcript(&host).contains("volume"),
+        "{}",
+        transcript(&host)
+    );
 }

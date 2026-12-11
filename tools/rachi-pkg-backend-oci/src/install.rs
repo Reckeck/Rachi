@@ -25,6 +25,7 @@ use crate::failure::Problem;
 use crate::quadlet;
 use crate::store::Slot;
 use crate::validate::{Spec, spec_of};
+use crate::volumes::{self, Volume};
 
 /// A file of this call: what stood there before, so it can be put back.
 struct Written {
@@ -35,6 +36,8 @@ struct Written {
 struct Wanted {
     spec: Spec,
     previous: Option<Vec<u8>>,
+    volumes: Vec<Volume>,
+    pulled: bool,
 }
 
 impl<H: Host> OciBackend<H> {
@@ -67,10 +70,14 @@ impl<H: Host> OciBackend<H> {
                 Ok(Slot::Ours(file)) => wanted.push(Wanted {
                     spec,
                     previous: Some(file.raw),
+                    volumes: Vec::new(),
+                    pulled: false,
                 }),
                 Ok(Slot::Free) => wanted.push(Wanted {
                     spec,
                     previous: None,
+                    volumes: Vec::new(),
+                    pulled: false,
                 }),
                 Err(problem) => return Err(self.untouched(problem)),
             }
@@ -79,16 +86,17 @@ impl<H: Host> OciBackend<H> {
     }
 
     pub(crate) fn install_all(&mut self, packages: &[PkgRef], job: &mut Job<'_>) -> Result<()> {
-        let wanted = self.wanted(Self::specs(packages)?)?;
+        let mut wanted = self.wanted(Self::specs(packages)?)?;
         if job.is_cancelled() {
             return Err(self.untouched(Problem::cancelled()));
         }
         if job.dry_run() {
             return self.check_images_exist(&wanted);
         }
-        for item in &wanted {
+        let mut pulled_here = Vec::new();
+        for item in &mut wanted {
             job.report(Progress::of(Phase::Resolve).package(&item.spec.name));
-            self.make_present(&item.spec, job)
+            self.prepare(item, job, &mut pulled_here)
                 .map_err(|problem| self.refusal(problem, &item.spec.name, false))?;
         }
         let mut written = Vec::new();
@@ -113,16 +121,36 @@ impl<H: Host> OciBackend<H> {
         Ok(())
     }
 
+    /// Makes the image present and reads the volumes it declares; nothing
+    /// is written yet, so an image that cannot be written safely refuses
+    /// the call here.
+    /// `pulled_here` holds the images this call pulled: a second package of
+    /// the call with the same image shares the fact.
+    fn prepare(
+        &mut self,
+        item: &mut Wanted,
+        job: &mut Job<'_>,
+        pulled_here: &mut Vec<String>,
+    ) -> Outcome<()> {
+        if self.make_present(&item.spec, job)? {
+            pulled_here.push(item.spec.image.clone());
+        }
+        item.pulled = pulled_here.contains(&item.spec.image);
+        let json = self.driver.image_volumes(&item.spec.image)?;
+        item.volumes = volumes::declared(&item.spec.name, &json).map_err(Problem::other)?;
+        Ok(())
+    }
+
     /// Pulls what is not stored, and looks again: a pull that exits with 0
-    /// and leaves no image is no success.
-    pub(crate) fn make_present(&mut self, spec: &Spec, job: &mut Job<'_>) -> Outcome<()> {
+    /// and leaves no image is no success. Tells whether it pulled.
+    fn make_present(&mut self, spec: &Spec, job: &mut Job<'_>) -> Outcome<bool> {
         if self.driver.image_present(&spec.image)? {
-            return Ok(());
+            return Ok(false);
         }
         job.report(Progress::of(Phase::Download).package(&spec.name));
         self.driver.pull(&spec.image, &|| job.is_cancelled())?;
         if self.driver.image_present(&spec.image)? {
-            return Ok(());
+            return Ok(true);
         }
         Err(Problem::other(format!(
             "podman pulled `{}` and the image is still not in the storage",
@@ -149,7 +177,7 @@ impl<H: Host> OciBackend<H> {
         self.store.write(
             self.driver.host(),
             name,
-            quadlet::render(&item.spec).as_bytes(),
+            quadlet::render(&item.spec, &item.volumes, item.pulled).as_bytes(),
         )?;
         self.driver.reload()?;
         let state = self.driver.load_state(&unit)?;
