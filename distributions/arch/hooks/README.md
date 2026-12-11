@@ -29,7 +29,9 @@ flags live on a file system that is emptied at every start, so a restart lifts t
   own rule, and a deliberate act of root.
 - A boot image rebuilt without the package manager (`mkinitcpio -P`, dkms by hand).
 - `pacman -Sy` without packages: no package is touched, so no hook of this trigger runs.
-- Whether hooks run under `--dbonly` has not been checked.
+- `pacman -S --dbonly` (and `-R --dbonly`): it runs no hook at all, so the guard does not stop it. It touches only
+  the database of installed packages, never files, but a script that uses it while a restart is awaited is not refused
+  (observed on pacman 7.1 in the container test).
 
 ## Check
 
@@ -45,6 +47,8 @@ sh pacman-guard "$dir"; echo $?                           # 1
 rm -r "$dir"
 ```
 
-That the package manager really cancels its transaction on exit 1 has **not** been run here;
-it belongs to the container test of the package helper and to the VM scenario
-`pkg_reboot_guard`.
+That the package manager really cancels its transaction on exit 1 **has** been run: `tools/rachi-pkgd/tests/guard_hook.rs`
+(started by `scripts/test-pacman.sh`) copies both files to the places of the table in a throw-away container with a real
+pacman 7.1. With `/run/rachi/reboot-pending` or `/run/rachi/snapboot` present, `pacman -S` and `pacman -R` exit 1 with the
+reason in the output ("failed to commit transaction (failed to run transaction hooks)") and the package stays as it was;
+without the flags the installation passes. The VM scenario `pkg_reboot_guard` is not written yet.

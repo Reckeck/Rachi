@@ -4,8 +4,7 @@
 
 use std::cell::Cell;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 
 use rachi_agent::AgentError;
 use rachi_host::RealHost;
@@ -16,68 +15,10 @@ use rachi_pkgd::helper::core::Core;
 use rachi_snap::MemSnapshotFs;
 use rachi_tx::{Condition, Transactions, TxRecordState, Who};
 
-const REPOSITORY: &str = "/srv/rachi-test";
-const DATABASE: &str = "rachi-test.db.tar.gz";
+use container::{Recipe, installed, offer, require_container, shell, use_test_repository};
 
-fn shell(script: &str) -> String {
-    let output = Command::new("bash")
-        .args(["-euo", "pipefail", "-c", script])
-        .env("LC_ALL", "C")
-        .output()
-        .expect("bash runs");
-    assert!(
-        output.status.success(),
-        "{script}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
-/// A package made by hand: its description, the files it owns, its archive.
-struct Recipe {
-    name: &'static str,
-    version: &'static str,
-    needs: &'static str,
-    /// Lines of shell that fill the directory of the package.
-    files: &'static str,
-}
-
-impl Recipe {
-    fn offer(&self) {
-        let Self {
-            name,
-            version,
-            needs,
-            files,
-        } = self;
-        shell(&format!(
-            r#"stage=$(mktemp -d); cd "$stage"; mkdir -p usr/share/{name}
-            {files}
-            {{
-              echo "pkgname = {name}"; echo "pkgbase = {name}"; echo "xdata = pkgtype=pkg"
-              echo "pkgver = {version}"; echo "pkgdesc = a package of a test"
-              echo "url = https://example.invalid"; echo "builddate = 1700000000"
-              echo "packager = Test <test@example.invalid>"; echo "size = 1000"; echo "arch = any"
-              for need in {needs}; do echo "depend = $need"; done
-            }} > .PKGINFO
-            bsdtar -czf .MTREE --format=mtree \
-              --options='!all,use-set,type,uid,gid,mode,time,size,sha256,link' .PKGINFO usr
-            mkdir -p {REPOSITORY}
-            bsdtar --uid 0 --gid 0 -cf - .MTREE .PKGINFO usr | zstd -q -f -o {REPOSITORY}/{name}-{version}-any.pkg.tar.zst
-            cd {REPOSITORY}; repo-add -q {DATABASE} {name}-{version}-any.pkg.tar.zst; rm -rf "$stage""#
-        ));
-    }
-}
-
-fn offer(name: &'static str, version: &'static str, needs: &'static str) {
-    Recipe {
-        name,
-        version,
-        needs,
-        files: "echo content > usr/share/$(ls usr/share)/file",
-    }
-    .offer();
-}
+#[path = "common/container.rs"]
+mod container;
 
 struct World {
     fs: MemSnapshotFs,
@@ -87,10 +28,7 @@ struct World {
 
 impl World {
     fn new() -> Self {
-        assert!(
-            Path::new("/run/.containerenv").exists() && rachi_is_root(),
-            "this test changes the packages of the machine: run scripts/test-pacman.sh"
-        );
+        require_container();
         Self {
             fs: MemSnapshotFs::new(),
             paths: SystemPaths::new("/"),
@@ -128,19 +66,6 @@ impl World {
     }
 }
 
-fn rachi_is_root() -> bool {
-    shell("id -u").trim() == "0"
-}
-
-fn installed(name: &str) -> Option<String> {
-    let listed = shell("pacman -Q");
-    listed
-        .lines()
-        .filter_map(|line| line.split_once(' '))
-        .find(|(known, _)| *known == name)
-        .map(|(_, version)| version.to_owned())
-}
-
 fn install(names: &[&str]) -> SystemOp {
     SystemOp::Install {
         names: names.iter().map(|name| (*name).to_owned()).collect(),
@@ -157,14 +82,7 @@ fn remove(names: &[&str]) -> SystemOp {
 #[ignore = "changes the packages of the machine: scripts/test-pacman.sh"]
 fn the_core_over_a_real_pacman() {
     let world = World::new();
-    fs::write(
-        "/etc/pacman.conf",
-        format!(
-            "[options]\nArchitecture = auto\nCheckSpace\nSigLevel = Never\nLocalFileSigLevel = Never\n\
-             [rachi-test]\nServer = file://{REPOSITORY}\n"
-        ),
-    )
-    .unwrap();
+    use_test_repository();
     offer("rt-lib", "1.0-1", "");
     offer("rt-tool", "1.0-1", "rt-lib");
     offer("rt-last", "1.0-1", "");

@@ -61,9 +61,13 @@ left to `update`. `remove` hands over only what is installed. `rachi-paths` has 
 the daemon uses `UserPaths::pkg_database_dir()`.
 
 Its tests (`tests/pacman_backend.rs`) read recordings and the package manager in memory, with a port that changes the
-same model, and run the contract cases of `rachi-pkg-core` over it. Never run for real: `unshare -r pacman -Sy` on a
-real machine (also with `DownloadUser` set), a mirror that does not answer, the link to the real `local` database
-made by `ln`, a search text with a real regular-expression engine.
+same model, and run the contract cases of `rachi-pkg-core` over it. `scripts/test-pacman.sh` runs the same cases
+(`tests/contract_pacman.rs`) over the real `pacman` 7.1 in a container that is thrown away: the backend with a port that
+runs `pacman::plan` and the helper's `Core` in process, a local `file://` repository, every case from a clean state (the
+packages of the tests removed, the repository and the synced database rebuilt), including `unshare -r pacman -Sy` with
+the link to the real `local` database. Never run for real: `unshare -r pacman -Sy` on a real machine as a user (also with
+`DownloadUser` set), a mirror that does not answer, a search text with a regular-expression engine of a real
+repository with many packages.
 
 ### `helper::core`
 
@@ -87,12 +91,15 @@ not have yet. The lock of the system is not held while the tool runs: the open t
 out, but root can still commit or roll it back by hand in that time.
 
 Its tests (`tests/helper_core.rs`) run over a package manager in memory (`tests/common/model.rs`).
-`scripts/test-pacman.sh` runs `tests/real_pacman.rs` as root in a container that is thrown away, over the real
+`scripts/test-pacman.sh` runs `tests/real_pacman.rs` (and the two tests below) as root, each binary in a container that is thrown away, over the real
 `pacman` 7.1 with a repository of its own and snapshots in memory: an installation with its dependency, the same
 again, a dependency marked as asked for, an unknown name, a package others need, a file conflict, an installation
 interrupted after its first package and rolled back, a locked database, an update, a removal. Never run for real:
 signed repositories, a mirror that does not answer, a full disk through this code, the rollback of a real root after
 a failure.
+
+`tests/guard_hook.rs` (same script) tries the guard hook of `distributions/arch/hooks` under a real pacman: refusal with
+either flag, a pass without them, and what `--dbonly` does (no hook runs).
 
 ### `helper::service`
 

@@ -92,3 +92,22 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Run the scenario in the development container
         run: DEV_SHELL_TTY= scripts/dev-shell.sh scripts/vmtest.sh
+
+  pacman:
+    name: package helper over a real pacman
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      # Plain git instead of actions/checkout, as in vmtest.
+      - name: Checkout
+        run: |
+          git init --quiet --object-format=sha256 .
+          git config --global --add safe.directory "$PWD"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --quiet origin "$GITHUB_REF" '+refs/heads/*:refs/remotes/origin/*'
+          git checkout --quiet --detach FETCH_HEAD
+      # The test binaries are built on the runner (its Rust and podman) and run
+      # as root in throw-away containers of the development image, which the
+      # script builds; the host's packages are never touched.
+      - name: Run the tests over a real pacman
+        run: scripts/test-pacman.sh
