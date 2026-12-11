@@ -119,20 +119,11 @@ fn finding(id: FindingId, evidence: impl Into<String>) -> Finding {
     }
 }
 
-/// An id becomes a part of file names and of command lines.
-fn is_id(text: &str) -> bool {
-    let mut symbols = text.chars();
-    symbols
-        .next()
-        .is_some_and(|first| first.is_ascii_lowercase())
-        && symbols.all(|symbol| {
-            symbol.is_ascii_lowercase() || symbol.is_ascii_digit() || symbol == '_' || symbol == '-'
-        })
-}
-
-fn is_address(text: &str) -> bool {
+/// `<kind>.<id>` with a known kind and an id by the one rule of
+/// `rachi_caps::is_module_id`.
+pub fn is_address(text: &str) -> bool {
     text.split_once('.')
-        .is_some_and(|(kind, id)| Kind::of(kind).is_some() && is_id(id))
+        .is_some_and(|(kind, id)| Kind::of(kind).is_some() && rachi_caps::is_module_id(id))
 }
 
 impl Manifest {
@@ -156,7 +147,7 @@ impl Manifest {
     /// when the module may be enabled as far as the manifest tells.
     pub fn check(&self) -> Vec<Finding> {
         let mut findings = Vec::new();
-        if !is_id(&self.id) {
+        if !rachi_caps::is_module_id(&self.id) {
             findings.push(finding(FindingId::BadName, &self.id));
         }
         let kind = self.kind();

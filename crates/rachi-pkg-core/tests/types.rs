@@ -37,10 +37,21 @@ fn id(text: &str) -> BackendId {
 
 #[test]
 fn a_backend_id_is_a_lowercase_word() {
-    for good in ["pacman", "flatpak", "oci", "box2", "my_source"] {
+    for good in ["pacman", "flatpak", "oci", "box2", "my-source"] {
         assert_eq!(id(good).as_str(), good);
     }
-    for bad in ["", "Flatpak", "2box", "-rf", "a.b", "a/b", "a b", "_a"] {
+    for bad in [
+        "",
+        "Flatpak",
+        "2box",
+        "-rf",
+        "a.b",
+        "a/b",
+        "a b",
+        "_a",
+        "my_source",
+        "a-",
+    ] {
         let error = BackendId::new(bad).unwrap_err();
         assert_eq!(error.id(), "input.invalid", "{bad:?}");
         assert_eq!(error.code().as_u8(), 2);

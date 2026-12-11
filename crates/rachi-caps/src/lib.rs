@@ -56,6 +56,40 @@ const fn is_registry_name(name: &str) -> bool {
     dots == 1 && segment_length > 0
 }
 
+/// The longest id of a module, in bytes.
+pub const MODULE_ID_MAX_BYTES: usize = 32;
+
+/// Whether `text` can be the `<id>` of a module address `<kind>.<id>`.
+///
+/// The one rule for every id of a module, a package backend included: a
+/// lowercase letter, then lowercase letters, digits and single `-` between
+/// them, at most [`MODULE_ID_MAX_BYTES`] bytes. The id is a section name of a
+/// manifest, a part of a process and a package name and the value of
+/// `--via`, so it has no `.`, no `/`, no space and no leading `-`. It has no
+/// `_` either: that is how words are joined in a capability
+/// (`snapshot.file_restore`), and one spelling per id keeps `lvm-thin` and
+/// `lvm_thin` from being two modules.
+pub const fn is_module_id(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() || bytes.len() > MODULE_ID_MAX_BYTES || !bytes[0].is_ascii_lowercase() {
+        return false;
+    }
+    let mut index = 1;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        let joins_two_words = byte == b'-' && bytes[index - 1] != b'-' && index + 1 < bytes.len();
+        if !(byte.is_ascii_lowercase() || byte.is_ascii_digit() || joins_two_words) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// What [`is_module_id`] accepts, for the message of a refusal.
+pub const MODULE_ID_RULE: &str =
+    "a lowercase letter, then lowercase letters, digits or single - between them, at most 32";
+
 /// The capabilities one module declares.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CapSet(BTreeSet<Cap>);
@@ -262,6 +296,30 @@ mod tests {
                 "snapshot.send"
             ]
         );
+    }
+
+    #[test]
+    fn a_module_id_is_lowercase_words_joined_by_a_dash() {
+        for good in ["pacman", "box2", "lvm-thin", "a", "a-b-c", &"a".repeat(32)] {
+            assert!(is_module_id(good), "{good:?}");
+        }
+        for bad in [
+            "",
+            "Flatpak",
+            "2box",
+            "-rf",
+            "a.b",
+            "a/b",
+            "a b",
+            "_a",
+            "my_source",
+            "a-",
+            "a--b",
+            "\u{44f}",
+            &"a".repeat(33),
+        ] {
+            assert!(!is_module_id(bad), "{bad:?}");
+        }
     }
 
     #[test]

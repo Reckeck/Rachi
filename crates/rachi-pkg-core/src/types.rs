@@ -20,27 +20,17 @@ pub struct BackendId(String);
 
 impl BackendId {
     /// Refuses with `input.invalid` (exit code 2) what cannot be an id: it
-    /// becomes a part of file and process names.
+    /// becomes a part of file and process names. The rule is the one of
+    /// every module id, `rachi_caps::is_module_id`.
     pub fn new(id: impl Into<String>) -> Result<Self, AgentError> {
         let id = id.into();
-        let mut symbols = id.chars();
-        let starts_with_a_letter = symbols
-            .next()
-            .is_some_and(|first| first.is_ascii_lowercase());
-        let well_formed = starts_with_a_letter
-            && symbols.all(|symbol| {
-                symbol.is_ascii_lowercase() || symbol.is_ascii_digit() || symbol == '_'
-            });
-        if well_formed {
+        if rachi_caps::is_module_id(&id) {
             return Ok(Self(id));
         }
         Err(
             AgentError::invalid_input(format!("`{id}` is not the id of a package backend"))
                 .detail("value", id)
-                .detail(
-                    "expected",
-                    "a lowercase letter, then lowercase letters, digits or _",
-                ),
+                .detail("expected", rachi_caps::MODULE_ID_RULE),
         )
     }
 
