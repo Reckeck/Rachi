@@ -1,0 +1,5 @@
+---
+source: tools/rachi-pkg-backend-oci/tests/process.rs
+expression: text
+---
+{"protocol":1,"backend":"oci","caps":[]}

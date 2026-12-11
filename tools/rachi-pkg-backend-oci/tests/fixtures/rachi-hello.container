@@ -1,0 +1,11 @@
+[Unit]
+Description=RachiOS test container
+
+[Container]
+Image=localhost/rachi-test/hello:1
+Pull=never
+Network=none
+Exec=/bin/busybox sleep 30
+
+[Install]
+WantedBy=default.target

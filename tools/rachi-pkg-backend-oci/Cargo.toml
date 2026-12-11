@@ -12,7 +12,9 @@ workspace = true
 
 [dependencies]
 rachi-agent = { workspace = true }
+rachi-caps = { workspace = true }
 rachi-host = { workspace = true }
+rachi-paths = { workspace = true }
 rachi-pkg-core = { workspace = true }
 clap = { version = "4.6.10", features = ["derive"] }
 serde = { version = "1.0.229", features = ["derive"] }

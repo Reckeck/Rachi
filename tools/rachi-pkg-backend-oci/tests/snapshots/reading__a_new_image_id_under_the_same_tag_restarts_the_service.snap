@@ -1,0 +1,6 @@
+---
+source: tools/rachi-pkg-backend-oci/tests/reading.rs
+expression: "host.transcript()[mark..].join(\"\\n\")"
+---
+run: env LC_ALL=C podman pull docker.io/library/postgres:17
+run: env LC_ALL=C systemctl --user --no-ask-password --no-pager restart db.service

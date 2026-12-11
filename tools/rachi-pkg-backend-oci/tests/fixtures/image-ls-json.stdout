@@ -1,0 +1,25 @@
+[
+    {
+        "Id": "349ef28c3aeaa58481c31b90f909c9f150d1af19b5f9c0114a5e5e6a58d08384",
+        "ParentId": "",
+        "RepoDigests": [
+            "localhost/rachi-test/hello@sha256:bc67fea7d21aa917392b7900c742347d44686dd910bd2e49b4612302a714a6fb"
+        ],
+        "Size": 1312036,
+        "SharedSize": 0,
+        "VirtualSize": 1312036,
+        "Labels": null,
+        "Containers": 0,
+        "Digest": "sha256:bc67fea7d21aa917392b7900c742347d44686dd910bd2e49b4612302a714a6fb",
+        "History": [
+            "localhost/rachi-test/hello:1"
+        ],
+        "Names": [
+            "localhost/rachi-test/hello:1"
+        ],
+        "Created": 1796970022,
+        "CreatedAt": "2026-12-11T06:20:22Z",
+        "Repository": "localhost/rachi-test/hello",
+        "Tag": "1"
+    }
+]

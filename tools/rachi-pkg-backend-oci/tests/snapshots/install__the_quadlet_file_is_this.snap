@@ -1,0 +1,14 @@
+---
+source: tools/rachi-pkg-backend-oci/tests/install.rs
+expression: text
+---
+# Written by rachi-pkg-backend-oci. Do not edit: a change is overwritten.
+[Unit]
+Description=Container postgres
+
+[Container]
+Image=docker.io/library/postgres:17
+Pull=never
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,8 @@
+---
+source: tools/rachi-pkg-backend-oci/tests/remove.rs
+expression: "host.transcript()[mark..].join(\"\\n\")"
+---
+run: env LC_ALL=C systemctl --user --no-ask-password --no-pager stop postgres.service
+remove: /home/test/.config/containers/systemd/postgres.container
+run: env LC_ALL=C systemctl --user --no-ask-password --no-pager daemon-reload
+run: env LC_ALL=C podman rmi docker.io/library/postgres:17
