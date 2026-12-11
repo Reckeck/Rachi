@@ -21,7 +21,7 @@ manager.
 | `pacman::query` | the output of the reading commands, parsed, and the command lines that ask for it | written |
 | `pacman::change` | package names checked, command lines built, output turned into progress, failures told apart, the verdict after a failure | written |
 | `pacman::backend` | the backend of the system package manager | empty |
-| `helper::core` | the steps of one privileged operation and what a failure leaves | empty |
+| `helper::core` | the steps of one privileged operation and what a failure leaves | written, not called by the binary yet |
 | `helper::service` | the D-Bus interface over the core | empty |
 | `daemon::topics` | the topics the daemon answers | empty |
 
@@ -37,9 +37,35 @@ tool's text for the rest, as is text of an unexpected shape. Its tests read the 
 `pacman::change` builds `-S --needed`, `-Rs`, `-Syu` and `-U` lines (names after `--`, `-U` only absolute
 `*.pkg.tar.*` paths) and runs them through `Host::follow` after a `-Q` and `-Dk` snapshot: a failure is
 classified from both streams (`pkg.busy`, `pkg.not_found`, `pkg.db_stale`, the rest `pkg.failed` with the
-tool's text in `reason`), and `changed` is true when the list of packages or `-Dk` differs afterwards.
+tool's text in `reason`), and `changed` is true when the list of packages, which of them were asked for, or
+`-Dk` differs afterwards; an error that left changes is always `pkg.failed`. After an installation the names that
+were there as dependencies are marked as asked for (`-D --asexplicit`), which `-S --needed` does not do.
 `ProgressParser` and `ProgressWatch` turn the printed lines into `Progress`; `settings_refusal` checks that
 `CheckSpace` is on. The signature and network texts come from knowledge of pacman, not from a recording.
+
+### `helper::core`
+
+`Core::apply` is one operation (`install`, `remove`, `update` of the whole system) inside a transaction of
+`rachi-tx`; who may ask is decided before it is called. In order: `CheckSpace` is on, the system accepts changes
+(`guard_mutation`), the plan of the tool itself, which refuses an unknown name or a package others need. An empty
+plan ends here. Then the open transaction is joined or one of its own is opened.
+
+| What happened | Own transaction | Joined one |
+|---|---|---|
+| success, something changed | committed | stays open, `joined: true` |
+| success, nothing changed (an update with nothing to bring) | given up (`discard`) | stays open |
+| failure, nothing changed | given up, the error as it is | stays open, the error as it is |
+| failure, something changed, whatever the error was | the root is rolled back: `rolled_back: true`, `outcome` | stays open: `changed: true`, `tx` |
+| that rollback is refused | stays open: `rolled_back: false`, the reason | |
+
+Known gaps. Package files (`install_files`) are refused with `module.deferred`: a file of the user's can be
+replaced between the check and the installation, so it has to be taken over first. A failed update leaves the
+refreshed databases behind, and an installation after it may bring a package built against libraries the system does
+not have yet. The lock of the system is not held while the tool runs: the open transaction keeps another `begin`
+out, but root can still commit or roll it back by hand in that time.
+
+Its tests (`tests/helper_core.rs`) run over a package manager in memory (`tests/common/model.rs`); nothing of it was
+run on a real `pacman` yet.
 
 The library half (`src/lib.rs`) is what the two binaries share; `src/daemon/main.rs` and
 `src/helper/main.rs` are the binaries.

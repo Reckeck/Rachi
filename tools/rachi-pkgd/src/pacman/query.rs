@@ -168,9 +168,10 @@ pub fn plan_install_command(names: &[&str]) -> Result<Vec<String>, AgentError> {
     plan_command("-S", PRINT_FORMAT, names)
 }
 
-/// `-R --print`: what removing the names would take away.
+/// `-Rs --print`: what removing the names would take away, the dependencies
+/// nothing else needs included.
 pub fn plan_remove_command(names: &[&str]) -> Result<Vec<String>, AgentError> {
-    plan_command("-R", REMOVAL_PRINT_FORMAT, names)
+    plan_command("-Rs", REMOVAL_PRINT_FORMAT, names)
 }
 
 /// `-Su --print`: what a system upgrade of the known databases would fetch.
@@ -297,7 +298,7 @@ pub fn parse_plan(output: &Output) -> Result<Vec<PlannedTarget>, AgentError> {
         .collect()
 }
 
-/// `-R --print` with the format `%n %v`.
+/// `-Rs --print` with the format `%n %v`.
 pub fn parse_removal_plan(output: &Output) -> Result<Vec<RemovalTarget>, AgentError> {
     let text = whole_text(output)?;
     text.lines()

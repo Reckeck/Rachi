@@ -7,17 +7,25 @@
 
 use rachi_agent::AgentError;
 use rachi_host::{Host, HostError, Output, Watch};
-use rachi_pkg_core::errors::{BUSY, DB_STALE, FAILED};
+use rachi_pkg_core::errors::{BUSY, DB_STALE};
 use rachi_pkg_core::types::{Phase, Progress};
 
 use super::query::{
-    self, BACKEND, DatabaseProblem, check_name, command, database_check_command, failed, fixed,
-    installed_command, parse_database_check, parse_installed, unknown_name,
+    self, BACKEND, DatabaseProblem, check_name, command, database_check_command, explicit_command,
+    failed, fixed, installed_command, parse_database_check, parse_installed, parse_names,
+    unknown_name,
 };
 
 /// `-S --needed --noconfirm`: the names are installed unless they are.
 pub fn install_command(names: &[&str]) -> Result<Vec<String>, AgentError> {
     command(&["-S", "--needed", "--noconfirm"], &at_least_one(names)?)
+}
+
+/// `-D --asexplicit`: the names count as asked for, not as dependencies.
+/// `-S --needed` leaves an installed dependency a dependency: it would not
+/// be among the packages a person asked for and would go with its last user.
+pub fn mark_command(names: &[&str]) -> Result<Vec<String>, AgentError> {
+    command(&["-D", "--asexplicit"], &at_least_one(names)?)
 }
 
 /// `-Rs --noconfirm`: the names and the dependencies nothing else needs.
@@ -341,20 +349,44 @@ fn package_of_file(file: &str) -> Option<&str> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct State {
     packages: Vec<(String, String)>,
+    /// The packages asked for, not installed as a dependency.
+    explicit: Vec<String>,
     problems: Vec<DatabaseProblem>,
 }
 
-/// Whether a failed change left the system as it was: the same list of
-/// packages and no problem in `-Dk` that was not there before.
+impl State {
+    /// Whether exactly this version is installed.
+    pub fn has(&self, name: &str, version: &str) -> bool {
+        self.packages
+            .iter()
+            .any(|(known, installed)| known == name && installed == version)
+    }
+
+    /// Those of `names` that are installed as a dependency only.
+    pub fn not_asked_for<'names>(&self, names: &[&'names str]) -> Vec<&'names str> {
+        names
+            .iter()
+            .copied()
+            .filter(|name| {
+                self.packages.iter().any(|(known, _)| known == name)
+                    && !self.explicit.iter().any(|known| known == name)
+            })
+            .collect()
+    }
+}
+
+/// Whether a change left the system as it was: the same list of packages,
+/// asked for or not as before, and no problem in `-Dk` that was not there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
     NothingChanged,
     Changed { what: String },
 }
 
-/// `-Q` and `-Dk` through the host.
+/// `-Q`, `-Qqe` and `-Dk` through the host.
 pub fn observe<H: Host + ?Sized>(host: &mut H) -> Result<State, AgentError> {
     let listed = ask(host, &installed_command(&[])?)?;
+    let explicit = ask(host, &explicit_command())?;
     let checked = ask(host, &database_check_command())?;
     let mut packages: Vec<(String, String)> = parse_installed(&listed)?
         .into_iter()
@@ -363,6 +395,7 @@ pub fn observe<H: Host + ?Sized>(host: &mut H) -> Result<State, AgentError> {
     packages.sort();
     Ok(State {
         packages,
+        explicit: parse_names(&explicit)?,
         problems: parse_database_check(&checked)?,
     })
 }
@@ -374,7 +407,14 @@ pub fn verdict(before: &State, after: &State) -> Verdict {
         match before.packages.iter().find(|(known, _)| known == name) {
             None => what.push(format!("{name} {version} was added")),
             Some((_, was)) if was != version => what.push(format!("{name} {was} became {version}")),
-            Some(_) => {}
+            Some(_) => {
+                let asked_for = |state: &State| state.explicit.contains(name);
+                match (asked_for(before), asked_for(after)) {
+                    (false, true) => what.push(format!("{name} was marked as asked for")),
+                    (true, false) => what.push(format!("{name} was marked as a dependency")),
+                    _ => {}
+                }
+            }
         }
     }
     for (name, version) in &before.packages {
@@ -401,80 +441,95 @@ pub fn verdict(before: &State, after: &State) -> Verdict {
     }
 }
 
-/// The error of a failed change with what it left behind.
-pub fn with_verdict(classified: Classified, verdict: &Verdict) -> AgentError {
-    let Verdict::Changed { what } = verdict else {
-        return classified.error;
-    };
-    if classified.error.id() != FAILED.id {
-        return classified.error;
-    }
-    let reason = classified
-        .error
-        .details()
-        .get("reason")
-        .and_then(|reason| reason.as_str())
-        .unwrap_or_default();
-    let reason = format!("{reason}\nleft behind: {what}");
-    classified
-        .error
-        .detail("changed", true)
-        .detail("reason", reason)
+/// A change that went through. `verdict` says what it did: an upgrade with
+/// nothing to upgrade succeeds and changes nothing.
+#[derive(Clone, Debug)]
+pub struct Done {
+    pub output: Output,
+    pub verdict: Verdict,
 }
+
+/// A change that did not, and what it left behind.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Failure {
+    pub kind: FailureKind,
+    /// Complete for the one who asked, `changed` included.
+    pub error: AgentError,
+    pub verdict: Verdict,
+}
+
+impl Failure {
+    /// Whatever the error was, one that left changes behind is `pkg.failed`
+    /// with `changed`: no other id can say it.
+    fn new(classified: Classified, verdict: Verdict) -> Self {
+        let Classified { kind, error } = classified;
+        let error = match &verdict {
+            Verdict::NothingChanged => error,
+            Verdict::Changed { what } => {
+                let said = error
+                    .details()
+                    .get("reason")
+                    .and_then(|reason| reason.as_str())
+                    .unwrap_or(error.message());
+                failed(format!("{said}\nleft behind: {what}")).detail("changed", true)
+            }
+        };
+        Self {
+            kind,
+            error,
+            verdict,
+        }
+    }
+
+    /// Refused or failed before the command could change anything.
+    fn before_it(error: AgentError) -> Self {
+        Self {
+            kind: FailureKind::Unknown,
+            error,
+            verdict: Verdict::NothingChanged,
+        }
+    }
+}
+
+pub type Change = Result<Done, Box<Failure>>;
 
 // ---- running ----
 
-pub fn install<H: Host + ?Sized>(
-    host: &mut H,
-    names: &[&str],
-    watch: &mut dyn Watch,
-) -> Result<Output, AgentError> {
-    change(host, &install_command(names)?, watch)
+/// Installs the names and marks those that were there as dependencies as
+/// asked for.
+pub fn install<H: Host + ?Sized>(host: &mut H, names: &[&str], watch: &mut dyn Watch) -> Change {
+    change(host, install_command(names), names, watch)
 }
 
-pub fn remove<H: Host + ?Sized>(
-    host: &mut H,
-    names: &[&str],
-    watch: &mut dyn Watch,
-) -> Result<Output, AgentError> {
-    change(host, &remove_command(names)?, watch)
+pub fn remove<H: Host + ?Sized>(host: &mut H, names: &[&str], watch: &mut dyn Watch) -> Change {
+    change(host, remove_command(names), &[], watch)
 }
 
-pub fn update<H: Host + ?Sized>(host: &mut H, watch: &mut dyn Watch) -> Result<Output, AgentError> {
-    change(host, &update_command(), watch)
+pub fn update<H: Host + ?Sized>(host: &mut H, watch: &mut dyn Watch) -> Change {
+    change(host, Ok(update_command()), &[], watch)
 }
 
 pub fn install_files<H: Host + ?Sized>(
     host: &mut H,
     paths: &[&str],
     watch: &mut dyn Watch,
-) -> Result<Output, AgentError> {
-    change(host, &install_files_command(paths)?, watch)
+) -> Change {
+    change(host, install_files_command(paths), &[], watch)
 }
 
-/// Observes, runs the command watched, and on failure observes again to say
-/// what was left behind. A cancelled command is a failure whatever its
-/// status: pacman finishes the package it is at, leaves the others and exits
-/// with 0.
+/// Observes, runs the command watched and observes again. A cancelled
+/// command is a failure whatever its status: pacman finishes the package it
+/// is at, leaves the others and exits with 0.
 fn change<H: Host + ?Sized>(
     host: &mut H,
-    argv: &[String],
+    argv: Result<Vec<String>, AgentError>,
+    asked_for: &[&str],
     watch: &mut dyn Watch,
-) -> Result<Output, AgentError> {
-    let before = observe(host)?;
-    let words: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let classified = match host.follow(&words, watch) {
-        Ok(_) if watch.cancelled() => Classified {
-            kind: FailureKind::Cancelled,
-            error: failed("cancelled".to_owned()),
-        },
-        Ok(output) if output.success() => return Ok(output),
-        Ok(output) => classify(&output),
-        Err(error) => Classified {
-            kind: FailureKind::Unknown,
-            error: host_failure(error),
-        },
-    };
+) -> Change {
+    let argv = argv.map_err(|error| Box::new(Failure::before_it(error)))?;
+    let before = observe(host).map_err(|error| Box::new(Failure::before_it(error)))?;
+    let result = run_watched(host, &argv, watch)
+        .and_then(|output| mark(host, asked_for, watch).map(|()| output));
     let verdict = match observe(host) {
         Ok(after) => verdict(&before, &after),
         Err(error) => Verdict::Changed {
@@ -484,7 +539,50 @@ fn change<H: Host + ?Sized>(
             ),
         },
     };
-    Err(with_verdict(classified, &verdict))
+    match result {
+        Ok(output) => Ok(Done { output, verdict }),
+        Err(classified) => Err(Box::new(Failure::new(classified, verdict))),
+    }
+}
+
+fn run_watched<H: Host + ?Sized>(
+    host: &mut H,
+    argv: &[String],
+    watch: &mut dyn Watch,
+) -> Result<Output, Classified> {
+    let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+    match host.follow(&words, watch) {
+        Ok(_) if watch.cancelled() => Err(Classified {
+            kind: FailureKind::Cancelled,
+            error: failed("cancelled".to_owned()),
+        }),
+        Ok(output) if output.success() => Ok(output),
+        Ok(output) => Err(classify(&output)),
+        Err(error) => Err(unknown(host_failure(error))),
+    }
+}
+
+fn mark<H: Host + ?Sized>(
+    host: &mut H,
+    names: &[&str],
+    watch: &mut dyn Watch,
+) -> Result<(), Classified> {
+    if names.is_empty() {
+        return Ok(());
+    }
+    let installed = observe(host).map_err(unknown)?;
+    let names = installed.not_asked_for(names);
+    if names.is_empty() {
+        return Ok(());
+    }
+    run_watched(host, &mark_command(&names).map_err(unknown)?, watch).map(|_| ())
+}
+
+fn unknown(error: AgentError) -> Classified {
+    Classified {
+        kind: FailureKind::Unknown,
+        error,
+    }
 }
 
 fn ask<H: Host + ?Sized>(host: &mut H, argv: &[String]) -> Result<Output, AgentError> {

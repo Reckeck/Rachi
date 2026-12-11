@@ -76,7 +76,7 @@ expression: lines
         "env",
         "LC_ALL=C",
         "pacman",
-        "-R",
+        "-Rs",
         "--print",
         "--print-format",
         "%n %v",
