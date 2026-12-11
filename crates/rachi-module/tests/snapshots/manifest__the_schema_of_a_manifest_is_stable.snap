@@ -1,0 +1,66 @@
+---
+source: crates/rachi-module/tests/manifest.rs
+expression: schema()
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "What a module says about itself, as its package ships it.",
+  "properties": {
+    "caps": {
+      "default": [],
+      "description": "Names from the registry of capabilities.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "conflicts": {
+      "default": [],
+      "description": "Modules that cannot be enabled together with this one.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "contract": {
+      "description": "The version of the kind's contract the module was written for.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "id": {
+      "description": "The implementation: the `<id>` of `<kind>.<id>`.",
+      "type": "string"
+    },
+    "kind": {
+      "description": "One of the kinds; kept as written so that an unknown one is a\nfinding and not a file that cannot be read.",
+      "type": "string"
+    },
+    "polkit_actions": {
+      "default": [],
+      "description": "The polkit actions the module asks for.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "requires": {
+      "default": [],
+      "description": "Modules, as `<kind>.<id>`, that must be enabled with this one.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "section_schema": {
+      "description": "The JSON Schema of the section the module adds to a configuration\nfile; for a package backend, its section of the package manifest."
+    }
+  },
+  "required": [
+    "id",
+    "kind",
+    "contract"
+  ],
+  "title": "Manifest",
+  "type": "object"
+}
