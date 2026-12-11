@@ -11,6 +11,7 @@ capability the module lacks refuses with exit code 6 instead of failing halfway.
 | `CapSet` | what one module declares: `has` to hide an option, `require` to refuse with `module.unsupported` (exit code 6) and the module and capability in `details` |
 | `fs` | the capabilities of file system modules: `snapshot.compress`, `snapshot.send`, `snapshot.file_restore`, `snapshot.boot` |
 | `boot` | the capabilities of the way the machine starts: `boot.uki`, `boot.secureboot`, `boot.tpm` on UEFI (`UEFI_SET`), `boot.bios` alone on BIOS (`BIOS_SET`) |
+| `pkg` | the capabilities of package backends: `pkg.rollback` (takes an installation back by its own means), `pkg.search` (has a catalogue to search) |
 
 ## Use
 

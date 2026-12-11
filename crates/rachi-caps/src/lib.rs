@@ -147,6 +147,21 @@ pub mod boot {
     pub const BIOS_SET: [Cap; 1] = [BIOS];
 }
 
+/// Capabilities of the modules of kind `pkg`: the package backends.
+pub mod pkg {
+    use super::Cap;
+
+    /// The backend can take an installation back by its own means; without
+    /// it only a snapshot does.
+    pub const ROLLBACK: Cap = Cap::new("pkg.rollback");
+    /// The backend has a catalogue to search; without it the backend takes
+    /// no part in a search over all sources.
+    pub const SEARCH: Cap = Cap::new("pkg.search");
+
+    /// Every capability of the kind, in the order of the registry.
+    pub const ALL: [Cap; 2] = [ROLLBACK, SEARCH];
+}
+
 #[cfg(test)]
 mod tests {
     use rachi_agent::ExitCode;
@@ -184,6 +199,31 @@ mod tests {
         let names: Vec<&str> = caps.iter().map(Cap::name).collect();
         assert_eq!(names, ["boot.secureboot", "boot.tpm", "boot.uki"]);
         assert!(caps.require(boot::BIOS, "boot.limine").is_err());
+    }
+
+    #[test]
+    fn a_backend_without_a_catalogue_is_refused_a_search() {
+        let caps = CapSet::of(&[pkg::ROLLBACK]);
+        let error = caps.require(pkg::SEARCH, "pkg.mem").unwrap_err();
+        assert_eq!(error.id(), "module.unsupported");
+        assert_eq!(error.code().as_u8(), 6);
+        assert_eq!(error.details()["module"], "pkg.mem");
+        assert_eq!(error.details()["cap"], "pkg.search");
+        assert!(error.missing_details().is_empty());
+    }
+
+    #[test]
+    fn a_backend_that_cannot_take_back_is_refused_a_rollback() {
+        let caps = CapSet::of(&[pkg::SEARCH]);
+        assert_eq!(caps.require(pkg::SEARCH, "pkg.mem"), Ok(()));
+        let error = caps.require(pkg::ROLLBACK, "pkg.mem").unwrap_err();
+        assert_eq!(error.details()["cap"], "pkg.rollback");
+    }
+
+    #[test]
+    fn the_package_capabilities_are_the_two_of_the_registry() {
+        let names: Vec<&str> = pkg::ALL.iter().map(|cap| cap.name()).collect();
+        assert_eq!(names, ["pkg.rollback", "pkg.search"]);
     }
 
     #[test]
