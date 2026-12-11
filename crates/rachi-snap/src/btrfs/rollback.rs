@@ -126,10 +126,15 @@ impl RollbackRecord {
         Some(chain)
     }
 
+    /// The record, when it is one this version wrote. The id goes into
+    /// the names of files on the boot partition, so a record whose id is
+    /// not the hexadecimal number this tool writes is not read at all.
     fn parse(content: &[u8]) -> Option<Self> {
+        let hexadecimal =
+            |id: &str| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_hexdigit());
         serde_json::from_slice::<Self>(content)
             .ok()
-            .filter(|record| record.schema == RECORD_SCHEMA)
+            .filter(|record| record.schema == RECORD_SCHEMA && hexadecimal(&record.id))
     }
 
     fn side_image(&self) -> String {
@@ -1185,6 +1190,41 @@ mod tests {
             "",
         ] {
             assert_eq!(modules_version(hostile), None, "{hostile}");
+        }
+    }
+
+    #[test]
+    fn a_record_whose_id_is_not_hexadecimal_cannot_be_read() {
+        let text = |id: &str| {
+            let record = RollbackRecord {
+                schema: RECORD_SCHEMA,
+                id: id.to_owned(),
+                snapshot: "root/2".parse().unwrap(),
+                previous: None,
+                backup: "@backup-20261210T052931Z-6b1a2f3b".to_owned(),
+                image: "/efi/EFI/Linux/rachios.efi".to_owned(),
+                scheme: BootScheme::Uefi,
+                created: Timestamp::from_unix(1_796_880_571),
+                modules_copy: None,
+                after: None,
+                earlier: None,
+            };
+            serde_json::to_vec(&record).unwrap()
+        };
+        assert!(RollbackRecord::parse(&text("6b1a2f3b")).is_some());
+        for hostile in [
+            "",
+            "../../etc/x",
+            "6b1a/2f",
+            "6b1a 2f",
+            "mine",
+            "6b1a2f3b\n",
+        ] {
+            assert_eq!(
+                Mark::of(Some(&text(hostile))),
+                Mark::Unreadable,
+                "{hostile:?}"
+            );
         }
     }
 

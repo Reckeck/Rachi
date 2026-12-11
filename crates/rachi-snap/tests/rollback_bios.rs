@@ -720,3 +720,35 @@ fn modules_carried_over_by_an_earlier_rollback_are_not_taken_for_the_kernel() {
     assert_eq!(machine.running_kernel(), FIRST_KERNEL);
     assert_eq!(machine.read(Path::new(CREATED)), None);
 }
+
+#[test]
+fn a_copy_whose_record_has_no_hexadecimal_id_is_kept_and_names_no_file() {
+    let calls = changing_calls(scenario);
+    let (machine, id) = scenario();
+    let installed_config = boot_file(&machine, MAIN_CONFIG).unwrap();
+    let before = outcome(&machine);
+    cut(&machine, position(&calls, "mkdir:"))
+        .rollback(&id)
+        .unwrap_err();
+    machine.reboot().unwrap();
+    let record = machine.subvolume(NEXT).join("var/lib/rachi/rollback.json");
+    let written = String::from_utf8(machine.host().file(&record).unwrap()).unwrap();
+    let own = machine.rollback_record_of(NEXT).unwrap().id;
+    let hostile = written.replace(
+        &format!("\"id\":\"{own}\""),
+        "\"id\":\"/../../initramfs-linux.img\"",
+    );
+    assert_ne!(hostile, written);
+    machine
+        .host()
+        .tree_mut(|tree| tree.put_file(&record, hostile, 0o600));
+    assert_eq!(machine.btrfs().settle().unwrap(), Settled::Discarded);
+    let kept = machine.subvolumes();
+    assert!(
+        kept.iter().any(|name| name.starts_with("@backup-unknown-")),
+        "{kept:?}"
+    );
+    assert_eq!(outcome(&machine), before);
+    assert_nothing_left(&machine, &installed_config, "a record with a hostile id");
+    machine.reboot().unwrap();
+}

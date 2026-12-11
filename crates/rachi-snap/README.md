@@ -131,8 +131,9 @@ snapshot's kernel and `-g`), step 7 is `commit` followed by `finish`, and the re
 `settle` needs root. It unmounts what a killed run left mounted, asks `btrfs subvolume list`
 whether a top-level `@.next` exists, and only then mounts `T`. It tells the two halves of a
 rollback apart by the records: the record of a rollback names the id found in the root it
-replaces (`previous`). A record that is there but cannot be read (damaged, or of a newer
-`schema` than this version writes) is not "no record": it decides nothing. `@` whose record
+replaces (`previous`). A record that is there but cannot be read (damaged, of a newer
+`schema` than this version writes, or with an `id` that is not a hexadecimal number: the id
+goes into file names on the boot partition) is not "no record": it decides nothing. `@` whose record
 names `@.next`'s id and whose backup does not exist yet is a rollback past the exchange: it is
 completed (`Finished`). `@.next` is deleted (`Discarded`) only when all of this holds: its
 record can be read and names `@`'s id; `@`'s record can be read or is certainly absent; btrfs
