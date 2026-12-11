@@ -1,0 +1,14 @@
+---
+source: tools/rachi-pkg-backend-mise/tests/backend.rs
+expression: machine.backend().list_updates().unwrap()
+---
+[
+    PkgUpdate {
+        backend: BackendId(
+            "mise",
+        ),
+        name: "jq",
+        from: "1.7.1",
+        to: "1.8.0",
+    },
+]

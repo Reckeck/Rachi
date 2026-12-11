@@ -1,0 +1,22 @@
+---
+source: tools/rachi-pkg-backend-mise/tests/backend.rs
+expression: machine.backend().list_installed().unwrap()
+---
+[
+    PkgInfo {
+        backend: BackendId(
+            "mise",
+        ),
+        name: "http:hello",
+        version: Some(
+            "1.0.0",
+        ),
+        requested: Some(
+            "1.0.0",
+        ),
+        description: None,
+        origin: None,
+        size: None,
+        installed: true,
+    },
+]

@@ -1,0 +1,14 @@
+{
+  "jq": {
+    "name": "jq",
+    "requested": "latest",
+    "current": "1.7.1",
+    "bump": null,
+    "latest": "1.8.0",
+    "release_url": "https://example.invalid/releases/v1.8.0",
+    "source": {
+      "type": "mise.toml",
+      "path": "/root/.config/mise/config.toml"
+    }
+  }
+}

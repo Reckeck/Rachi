@@ -1,0 +1,6 @@
+mise by @jdx – installing 1 tool
+mise ✗ http:hello@latest  1ms · failed: no versions found for http:hello
+mise ████████████████ 1/1 · installed 0 tools · 1 failed in 2ms
+mise ERROR Failed to install http:hello@latest: no versions found for http:hello
+mise ERROR Version: 2026.12.6 linux-x64 (2026-12-09)
+mise ERROR Run with --verbose or MISE_VERBOSE=1 for more information

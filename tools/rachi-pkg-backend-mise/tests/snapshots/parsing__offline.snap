@@ -1,0 +1,6 @@
+---
+source: tools/rachi-pkg-backend-mise/tests/parsing.rs
+expression: "failure::last_lines(&recorded(\"use-registry-tool-offline\", 1))"
+---
+Failed to install aqua:jqlang/jq@1.7.1: failed to read GitHub release jqlang/jq@jq-1.7.1 from mise-versions.jdx.dev (error sending request: client error (Connect): dns error: error resolving DNS: failed to lookup address information: Temporary failure in name resolution), and from api.github.com aft
+note: aqua:jqlang/jq@1.7.1 was not checked against its version list, which could not be fetched: failed to read GitHub releases of jqlang/jq from mise-versions.jdx.dev (error sending request: client error (Connect): dns error: error resolving DNS: failed to lookup address information: Temporary fail

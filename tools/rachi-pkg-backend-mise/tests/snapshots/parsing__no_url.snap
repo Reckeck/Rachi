@@ -1,0 +1,5 @@
+---
+source: tools/rachi-pkg-backend-mise/tests/parsing.rs
+expression: "failure::last_lines(&recorded(\"use-no-url\", 1))"
+---
+Failed to install http:bye@1.0.0: Http backend requires 'url' option

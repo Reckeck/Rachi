@@ -1,0 +1,7 @@
+---
+source: tools/rachi-pkg-backend-mise/tests/parsing.rs
+expression: "failure::last_lines(&recorded(\"use-with-checksum-bad\", 1))"
+---
+Failed to install http:hello@1.0.0: Checksum mismatch for file ~/.local/share/mise/downloads/http-hello/1.0.0/hello-1.0.0.tar.gz:
+Expected: sha256:0000000000000000000000000000000000000000000000000000000000000000
+Actual:   sha256:56cad614492a4af04c14108b0a36eb4a495cf564454aa9403f47f4f0164facbe

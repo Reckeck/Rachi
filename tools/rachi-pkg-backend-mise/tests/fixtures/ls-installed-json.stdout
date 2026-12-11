@@ -1,0 +1,15 @@
+{
+  "http:hello": [
+    {
+      "version": "1.0.0",
+      "requested_version": "1.0.0",
+      "install_path": "/root/.local/share/mise/installs/http-hello/1.0.0",
+      "source": {
+        "type": "mise.toml",
+        "path": "/root/.config/mise/config.toml"
+      },
+      "installed": true,
+      "active": true
+    }
+  ]
+}

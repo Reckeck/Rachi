@@ -1,0 +1,24 @@
+---
+source: tools/rachi-pkg-backend-mise/tests/parsing.rs
+expression: tools
+---
+{
+    "http:hello": [
+        Entry {
+            version: Some(
+                "1.0.0",
+            ),
+            requested_version: Some(
+                "1.0.0",
+            ),
+            source: Some(
+                Source {
+                    path: Some(
+                        "/root/.config/mise/config.toml",
+                    ),
+                },
+            ),
+            installed: true,
+        },
+    ],
+}
