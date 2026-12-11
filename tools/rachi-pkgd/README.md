@@ -64,8 +64,13 @@ refreshed databases behind, and an installation after it may bring a package bui
 not have yet. The lock of the system is not held while the tool runs: the open transaction keeps another `begin`
 out, but root can still commit or roll it back by hand in that time.
 
-Its tests (`tests/helper_core.rs`) run over a package manager in memory (`tests/common/model.rs`); nothing of it was
-run on a real `pacman` yet.
+Its tests (`tests/helper_core.rs`) run over a package manager in memory (`tests/common/model.rs`).
+`scripts/test-pacman.sh` runs `tests/real_pacman.rs` as root in a container that is thrown away, over the real
+`pacman` 7.1 with a repository of its own and snapshots in memory: an installation with its dependency, the same
+again, a dependency marked as asked for, an unknown name, a package others need, a file conflict, an installation
+interrupted after its first package and rolled back, a locked database, an update, a removal. Never run for real:
+signed repositories, a mirror that does not answer, a full disk through this code, the rollback of a real root after
+a failure.
 
 The library half (`src/lib.rs`) is what the two binaries share; `src/daemon/main.rs` and
 `src/helper/main.rs` are the binaries.
@@ -75,7 +80,8 @@ The library half (`src/lib.rs`) is what the two binaries share; `src/daemon/main
 ```
 cargo test -p rachi-pkgd
 cargo test -p rachi-pkgd --test pacman_query
+scripts/test-pacman.sh
 cargo run -q -p rachi-pkgd --bin rachi-pkg-helper -- --json; echo $?
 ```
 
-The second prints the envelope with `module.deferred` and `6`.
+The last one prints the envelope with `module.deferred` and `6`.
