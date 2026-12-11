@@ -9,6 +9,7 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, Output};
 
+use common::daemon::World;
 use common::{ROOT_UID, Sandbox, USER_UID, catalog};
 use rachi_agent::ExitCode;
 use rachi_agent::testing::{assert_json_error, assert_json_ok};
@@ -30,6 +31,7 @@ struct Row {
     uid: &'static str,
     system: fn(&Sandbox),
     home_known: bool,
+    packages: fn(&World),
 }
 
 impl Row {
@@ -40,6 +42,12 @@ impl Row {
 
     const fn on(mut self, system: fn(&Sandbox)) -> Self {
         self.system = system;
+        self
+    }
+
+    /// What the backends and the manifest of a `pkg` command are like.
+    const fn with_packages(mut self, packages: fn(&World)) -> Self {
+        self.packages = packages;
         self
     }
 
@@ -56,6 +64,11 @@ impl Row {
     fn run(&self, sandbox: &Sandbox) -> Output {
         let mut arguments: Vec<&str> = self.command.split(' ').collect();
         arguments.extend(self.arguments);
+        if arguments[0] == "pkg" {
+            let world = World::new();
+            (self.packages)(&world);
+            return world.rachi(&arguments[1..]);
+        }
         let mut command = sandbox.command(self.uid, &arguments);
         if !self.home_known {
             command.env_remove("HOME").env_remove("XDG_CONFIG_HOME");
@@ -73,6 +86,7 @@ const fn row(command: &'static str, code: u8, answer: Answer) -> Row {
         uid: ROOT_UID,
         system: untouched,
         home_known: true,
+        packages: |_| {},
     }
 }
 
@@ -85,6 +99,26 @@ const fn refuses(command: &'static str, code: u8, id: &'static str) -> Row {
 }
 
 fn untouched(_sandbox: &Sandbox) {}
+
+fn the_manifest_is_broken(world: &World) {
+    world.write_manifest("[pacman");
+}
+
+/// One package is there at an older version, another one is wanted.
+fn a_package_is_installed(world: &World) {
+    world.pacman.put("viewer", "1.0");
+    world.write_manifest("[pacman]\npackages = [\"editor\"]\n");
+}
+
+fn the_next_change_fails(world: &World) {
+    a_package_is_installed(world);
+    world.pacman.fail_after(0);
+}
+
+fn a_change_needs_a_person(world: &World) {
+    a_package_is_installed(world);
+    world.need_confirmation();
+}
 
 fn a_module_is_installed(sandbox: &Sandbox) {
     sandbox.put(
@@ -256,22 +290,55 @@ const TABLE: &[Row] = &[
     gives("config reset", 0).on(user_layer_differs_from_the_defaults),
     refuses("config reset", 1, "internal.error").without_home(),
     refuses("config reset", 2, "config.unknown_key").with(&["snapshots.no.such"]),
+    gives("pkg search", 0).with(&["editor"]),
     refuses("pkg search", 2, "input.invalid"),
-    refuses("pkg search", 6, "module.deferred").with(&["editor"]),
-    refuses("pkg info", 2, "input.invalid"),
-    refuses("pkg info", 6, "module.deferred").with(&["editor"]),
-    refuses("pkg list", 2, "input.invalid").with(&["everything"]),
-    refuses("pkg list", 6, "module.deferred"),
+    refuses("pkg search", 6, "module.unsupported").with(&["editor", "--via", "flatpak"]),
+    gives("pkg info", 0).with(&["editor"]),
+    refuses("pkg info", 2, "pkg.not_found").with(&["nobody"]),
+    refuses("pkg info", 6, "module.unsupported").with(&["editor", "--via", "flatpak"]),
+    gives("pkg list", 0),
+    refuses("pkg list", 2, "input.invalid").with(&["--via", "nobody"]),
+    refuses("pkg list", 6, "module.unsupported").with(&["--via", "flatpak"]),
+    gives("pkg diff", 0),
     refuses("pkg diff", 2, "input.invalid").with(&["everything"]),
-    refuses("pkg diff", 6, "module.deferred"),
-    refuses("pkg install", 2, "input.invalid"),
-    refuses("pkg install", 6, "module.deferred").with(&["editor", "--dry-run"]),
+    refuses("pkg diff", 4, "pkg.manifest_invalid").with_packages(the_manifest_is_broken),
+    gives("pkg install", 0).with(&["editor"]),
+    refuses("pkg install", 1, "pkg.failed")
+        .with(&["editor"])
+        .with_packages(the_next_change_fails),
+    refuses("pkg install", 2, "pkg.not_found").with(&["nobody"]),
+    refuses("pkg install", 3, "auth.required")
+        .with(&["editor"])
+        .with_packages(World::need_confirmation),
+    refuses("pkg install", 4, "pkg.manifest_invalid")
+        .with(&["editor"])
+        .with_packages(the_manifest_is_broken),
+    refuses("pkg install", 6, "module.unsupported").with(&["editor", "--via", "flatpak"]),
+    gives("pkg remove", 0)
+        .with(&["viewer"])
+        .with_packages(a_package_is_installed),
+    refuses("pkg remove", 1, "pkg.failed")
+        .with(&["viewer"])
+        .with_packages(the_next_change_fails),
     refuses("pkg remove", 2, "input.invalid"),
-    refuses("pkg remove", 6, "module.deferred").with(&["editor", "--via", "flatpak"]),
+    refuses("pkg remove", 3, "auth.required")
+        .with(&["viewer"])
+        .with_packages(a_change_needs_a_person),
+    refuses("pkg remove", 4, "pkg.manifest_invalid")
+        .with(&["viewer"])
+        .with_packages(the_manifest_is_broken),
+    refuses("pkg remove", 6, "module.unsupported").with(&["viewer", "--via", "flatpak"]),
+    gives("pkg update", 0),
+    refuses("pkg update", 1, "pkg.failed").with_packages(the_next_change_fails),
     refuses("pkg update", 2, "input.invalid").with(&["everything"]),
-    refuses("pkg update", 6, "module.deferred"),
+    refuses("pkg update", 3, "auth.required").with_packages(a_change_needs_a_person),
+    refuses("pkg update", 4, "pkg.manifest_invalid").with_packages(the_manifest_is_broken),
+    refuses("pkg update", 6, "module.unsupported").with(&["--via", "flatpak"]),
+    gives("pkg sync", 0),
+    refuses("pkg sync", 1, "pkg.failed").with_packages(the_next_change_fails),
     refuses("pkg sync", 2, "input.invalid").with(&["everything"]),
-    refuses("pkg sync", 6, "module.deferred").with(&["--prune"]),
+    refuses("pkg sync", 3, "auth.required").with_packages(a_change_needs_a_person),
+    refuses("pkg sync", 4, "pkg.manifest_invalid").with_packages(the_manifest_is_broken),
     gives("module list", 0),
     gives("module list", 0).on(a_module_is_installed),
     refuses("module list", 2, "input.invalid").with(&["everything"]),
@@ -402,39 +469,13 @@ fn the_table_has_every_subcommand_and_no_other() {
     );
 }
 
-/// A command whose implementation is deferred has no success to show yet:
-/// its rows are the refusal `module.deferred` and invalid input. A group
-/// leaves this list in the change that writes its first command.
-const DEFERRED_GROUPS: &[&str] = &["pkg "];
-
-fn is_deferred(command: &str) -> bool {
-    DEFERRED_GROUPS
-        .iter()
-        .any(|group| command.starts_with(group))
-}
-
 #[test]
 fn every_subcommand_has_a_row_for_success_and_one_for_invalid_input() {
     for (command, codes) in codes_of_the_table() {
-        let answer = if is_deferred(&command) { 6 } else { 0 };
         assert!(
-            codes.contains(&answer) && codes.contains(&2),
+            codes.contains(&0) && codes.contains(&2),
             "`{command}` has rows for {codes:?} only"
         );
-    }
-}
-
-#[test]
-fn a_deferred_command_only_ever_says_deferred() {
-    for row in TABLE.iter().filter(|row| is_deferred(row.command)) {
-        match row.answer {
-            Answer::Refused("module.deferred") => assert_eq!(row.code, 6, "`{}`", row.command),
-            Answer::Refused("input.invalid") => assert_eq!(row.code, 2, "`{}`", row.command),
-            _ => panic!(
-                "`{}` is listed as deferred and has another row",
-                row.command
-            ),
-        }
     }
 }
 

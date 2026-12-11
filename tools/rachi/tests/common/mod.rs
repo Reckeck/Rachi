@@ -3,6 +3,8 @@
 
 #![allow(dead_code)]
 
+pub mod daemon;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -156,4 +158,5 @@ pub fn catalog() -> ErrorCatalog {
         .with(rachi_snap::errors::ALL)
         .with(rachi_tx::errors::ALL)
         .with(rachi_module::errors::ALL)
+        .with(rachi_pkg_core::errors::ALL)
 }

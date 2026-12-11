@@ -93,6 +93,54 @@ expression: schema
       "summary": "The command failed for a reason that has no id of its own"
     },
     {
+      "code": 2,
+      "details": [
+        {
+          "description": "The longest line allowed, in bytes",
+          "name": "limit",
+          "required": true
+        }
+      ],
+      "id": "ipc.frame_too_large",
+      "summary": "A line is longer than the protocol allows; the connection is closed"
+    },
+    {
+      "code": 2,
+      "details": [
+        {
+          "description": "What the parser says, not localised",
+          "name": "reason",
+          "required": false
+        }
+      ],
+      "id": "ipc.invalid_message",
+      "summary": "A line is not a message of the protocol"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "How many messages the server keeps for one connection",
+          "name": "queue",
+          "required": true
+        }
+      ],
+      "id": "ipc.slow_consumer",
+      "summary": "The client did not read its events in time; the connection is closed"
+    },
+    {
+      "code": 2,
+      "details": [
+        {
+          "description": "The topic nobody answers",
+          "name": "topic",
+          "required": true
+        }
+      ],
+      "id": "ipc.unknown_topic",
+      "summary": "The service has no such topic; the other topics of the request stand"
+    },
+    {
       "code": 4,
       "details": [
         {
@@ -244,6 +292,161 @@ expression: schema
       ],
       "id": "module.unsupported",
       "summary": "The module is disabled, not installed or lacks the capability"
+    },
+    {
+      "code": 4,
+      "details": [
+        {
+          "description": "The file",
+          "name": "path",
+          "required": true
+        },
+        {
+          "description": "What is wrong with it",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "id": "pkg.applied_invalid",
+      "summary": "The record of what was applied cannot be read; deleting the file is safe"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "Id of the backend",
+          "name": "backend",
+          "required": true
+        },
+        {
+          "description": "What went wrong, not localised",
+          "name": "reason",
+          "required": false
+        }
+      ],
+      "id": "pkg.backend_failed",
+      "summary": "The backend process crashed, hung or broke the protocol; the next call starts it again"
+    },
+    {
+      "code": 1,
+      "details": [],
+      "id": "pkg.busy",
+      "summary": "Another operation is changing packages; one runs at a time"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "Id of the backend",
+          "name": "backend",
+          "required": true
+        },
+        {
+          "description": "The package the mirror no longer has",
+          "name": "package",
+          "required": false
+        }
+      ],
+      "id": "pkg.db_stale",
+      "summary": "The package database is older than the mirror; update first"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "Id of the backend that failed",
+          "name": "backend",
+          "required": true
+        },
+        {
+          "description": "Whether the set of installed packages changed",
+          "name": "changed",
+          "required": true
+        },
+        {
+          "description": "What the tool said, not localised",
+          "name": "reason",
+          "required": false
+        },
+        {
+          "description": "Id of the transaction the operation ran in",
+          "name": "tx",
+          "required": false
+        },
+        {
+          "description": "Whether the change was taken back by rolling the transaction back",
+          "name": "rolled_back",
+          "required": false
+        },
+        {
+          "description": "The outcome of that rollback: applied or needs_reboot",
+          "name": "outcome",
+          "required": false
+        }
+      ],
+      "id": "pkg.failed",
+      "summary": "The operation failed; the details say what it left behind"
+    },
+    {
+      "code": 4,
+      "details": [
+        {
+          "description": "The file",
+          "name": "path",
+          "required": true
+        },
+        {
+          "description": "What is wrong with it, key by key",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "description": "The same as a list of {key, message}",
+          "name": "findings",
+          "required": false
+        }
+      ],
+      "id": "pkg.manifest_invalid",
+      "summary": "packages.toml cannot be read; the file is left as it is"
+    },
+    {
+      "code": 2,
+      "details": [
+        {
+          "description": "Id of the backend that was asked",
+          "name": "backend",
+          "required": true
+        },
+        {
+          "description": "The name nobody knows",
+          "name": "package",
+          "required": true
+        }
+      ],
+      "id": "pkg.not_found",
+      "summary": "The source has no package of this name"
+    },
+    {
+      "code": 3,
+      "details": [
+        {
+          "description": "Id of the backend",
+          "name": "backend",
+          "required": true
+        },
+        {
+          "description": "The package to be built",
+          "name": "package",
+          "required": true
+        },
+        {
+          "description": "Checksum of the recipe to confirm",
+          "name": "sha256",
+          "required": true
+        }
+      ],
+      "id": "pkg.review_required",
+      "summary": "A person has to read the build recipe and confirm its checksum"
     },
     {
       "code": 1,

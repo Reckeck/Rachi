@@ -2,4 +2,3 @@
 
 pub mod backends;
 pub mod helper;
-pub mod topics;

@@ -271,7 +271,7 @@ expression: "rachi_pkg_core::engine::schemas()"
     "description": "What a changing operation did.",
     "properties": {
       "changed": {
-        "description": "Whether the system is another one now: false for an empty plan and\nfor a dry run.",
+        "description": "Whether the system is another one now: false for an empty plan, for\na dry run and for an installation of what was there already.",
         "type": "boolean"
       },
       "diff": {

@@ -21,6 +21,7 @@ engine.
 | `plan` | `sync(&Diff, prune) -> Plan` (steps per backend, installs and drift before removals, `extra` only with prune, `unmanaged` never, warnings), `choose(name, hits)`; `schema()` | written |
 | `protocol` | `Handshake`, `Call` with `Method`, `Answer` with `Event`, `error_of`, `schemas()`: JSON lines over the standard streams, with the codec of `rachi-ipc` | written |
 | `serve` | the loop of a backend process: one call after the other, a cancel heard during a call | written |
+| `service` | `Daemon`: the topics `pkg.*` over the engine as a service of `rachi-ipc`, the one place for a change, the events; the types of the requests, which a client uses too; the port `Sources` (which backends are on) | written |
 | `process` | `ProcessBackend`: a backend that is another process, with `Patience` (the limits of waiting) | written |
 | `mem` | `MemBackend`: a source and a machine in memory, with failures and delays on order; `Snapshot` of both as data | written |
 | `engine` | `Engine`: reads and changes over the enabled backends; `Control`, the results (`Change`, `Answered`, `Compared`, `Planned`, `EngineError`), `schemas()`; the port `SystemSteps` with `SystemOp` and `SystemOutcome` | written |
@@ -40,7 +41,7 @@ how it is read, whatever the id:
 
 `Manifest::add(package, shape)` and `remove` edit the text in place: comments, order, unknown keys
 and other sections stay byte for byte. A section that is not there is made in the `shape` given
-(default `packages`); one that is there keeps its own. Adding what is there with another version
+(by the backend when none is: `mise` is `tools`, `box` and `oci` are tables, the others `packages`); one that is there keeps its own. Adding what is there with another version
 replaces the version; settings are merged. In a `packages` section the settings belong to the
 section and are written only when it is made. A file that is not valid (not UTF-8, bad TOML, a
 section of no known shape, a wrong type, a name twice) gives every finding at once as

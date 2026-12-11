@@ -4,7 +4,7 @@
 //! record read when it began, makes the calls to the backends and writes
 //! the files after each call that succeeded.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rachi_agent::AgentError;
 use rachi_host::Host;
@@ -32,7 +32,7 @@ pub struct InstallRequest {
     /// same or none.
     pub settings: Map<String, Value>,
     /// How a section that is not in the manifest yet is written.
-    pub shape: Shape,
+    pub shape: Option<Shape>,
 }
 
 impl InstallRequest {
@@ -165,10 +165,11 @@ impl<'op, 'run, H: Host> Session<'op, 'run, H> {
     fn record_install(
         &mut self,
         packages: &[PkgRef],
-        shape: Shape,
+        shape: Option<Shape>,
     ) -> std::result::Result<(), EngineError> {
         let mut changed = false;
         for package in packages {
+            let shape = shape.unwrap_or_else(|| Shape::usual(&package.backend));
             changed |= self.manifest.add(package, shape);
         }
         if changed {
@@ -218,6 +219,11 @@ impl<'op, 'run, H: Host> Session<'op, 'run, H> {
         self.save_applied()?;
         let after = self.engine.installed();
         let diff = self.engine.compare(&self.manifest, &self.applied, &after);
+        let changed = !self.control.dry_run()
+            && self
+                .done
+                .iter()
+                .any(|step| made_a_difference(step, &self.installed, &after));
         let mut unavailable = self.installed.unavailable;
         for late in after.unavailable {
             if !unavailable.contains(&late) {
@@ -225,12 +231,47 @@ impl<'op, 'run, H: Host> Session<'op, 'run, H> {
             }
         }
         Ok(Change {
-            changed: !self.control.dry_run() && !self.done.is_empty(),
+            changed,
             done: self.done,
             warnings,
             unavailable,
             diff,
         })
+    }
+}
+
+/// Name, version, and the version as it was asked for.
+type Listed = (String, Option<String>, Option<String>);
+
+/// Whether a call left another system behind. An installation of what is
+/// there already does not: the backend lists the same packages as before.
+/// Where that cannot be told, it did: an update also changes packages nobody
+/// asked for, and a setting is not in the list.
+fn made_a_difference(step: &Done, before: &Installed, after: &Installed) -> bool {
+    let listed = |installed: &Installed| -> Option<BTreeSet<Listed>> {
+        installed.answered.contains(&step.backend).then(|| {
+            installed
+                .packages
+                .iter()
+                .filter(|info| info.backend == step.backend)
+                .map(|info| {
+                    (
+                        info.name.clone(),
+                        info.version.clone(),
+                        info.requested.clone(),
+                    )
+                })
+                .collect()
+        })
+    };
+    let told = step.verb != Verb::Update
+        && step
+            .packages
+            .iter()
+            .all(|package| package.settings.is_empty());
+    match (listed(before), listed(after)) {
+        (Some(before), Some(after)) if told => before != after,
+        _ => true,
     }
 }
 

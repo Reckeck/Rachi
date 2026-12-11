@@ -1,0 +1,39 @@
+---
+source: tools/rachi/tests/pkg.rs
+expression: "said.join(\"\\n\")"
+---
+$ rachi pkg search editor
+pacman  editor 1.0
+
+$ rachi pkg search nobody
+nothing found
+
+$ rachi pkg info editor
+pacman  editor 1.0
+  the package editor in memory
+  not installed
+
+$ rachi pkg install editor --dry-run
+would install  pacman  editor
+
+$ rachi pkg install editor
+installed  pacman  editor
+
+$ rachi pkg list
+pacman  editor 1.0
+
+$ rachi pkg diff
+the system is as the manifest says
+
+$ rachi pkg install editor
+installed  pacman  editor
+it was so already
+
+$ rachi pkg remove editor
+removed  pacman  editor
+
+$ rachi pkg list
+nothing installed
+
+$ rachi pkg sync
+nothing to do

@@ -18,4 +18,5 @@ pub mod plan;
 pub mod process;
 pub mod protocol;
 pub mod serve;
+pub mod service;
 pub mod types;

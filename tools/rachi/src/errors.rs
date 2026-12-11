@@ -13,6 +13,8 @@ pub fn catalog() -> ErrorCatalog {
         .with(rachi_snap::btrfs::errors::ALL)
         .with(rachi_tx::errors::ALL)
         .with(rachi_module::errors::ALL)
+        .with(rachi_pkg_core::errors::ALL)
+        .with(rachi_ipc::types::errors::ALL)
 }
 
 pub fn schema() -> Result<Value, AgentError> {

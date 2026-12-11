@@ -18,19 +18,27 @@ only; the logic lives in the `rachi-*` crates so that other front ends share it.
 | `rachi config validate` | checks the user's layer and the `schema` field of the machine's files | 0, 1, 2, 4 | no | nothing |
 | `rachi config diff` | lists where the user's layer differs from the defaults | 0, 1, 2, 4 | no | nothing |
 | `rachi config reset [<key>] [--dry-run]` | drops a key, a file or the whole user's layer | 0, 1, 2 | no | the user's layer |
-| `rachi pkg search <query> [--via <id>]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
-| `rachi pkg info <package> [--via <id>]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
-| `rachi pkg list [--via <id>]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
-| `rachi pkg diff [--via <id>]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
-| `rachi pkg install <package>… [--via <id>] [--dry-run]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
-| `rachi pkg remove <package>… [--via <id>] [--dry-run]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
-| `rachi pkg update [--via <id>] [--dry-run]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
-| `rachi pkg sync [--prune] [--via <id>] [--dry-run]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
+| `rachi pkg search <query> [--via <id>]` | searches every enabled source; a source that could not answer is named under `unavailable` and the others stand | 0, 2, 6 | no | nothing |
+| `rachi pkg info <package> [--via <id>]` | describes a package as each source knows it | 0, 2, 6 | no | nothing |
+| `rachi pkg list [--via <id>]` | lists the packages that were asked for, not their dependencies | 0, 2, 6 | no | nothing |
+| `rachi pkg diff` | compares the manifest (`~/.config/rachi/packages.toml`) with the system | 0, 2, 4 | no | nothing |
+| `rachi pkg install <package>… [--via <id>] [--version <v>] [--set <key>=<value>] [--dry-run]` | installs, then writes the manifest. Without `--via` the source is the first by priority that has the package. `--image` is another name of `--version`, for `oci` | 0, 1, 2, 3, 4, 6 | asked through polkit for system packages | the packages, the manifest, the record of what was applied; system packages inside a transaction |
+| `rachi pkg remove <package>… [--via <id>] [--dry-run]` | removes, then writes the manifest | 0, 1, 2, 3, 4, 6 | the same | the same |
+| `rachi pkg update [--via <id>] [--dry-run]` | updates everything the sources have installed | 0, 1, 2, 3, 4, 6 | the same | the packages |
+| `rachi pkg sync [--prune] [--dry-run]` | brings the system to the manifest and never writes it; the second run does nothing. `--prune` also removes what was installed from the manifest and left it since, never what was installed past `rachi` | 0, 1, 2, 3, 4 | the same | the packages, the record |
 | `rachi module list [--kind <kind>]` | lists every installed module (`rachi-module`): address, the list that enables it (`system`, `user`, both or `no`), capabilities, the findings of its manifest; then the modules an enabled list names that are not installed, the files that are no manifest, and the findings over the whole set. Sorted by address. Findings do not change the exit code: telling them is `doctor`'s job. Without a home directory only the system's list is read, and the output says so (`user_list_read`) | 0, 2, 4 | no | nothing |
 | `rachi module info <kind>.<id>` | prints the manifest of one module, the lists that enable it, its findings (own and over the set), the installed modules that require it and the ones it conflicts with (declared on either side). An address that is not `<kind>.<id>` is `input.invalid`, one nobody installed is `module.not_installed` | 0, 2, 4 | no | nothing |
 | `rachi module enable <kind>.<id> [--dry-run]` | enables a module with the requirements that are not enabled yet (the plan of `rachi-module`: they come first, the module last) and prints the steps; a module that is enabled already gives no steps, so repeating it changes nothing. A `pkg` module goes into the user's list, every other kind into the system's. Nothing starts or stops a service | 0, 1, 2, 3 | the system's list only | the user's list (`~/.config/rachi/modules.toml`, no transaction) or the system's (`/etc/rachi/modules.toml`; guarded like `tx begin`, joins the open transaction) |
 | `rachi module disable <kind>.<id> [--dry-run]` | disables one module and prints the step; its data stays. It refuses a module that another enabled module requires (`module.required_by`) and a protected one (`module.protected`): it never takes dependants down with it | 0, 1, 2, 3 | the system's list only | the same lists |
-| `rachi schema errors\|state\|doctor\|tx\|config\|modules` | prints a JSON Schema: the exit codes and every error id with the fields of its `details`, or what the command prints (for `tx` the state file too, for `config` every configuration file, for `modules` the manifest, `list`, `info`, the findings over the set and the plan of `enable`/`disable`) | 0, 2 | no | nothing |
+| `rachi schema errors\|state\|doctor\|tx\|config\|modules\|packages` | prints a JSON Schema: the exit codes and every error id with the fields of its `details`, or what the command prints (for `tx` the state file too, for `config` every configuration file, for `modules` the manifest, `list`, `info`, the findings over the set and the plan of `enable`/`disable`) | 0, 2 | no | nothing |
+
+`rachi pkg` is a client of `rachi-pkgd`. It connects to the daemon of the session; where there is none (root, a system
+without a session) it starts `rachi-pkgd` from its own directory on a private socket for this one command. The steps of
+a change go to standard error, a line each. In a terminal, without `--json`, `pkttyagent` is started for the time of the
+command, so that polkit can ask for the password there; without a terminal nobody is asked, and a step that needs a
+confirmation is `auth.required` (3) unless a rule of polkit allows it. Ctrl-C asks the operation to stop and waits for
+its answer, which says what was left; a second one leaves at once and the daemon goes on. `--root` is refused: the
+daemon works on the running system. Never run yet: the password in a terminal, and root against the real helper.
 
 All take `--json`. Under `--dry-run` a command changes nothing and gives the same refusals.
 

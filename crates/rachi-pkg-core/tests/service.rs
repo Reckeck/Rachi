@@ -14,9 +14,8 @@ use rachi_pkg_core::backend::{Job, PkgBackend, Result};
 use rachi_pkg_core::engine::{Answered, Change, Compared, Engine};
 use rachi_pkg_core::errors;
 use rachi_pkg_core::mem::MemBackend;
+use rachi_pkg_core::service::{About, Daemon, Ended, Ending, Running, Sources};
 use rachi_pkg_core::types::{BackendId, Phase, PkgInfo, PkgRef, PkgUpdate, Progress};
-use rachi_pkgd::daemon::backends::Sources;
-use rachi_pkgd::daemon::topics::{About, Daemon, Ended, Ending, Running};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -98,6 +97,10 @@ struct MemSources {
 impl Sources for MemSources {
     fn enabled(&self) -> Result<Vec<BackendId>> {
         Ok(self.enabled.lock().unwrap().clone())
+    }
+
+    fn is_installed(&self, backend: &BackendId) -> Result<bool> {
+        Ok(backend.as_str() == "flatpak")
     }
 
     fn engine(&self, enabled: &[BackendId]) -> Result<Engine<RealHost>> {
@@ -327,7 +330,10 @@ fn a_module_enabled_meanwhile_is_there_at_the_next_request() {
     let mut client = world.client();
     let wanted = json!({"query": "extra", "via": "flatpak"});
     let refused = refusal(client.request("pkg.search", wanted.clone()));
-    assert_eq!(refused.id, "input.invalid");
+    assert_eq!(refused.id, "module.unsupported");
+    assert_eq!(refused.details["module"], "pkg.flatpak");
+    let unknown = refusal(client.request("pkg.list", json!({"via": "nobody"})));
+    assert_eq!(unknown.id, "input.invalid");
     world.enabled.lock().unwrap().push(id("flatpak"));
     let found: Answered<PkgRef> = read(client.request("pkg.search", wanted));
     assert_eq!(found.items[0].name, "extra");

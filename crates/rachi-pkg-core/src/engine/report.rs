@@ -72,8 +72,8 @@ pub struct Done {
 pub struct Change {
     /// The calls that succeeded, in the order they were made.
     pub done: Vec<Done>,
-    /// Whether the system is another one now: false for an empty plan and
-    /// for a dry run.
+    /// Whether the system is another one now: false for an empty plan, for
+    /// a dry run and for an installation of what was there already.
     pub changed: bool,
     /// The warnings of the plan of `sync`.
     pub warnings: Vec<Warning>,

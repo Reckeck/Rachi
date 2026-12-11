@@ -51,6 +51,17 @@ pub enum Shape {
     Tables,
 }
 
+impl Shape {
+    /// How a section of `backend` is written when the file has none yet.
+    pub fn usual(backend: &BackendId) -> Self {
+        match backend.as_str() {
+            "mise" => Self::Tools,
+            "box" | "oci" => Self::Tables,
+            _ => Self::Packages,
+        }
+    }
+}
+
 /// What is wrong at a key of the file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Finding {

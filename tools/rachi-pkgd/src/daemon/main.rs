@@ -13,9 +13,9 @@ use clap::Parser;
 use rachi_agent::{AgentError, OutputFlags, emit};
 use rachi_ipc::server::{Options, Server, Stopper};
 use rachi_paths::{SystemPaths, UserPaths};
+use rachi_pkg_core::service::{Daemon, SERVICE};
 use rachi_pkgd::daemon::backends::SystemSources;
 use rachi_pkgd::daemon::helper::Bus;
-use rachi_pkgd::daemon::topics::{Daemon, SERVICE};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 

@@ -16,6 +16,7 @@ use rachi_paths::{SystemPaths, UserPaths};
 use rachi_pkg_core::backend::{Job, PkgBackend, Result};
 use rachi_pkg_core::engine::Engine;
 use rachi_pkg_core::process::{Patience, ProcessBackend, Started, Starter};
+use rachi_pkg_core::service::Sources;
 use rachi_pkg_core::types::{BackendId, PkgInfo, PkgRef, PkgUpdate};
 
 use super::helper::{Bus, HelperSteps};
@@ -26,15 +27,6 @@ const MODULE_PREFIX: &str = "pkg.";
 const PROGRAM_PREFIX: &str = "rachi-pkg-backend-";
 /// How long a backend process has to end by itself once its input is closed.
 const FAREWELL: Duration = Duration::from_secs(2);
-
-/// Where the daemon gets its backends from.
-pub trait Sources: Send + Sync + 'static {
-    /// The backends that are on now. Asked at every request: a module may
-    /// have been enabled since the last one.
-    fn enabled(&self) -> Result<Vec<BackendId>>;
-
-    fn engine(&self, enabled: &[BackendId]) -> Result<Engine<RealHost>>;
-}
 
 /// The backends of the running system: `pacman` always, and a process for
 /// every enabled module of the kind `pkg`.
@@ -95,6 +87,11 @@ impl Sources for SystemSources {
             }
         }
         Ok(ids)
+    }
+
+    fn is_installed(&self, backend: &BackendId) -> Result<bool> {
+        let registry = Registry::read(&mut RealHost, &self.system)?;
+        Ok(registry.get(&format!("{MODULE_PREFIX}{backend}")).is_some())
     }
 
     fn engine(&self, enabled: &[BackendId]) -> Result<Engine<RealHost>> {

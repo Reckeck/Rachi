@@ -1,4 +1,6 @@
-//! The topics the daemon answers and the events it sends.
+//! The package daemon as a service of `rachi-ipc`: the topics it answers,
+//! what they are asked with, and the events it sends. A client uses the same
+//! types.
 //!
 //! An operation belongs to the daemon, not to the client that asked for it:
 //! a window that closes does not end it. Every request is answered from a
@@ -10,23 +12,21 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 
-use rachi_agent::AgentError;
-use rachi_host::RealHost;
-use rachi_ipc::server::{Publisher, Reply, Request, Service};
-use rachi_ipc::types::{Hello, PROTOCOL_VERSION};
-use rachi_pkg_core::engine::{
+use crate::engine::{
     Change, Control, Engine, EngineError, Event, Failure, InstallRequest, RemoveRequest,
     UpdateRequest,
 };
-use rachi_pkg_core::errors;
-use rachi_pkg_core::manifest::Shape;
-use rachi_pkg_core::types::{BackendId, TxCtx};
+use crate::errors;
+use crate::manifest::Shape;
+use crate::types::{BackendId, TxCtx};
+use rachi_agent::{AgentError, ids};
+use rachi_host::RealHost;
+use rachi_ipc::server::{Publisher, Reply, Request, Service};
+use rachi_ipc::types::{Hello, PROTOCOL_VERSION};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-
-use super::backends::Sources;
 
 /// The name of the daemon, as in the name of its socket.
 pub const SERVICE: &str = "pkgd";
@@ -54,20 +54,20 @@ const TOPICS: [&str; 14] = [
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct SearchData {
     pub query: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<BackendId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct InfoData {
     pub name: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<BackendId>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub struct ListData {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<BackendId>,
 }
 
@@ -75,6 +75,18 @@ pub struct ListData {
 pub struct PlanData {
     #[serde(default)]
     pub prune: bool,
+}
+
+/// Where the service gets its backends from.
+pub trait Sources: Send + Sync + 'static {
+    /// The backends that are on now. Asked at every request: a module may
+    /// have been enabled since the last one.
+    fn enabled(&self) -> Result<Vec<BackendId>, AgentError>;
+
+    /// Whether a module for the backend is installed, enabled or not.
+    fn is_installed(&self, backend: &BackendId) -> Result<bool, AgentError>;
+
+    fn engine(&self, enabled: &[BackendId]) -> Result<Engine<RealHost>, AgentError>;
 }
 
 /// What every change is asked with.
@@ -90,14 +102,14 @@ pub struct How {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct InstallData {
     pub names: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<BackendId>,
     #[serde(default)]
     pub version: Option<String>,
     #[serde(default)]
     pub settings: Map<String, Value>,
     #[serde(default)]
-    pub shape: Shape,
+    pub shape: Option<Shape>,
     #[serde(flatten)]
     pub how: How,
 }
@@ -105,7 +117,7 @@ pub struct InstallData {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct RemoveData {
     pub names: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<BackendId>,
     #[serde(flatten)]
     pub how: How,
@@ -115,7 +127,7 @@ pub struct RemoveData {
 pub struct UpdateData {
     #[serde(default)]
     pub names: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<BackendId>,
     #[serde(flatten)]
     pub how: How,
@@ -248,6 +260,11 @@ impl Daemon {
         self.0.requests.load(Ordering::SeqCst) > 0
     }
 
+    /// Whether a change is under way.
+    pub fn is_changing(&self) -> bool {
+        locked(&self.0.slot).is_some()
+    }
+
     /// Takes no new change and asks the running one to stop.
     pub fn stop(&self) {
         self.0.stopping.store(true, Ordering::SeqCst);
@@ -267,9 +284,21 @@ impl Inner {
     }
 
     /// The engine over the backends that are on now. One that is in use goes
-    /// on being used by whoever has it.
-    fn engine(&self) -> Result<Arc<Engine<RealHost>>, AgentError> {
+    /// on being used by whoever has it. `via` that is installed and off is
+    /// told apart from one nobody knows, which the engine refuses.
+    fn engine(&self, via: Option<&BackendId>) -> Result<Arc<Engine<RealHost>>, AgentError> {
         let enabled = self.sources.enabled()?;
+        if let Some(via) = via
+            && !enabled.contains(via)
+            && self.sources.is_installed(via)?
+        {
+            let module = format!("pkg.{via}");
+            return Err(AgentError::new(
+                ids::MODULE_UNSUPPORTED,
+                format!("the module `{module}` is not enabled: `rachi module enable {module}`"),
+            )
+            .detail("module", module));
+        }
         let mut built = locked(&self.engine);
         if let Some((with, engine)) = &*built
             && *with == enabled
@@ -315,10 +344,11 @@ impl Inner {
         &self,
         operation: &str,
         how: How,
+        via: Option<&BackendId>,
         run: impl FnOnce(&Engine<RealHost>, &mut Control<'_>) -> Result<Change, EngineError>,
     ) -> Result<Value, AgentError> {
         let (place, cancel) = self.take_place(operation)?;
-        let engine = self.engine()?;
+        let engine = self.engine(via)?;
         self.may_ask.store(how.ask, Ordering::SeqCst);
         let mut tell = |step: Event| {
             let running = Running {
@@ -360,24 +390,28 @@ impl Inner {
         match request.topic.as_str() {
             SEARCH => {
                 let data: SearchData = read(request)?;
-                json(&self.engine()?.search(&data.query, data.via.as_ref())?)
+                let engine = self.engine(data.via.as_ref())?;
+                json(&engine.search(&data.query, data.via.as_ref())?)
             }
             INFO => {
                 let data: InfoData = read(request)?;
-                json(&self.engine()?.info(&data.name, data.via.as_ref())?)
+                let engine = self.engine(data.via.as_ref())?;
+                json(&engine.info(&data.name, data.via.as_ref())?)
             }
             LIST => {
                 let data: ListData = read(request)?;
-                json(&self.engine()?.list_installed(data.via.as_ref())?)
+                let engine = self.engine(data.via.as_ref())?;
+                json(&engine.list_installed(data.via.as_ref())?)
             }
             UPDATES => {
                 let data: ListData = read(request)?;
-                json(&self.engine()?.list_updates(data.via.as_ref())?)
+                let engine = self.engine(data.via.as_ref())?;
+                json(&engine.list_updates(data.via.as_ref())?)
             }
-            DIFF => json(&self.engine()?.diff()?),
+            DIFF => json(&self.engine(None)?.diff()?),
             PLAN => {
                 let data: PlanData = read(request)?;
-                json(&self.engine()?.plan(data.prune)?)
+                json(&self.engine(None)?.plan(data.prune)?)
             }
             INSTALL => {
                 let data: InstallData = read(request)?;
@@ -388,7 +422,7 @@ impl Inner {
                     settings: data.settings,
                     shape: data.shape,
                 };
-                self.change(INSTALL, data.how, |engine, control| {
+                self.change(INSTALL, data.how, wanted.via.as_ref(), |engine, control| {
                     engine.install(&wanted, control)
                 })
             }
@@ -398,7 +432,7 @@ impl Inner {
                     names: data.names,
                     via: data.via,
                 };
-                self.change(REMOVE, data.how, |engine, control| {
+                self.change(REMOVE, data.how, wanted.via.as_ref(), |engine, control| {
                     engine.remove(&wanted, control)
                 })
             }
@@ -408,13 +442,13 @@ impl Inner {
                     names: data.names,
                     via: data.via,
                 };
-                self.change(UPDATE, data.how, |engine, control| {
+                self.change(UPDATE, data.how, wanted.via.as_ref(), |engine, control| {
                     engine.update(&wanted, control)
                 })
             }
             SYNC => {
                 let data: SyncData = read(request)?;
-                self.change(SYNC, data.how, |engine, control| {
+                self.change(SYNC, data.how, None, |engine, control| {
                     engine.sync(data.prune, control)
                 })
             }

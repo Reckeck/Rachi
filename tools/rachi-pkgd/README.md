@@ -21,7 +21,6 @@ This is a platform crate: it may name system paths and the system package manage
 | `helper::core` | the steps of one privileged operation and what a failure leaves |
 | `helper::service` | the D-Bus interface over the core, the question to polkit, the one place for an operation |
 | `mailbox` | messages from the thread of an operation to the async code that waits |
-| `daemon::topics` | the topics the daemon answers and its events, the one place for a change |
 | `daemon::backends` | which backends are on, the engine over them, a backend process started on demand |
 | `daemon::helper` | the steps that need root, asked of the helper over the bus |
 
@@ -121,7 +120,7 @@ daemon has to be installed. Never run yet: the system bus, the activation, the r
 
 ### The daemon
 
-It serves `rachi-ipc` on `$XDG_RUNTIME_DIR/rachi/pkgd.sock` (`--socket PATH`, or `--socket-on-stdin` when the service
+The service is `rachi_pkg_core::service`; here are its backends, its way to the helper and its process. It serves `rachi-ipc` on `$XDG_RUNTIME_DIR/rachi/pkgd.sock` (`--socket PATH`, or `--socket-on-stdin` when the service
 manager made the socket).
 
 | Topic | Data → answer |
@@ -146,7 +145,7 @@ On SIGTERM or SIGINT the daemon takes no new change, asks the running one to sto
 `--exit-when-idle SECONDS` it ends once nobody is connected and nothing runs. The units are in
 `distributions/arch/packaging/pkgd`.
 
-Tests: `tests/daemon.rs` over a real socket with backends in memory, `tests/daemon_helper.rs` with the helper on a
+Tests: the service itself in `rachi-pkg-core` (`tests/service.rs`, over a real socket with backends in memory), `tests/daemon_helper.rs` with the helper on a
 real bus of the test's own. The binary was run by hand over a real `pacman` for reading only. Never run: as a user unit,
 against the real helper, with a real backend process of a module.
 
