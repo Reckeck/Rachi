@@ -27,7 +27,9 @@ pub fn render(spec: &Spec, volumes: &[Volume], pulled: bool) -> String {
     for volume in volumes {
         text.push_str(&format!("Volume={}:{}\n", volume.name, volume.path));
     }
-    text.push_str("\n[Install]\nWantedBy=default.target\n");
+    // Quadlet would put the service after the network is up, and a machine
+    // without one waits a minute and a half; the image is here already.
+    text.push_str("\n[Quadlet]\nDefaultDependencies=false\n\n[Install]\nWantedBy=default.target\n");
     text
 }
 

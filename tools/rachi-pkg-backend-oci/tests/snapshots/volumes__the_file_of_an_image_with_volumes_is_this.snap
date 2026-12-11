@@ -13,5 +13,8 @@ Pull=never
 Volume=2-db-_2fdocker_2dentrypoint_2dinitdb_2ed:/docker-entrypoint-initdb.d
 Volume=2-db-_2fpgdata:/pgdata
 
+[Quadlet]
+DefaultDependencies=false
+
 [Install]
 WantedBy=default.target

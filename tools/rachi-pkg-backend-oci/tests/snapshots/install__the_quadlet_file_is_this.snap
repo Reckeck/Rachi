@@ -11,5 +11,8 @@ Description=Container postgres
 Image=docker.io/library/postgres:17
 Pull=never
 
+[Quadlet]
+DefaultDependencies=false
+
 [Install]
 WantedBy=default.target

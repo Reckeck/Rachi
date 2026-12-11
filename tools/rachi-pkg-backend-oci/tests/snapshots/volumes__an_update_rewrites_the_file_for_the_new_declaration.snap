@@ -3,6 +3,6 @@ source: tools/rachi-pkg-backend-oci/tests/volumes.rs
 expression: "host.transcript()[mark..].join(\"\\n\")"
 ---
 run: env LC_ALL=C podman pull docker.io/library/postgres:17
-write: /home/test/.config/containers/systemd/db.container mode 644, 291 bytes
+write: /home/test/.config/containers/systemd/db.container mode 644, 328 bytes
 run: env LC_ALL=C systemctl --user --no-ask-password --no-pager daemon-reload
 run: env LC_ALL=C systemctl --user --no-ask-password --no-pager restart db.service
