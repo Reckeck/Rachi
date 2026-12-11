@@ -258,9 +258,9 @@ fn assert_rachi_agrees(agent: &mut Agent) {
     let report: Value = serde_json::from_str(printed.lines().next().unwrap_or_default())
         .expect("rachi doctor prints one JSON document");
     for finding in report["findings"].as_array().expect("a list of findings") {
-        assert!(
-            finding["severity"] != "critical",
-            "a critical finding on a fresh system: {finding}"
+        assert_eq!(
+            finding["severity"], "info",
+            "doctor warns on a fresh system"
         );
     }
 }
