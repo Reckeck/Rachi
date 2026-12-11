@@ -2,6 +2,8 @@
 
 mod boot;
 mod journal;
+mod pkg;
+mod pkg_system;
 mod snapshots;
 mod space;
 mod tx;
@@ -9,6 +11,8 @@ mod units;
 
 pub use boot::{BootPartition, FALLBACK_CONFIG, LOADER_CONFIG, RESUME_OFFSET};
 pub use journal::{JOURNAL_ERRORS, Journal};
+pub use pkg::{BACKEND_INCOMPATIBLE, MANIFEST_INVALID, MODULE_DISABLED_SECTION, PackageManifest};
+pub use pkg_system::{DB_DAMAGED, DB_LOCKED, GUARD_HOOK_MISSING, GuardHook, PackageDatabase};
 pub use snapshots::{
     NO_CONFIG, ROLLBACK_DONE, ROLLBACK_INTERRUPTED, ROLLBACK_SPARE_MODULES, ROLLBACK_STRAY_IMAGE,
     RootRollback, SNAPSHOT_SPACE_LOW, SnapshotConfig, SnapshotSpace, StrayImage,
@@ -38,5 +42,8 @@ pub fn all() -> Vec<Box<dyn Check>> {
         Box::new(Units),
         Box::new(RootSpace),
         Box::new(Journal),
+        Box::new(PackageManifest),
+        Box::new(PackageDatabase),
+        Box::new(GuardHook),
     ]
 }

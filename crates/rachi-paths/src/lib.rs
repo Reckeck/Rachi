@@ -174,10 +174,31 @@ impl SystemPaths {
         self.state_dir().join("pkg")
     }
 
+    /// Where the package manager looks for the hooks the system ships.
+    pub fn package_hooks_dir(&self) -> PathBuf {
+        self.root.join("usr/share/libalpm/hooks")
+    }
+
+    /// The hook that makes the package manager refuse to run while the
+    /// system waits for a restart.
+    pub fn package_guard_hook(&self) -> PathBuf {
+        self.package_hooks_dir().join("00-rachi-guard.hook")
+    }
+
+    /// The script that hook runs.
+    pub fn package_guard_script(&self) -> PathBuf {
+        self.hooks_dir().join("pacman-guard")
+    }
+
+    /// The directory of the package database; it holds the lock.
+    pub fn package_db_dir(&self) -> PathBuf {
+        self.root.join("var/lib/pacman")
+    }
+
     /// Present while the package manager changes its database, and left
     /// behind when it was killed.
     pub fn package_db_lock(&self) -> PathBuf {
-        self.root.join("var/lib/pacman/db.lck")
+        self.package_db_dir().join("db.lck")
     }
 }
 
@@ -415,6 +436,15 @@ mod tests {
         assert_eq!(system.hooks_dir(), root.join("usr/share/rachi/hooks"));
         assert_eq!(system.pkg_state_dir(), root.join("var/lib/rachi/pkg"));
         assert_eq!(system.package_db_lock(), root.join("var/lib/pacman/db.lck"));
+        assert_eq!(system.package_db_dir(), root.join("var/lib/pacman"));
+        assert_eq!(
+            system.package_guard_hook(),
+            root.join("usr/share/libalpm/hooks/00-rachi-guard.hook")
+        );
+        assert_eq!(
+            system.package_guard_script(),
+            root.join("usr/share/rachi/hooks/pacman-guard")
+        );
         assert_eq!(system.modules_config(), root.join("etc/rachi/modules.toml"));
     }
 

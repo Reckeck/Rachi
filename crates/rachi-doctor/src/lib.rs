@@ -12,7 +12,7 @@ use std::fmt;
 
 use rachi_agent::AgentError;
 use rachi_host::{Host, HostError};
-use rachi_paths::SystemPaths;
+use rachi_paths::{SystemPaths, UserPaths};
 use rachi_snap::SnapshotFs;
 use rachi_tx::{Recovered, Transactions};
 use schemars::JsonSchema;
@@ -34,6 +34,9 @@ pub struct Context<'system> {
     pub host: &'system mut dyn Host,
     pub paths: &'system SystemPaths,
     pub fs: &'system dyn SnapshotFs,
+    /// Where the user's files are, when a home directory is known. A check
+    /// over those files looks at nothing without it.
+    pub user: Option<&'system UserPaths>,
 }
 
 impl<'system> Context<'system> {
@@ -42,7 +45,18 @@ impl<'system> Context<'system> {
         paths: &'system SystemPaths,
         fs: &'system dyn SnapshotFs,
     ) -> Self {
-        Self { host, paths, fs }
+        Self {
+            host,
+            paths,
+            fs,
+            user: None,
+        }
+    }
+
+    /// The same context with the user's files in reach.
+    pub fn with_user(mut self, user: Option<&'system UserPaths>) -> Self {
+        self.user = user;
+        self
     }
 
     /// The transactions of the system, for a check that reads them.

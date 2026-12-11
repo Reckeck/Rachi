@@ -13,7 +13,7 @@ engine.
 
 | Module | Holds | State |
 |---|---|---|
-| `types` | `BackendId` (a lowercase word; `module()` is `pkg.<id>`), `PkgRef` (backend, name, wanted version, `settings`: what the manifest says beyond them, in the words of the backend), `PkgInfo` (with `requested`: the version as it was asked for, when the source remembers it), `PkgUpdate`, `Progress` with its `Phase`, `TxCtx` (transaction id, dry run), `schemas()` | written |
+| `types` | `BackendId` (a lowercase word; `module()` is `pkg.<id>`, `is_system()` tells the always-on backend `SYSTEM_BACKEND`), `CONTRACT_VERSION` (the contract of kind `pkg` this code speaks), `PkgRef` (backend, name, wanted version, `settings`: what the manifest says beyond them, in the words of the backend), `PkgInfo` (with `requested`: the version as it was asked for, when the source remembers it), `PkgUpdate`, `Progress` with its `Phase`, `TxCtx` (transaction id, dry run), `schemas()` | written |
 | `backend` | the trait `PkgBackend` and `Job`, one changing call as a backend sees it: its `TxCtx`, where progress goes, whether it was cancelled | written |
 | `errors` | `pkg.busy`, `pkg.not_found`, `pkg.failed`, `pkg.backend_failed`, `pkg.db_stale`, `pkg.review_required`, `pkg.manifest_invalid`, `pkg.applied_invalid`; `ALL` for a binary's catalogue | written |
 | `manifest` | `Manifest` over `packages.toml` (`sections`, `wanted`, `add`, `remove` edit the text in place; `Finding`s with `pkg.manifest_invalid`), `Applied` over `packages.applied.toml` (`pkg.applied_invalid`) | written |

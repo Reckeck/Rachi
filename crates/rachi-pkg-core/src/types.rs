@@ -10,6 +10,14 @@ use serde_json::{Map, Value};
 /// The kind of module a package backend is.
 pub const MODULE_KIND: &str = "pkg";
 
+/// The backend of the system's own packages: it has no module to enable and
+/// is always there.
+pub const SYSTEM_BACKEND: &str = "pacman";
+
+/// The version of the contract of the kind `pkg` that this code speaks; the
+/// `contract` of a module's manifest is held against it.
+pub const CONTRACT_VERSION: u32 = 1;
+
 /// The id of a backend: the `<id>` of the module `pkg.<id>`, of the manifest
 /// section `[<id>]` and of `--via <id>`.
 #[derive(
@@ -43,13 +51,18 @@ impl BackendId {
     /// every other source after them by id.
     pub fn priority(&self) -> (u8, &str) {
         let rank = match self.0.as_str() {
-            "pacman" => 0,
+            SYSTEM_BACKEND => 0,
             "flatpak" => 1,
             "aur" => 2,
             "box" => 3,
             _ => 4,
         };
         (rank, &self.0)
+    }
+
+    /// Whether this is the backend of the system's own packages.
+    pub fn is_system(&self) -> bool {
+        self.0 == SYSTEM_BACKEND
     }
 
     /// The address of the module: `pkg.<id>`.
