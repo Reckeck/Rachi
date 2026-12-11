@@ -1,0 +1,4 @@
+id = "flatpak"
+kind = "pkg"
+contract = 1
+caps = ["pkg.search"]

@@ -1,0 +1,4 @@
+id = "oci"
+kind = "pkg"
+contract = 1
+caps = []
