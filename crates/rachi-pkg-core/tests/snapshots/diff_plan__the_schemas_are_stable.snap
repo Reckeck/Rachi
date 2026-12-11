@@ -1,0 +1,286 @@
+---
+source: crates/rachi-pkg-core/tests/diff_plan.rs
+expression: "json!({\n    \"diff\": rachi_pkg_core::diff::schema(), \"plan\":\n    rachi_pkg_core::plan::schema(),\n})"
+---
+{
+  "diff": {
+    "$defs": {
+      "BackendId": {
+        "description": "The id of a backend: the `<id>` of the module `pkg.<id>`, of the manifest\nsection `[<id>]` and of `--via <id>`.",
+        "type": "string"
+      },
+      "Drift": {
+        "properties": {
+          "have": {
+            "description": "What it was compared with: the version asked for, or else the\nversion installed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "package": {
+            "$ref": "#/$defs/PkgRef",
+            "description": "What the manifest wants."
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/$defs/DriftReason"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "package",
+          "reasons"
+        ],
+        "type": "object"
+      },
+      "DriftReason": {
+        "oneOf": [
+          {
+            "const": "version",
+            "description": "The wanted version is not the one asked for, or installed.",
+            "type": "string"
+          },
+          {
+            "const": "settings",
+            "description": "The settings are not those that were applied.",
+            "type": "string"
+          }
+        ]
+      },
+      "PkgRef": {
+        "description": "One package of one backend, as a person names it.",
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "name": {
+            "description": "The name in the words of the source: a package, an application id, a\ntool, an image.",
+            "type": "string"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "description": "What the manifest says about the package beyond name and version\n(`remote`, `url`, `checksum`), in the words of the backend.",
+            "type": "object"
+          },
+          "version": {
+            "description": "The version, tag or channel that is wanted; `None` is whatever the\nsource offers.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "backend",
+          "name"
+        ],
+        "type": "object"
+      },
+      "Skipped": {
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "packages": {
+            "description": "The names the section wants.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "backend",
+          "reason",
+          "packages"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "What differs between the manifest and the system, in a stable order:\nbackends by priority (see [`BackendId::priority`]), then names.",
+    "properties": {
+      "drift": {
+        "description": "Installed, but not as the manifest says.",
+        "items": {
+          "$ref": "#/$defs/Drift"
+        },
+        "type": "array"
+      },
+      "extra": {
+        "description": "Taken out of the manifest, applied by rachi before, still installed.",
+        "items": {
+          "$ref": "#/$defs/PkgRef"
+        },
+        "type": "array"
+      },
+      "missing": {
+        "description": "Wanted and not installed.",
+        "items": {
+          "$ref": "#/$defs/PkgRef"
+        },
+        "type": "array"
+      },
+      "skipped": {
+        "description": "Sections of backends that are not enabled.",
+        "items": {
+          "$ref": "#/$defs/Skipped"
+        },
+        "type": "array"
+      },
+      "unmanaged": {
+        "description": "Installed neither by the manifest nor by rachi from it: the base\nsystem, what a person installed by hand. Never a difference.",
+        "items": {
+          "$ref": "#/$defs/PkgRef"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "missing",
+      "extra",
+      "unmanaged",
+      "drift",
+      "skipped"
+    ],
+    "title": "Diff",
+    "type": "object"
+  },
+  "plan": {
+    "$defs": {
+      "Action": {
+        "enum": [
+          "install",
+          "remove"
+        ],
+        "type": "string"
+      },
+      "BackendId": {
+        "description": "The id of a backend: the `<id>` of the module `pkg.<id>`, of the manifest\nsection `[<id>]` and of `--via <id>`.",
+        "type": "string"
+      },
+      "PkgRef": {
+        "description": "One package of one backend, as a person names it.",
+        "properties": {
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "name": {
+            "description": "The name in the words of the source: a package, an application id, a\ntool, an image.",
+            "type": "string"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "description": "What the manifest says about the package beyond name and version\n(`remote`, `url`, `checksum`), in the words of the backend.",
+            "type": "object"
+          },
+          "version": {
+            "description": "The version, tag or channel that is wanted; `None` is whatever the\nsource offers.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "backend",
+          "name"
+        ],
+        "type": "object"
+      },
+      "Step": {
+        "description": "One call to one backend.",
+        "properties": {
+          "action": {
+            "$ref": "#/$defs/Action"
+          },
+          "backend": {
+            "$ref": "#/$defs/BackendId"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/$defs/PkgRef"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "backend",
+          "action",
+          "packages"
+        ],
+        "type": "object"
+      },
+      "Warning": {
+        "description": "What is not done, and why a person should know.",
+        "oneOf": [
+          {
+            "description": "Taken out of the manifest and still installed; only `--prune` removes it.",
+            "properties": {
+              "kind": {
+                "const": "extra_kept",
+                "type": "string"
+              },
+              "package": {
+                "$ref": "#/$defs/PkgRef"
+              }
+            },
+            "required": [
+              "kind",
+              "package"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The section of a backend that is not enabled.",
+            "properties": {
+              "backend": {
+                "$ref": "#/$defs/BackendId"
+              },
+              "kind": {
+                "const": "skipped",
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "backend",
+              "reason"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "steps": {
+        "description": "Installs and the changes of what drifts first, then removals; inside\neach group the backends by priority.",
+        "items": {
+          "$ref": "#/$defs/Step"
+        },
+        "type": "array"
+      },
+      "warnings": {
+        "items": {
+          "$ref": "#/$defs/Warning"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "steps",
+      "warnings"
+    ],
+    "title": "Plan",
+    "type": "object"
+  }
+}

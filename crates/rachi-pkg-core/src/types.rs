@@ -126,7 +126,7 @@ pub struct PkgInfo {
     pub version: Option<String>,
     /// The version as it was asked for (`lts`, a tag, an image), when the
     /// source remembers it.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested: Option<String>,
     #[serde(default)]
     pub description: Option<String>,

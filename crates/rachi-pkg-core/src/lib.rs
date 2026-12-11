@@ -5,8 +5,7 @@
 //! out the difference; the transaction and the privileges live behind a
 //! port, not here.
 //!
-//! A skeleton: the modules are declared and empty until their tasks fill
-//! them (see the README).
+//! The engine is a skeleton until its task fills it (see the README).
 
 pub mod backend;
 pub mod contract;

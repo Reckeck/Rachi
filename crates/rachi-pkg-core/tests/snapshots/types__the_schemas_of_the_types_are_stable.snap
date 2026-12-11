@@ -44,7 +44,6 @@ expression: schemas()
         ]
       },
       "requested": {
-        "default": null,
         "description": "The version as it was asked for (`lts`, a tag, an image), when the\nsource remembers it.",
         "type": [
           "string",
