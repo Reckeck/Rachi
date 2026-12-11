@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use crate::{FileLock, Host, HostError, Output, Result, command_line};
+use crate::follow::replay;
+use crate::{FileLock, Host, HostError, Output, Result, Watch, command_line};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Entry {
@@ -353,6 +354,16 @@ impl Host for FakeHost {
         machine.interrupt(&line)?;
         let output = machine.answer(argv, stdin).unwrap_or_default();
         machine.transcript.push(line);
+        Ok(output)
+    }
+
+    fn follow(&mut self, argv: &[&str], watch: &mut dyn Watch) -> Result<Output> {
+        let output = self.run(argv, None)?;
+        replay(&output, watch);
+        if watch.cancelled() {
+            let line = format!("interrupt: {}", command_line(argv));
+            self.machine.borrow_mut().transcript.push(line);
+        }
         Ok(output)
     }
 

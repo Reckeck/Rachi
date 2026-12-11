@@ -3,14 +3,14 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 
 use rustix::fs::{CWD, FlockOperation, RenameFlags};
 
-use crate::{FileLock, Host, HostError, Output, Result, command_line};
+use crate::follow::{follow, status_code};
+use crate::{FileLock, Host, HostError, Output, Result, Watch, command_line};
 
 /// Where the kernel publishes the id of the current boot.
 const BOOT_ID_FILE: &str = "/proc/sys/kernel/random/boot_id";
@@ -97,13 +97,8 @@ fn execute(argv: &[&str], stdin: Option<&[u8]>) -> Result<Output> {
         child.wait_with_output()
     })
     .map_err(|cause| HostError::new(line, cause))?;
-    let status = finished
-        .status
-        .code()
-        .or_else(|| finished.status.signal().map(|signal| 128 + signal))
-        .unwrap_or(-1);
     Ok(Output {
-        status,
+        status: status_code(finished.status),
         stdout: finished.stdout,
         stderr: finished.stderr,
     })
@@ -116,6 +111,10 @@ impl Host for RealHost {
 
     fn query(&mut self, argv: &[&str]) -> Result<Output> {
         execute(argv, None)
+    }
+
+    fn follow(&mut self, argv: &[&str], watch: &mut dyn Watch) -> Result<Output> {
+        follow(argv, watch)
     }
 
     fn read(&mut self, path: &Path) -> Result<Option<Vec<u8>>> {

@@ -6,6 +6,7 @@
 //! interrupted operation needs to see.
 
 mod fake;
+mod follow;
 mod real;
 
 use std::any::Any;
@@ -137,6 +138,16 @@ impl fmt::Debug for FileLock {
     }
 }
 
+/// Whoever watches a command started by [`Host::follow`].
+pub trait Watch {
+    /// A whole line the command printed, on either stream, as it came.
+    fn line(&mut self, line: &str);
+
+    /// Whether the command should be stopped. Asked while it runs; once it
+    /// turns true the command gets SIGINT and is then waited for.
+    fn cancelled(&self) -> bool;
+}
+
 /// The running system, as far as rachi needs it.
 ///
 /// A command that finishes is `Ok` whatever its exit status: the caller reads
@@ -148,6 +159,19 @@ pub trait Host {
 
     /// Runs a command that only reads the system.
     fn query(&mut self, argv: &[&str]) -> Result<Output>;
+
+    /// Runs a command that changes the system and tells `watch` every line it
+    /// prints as it comes. When the watch is cancelled the command is asked
+    /// to stop with SIGINT, once, and waited for to its end: a stop is the
+    /// command's own, its status is kept. Output is also collected.
+    ///
+    /// The default runs the command and then gives the lines of what it
+    /// printed; a host that runs commands for real overrides it.
+    fn follow(&mut self, argv: &[&str], watch: &mut dyn Watch) -> Result<Output> {
+        let output = self.run(argv, None)?;
+        follow::replay(&output, watch);
+        Ok(output)
+    }
 
     /// The content of a file; `None` when there is no such file.
     fn read(&mut self, path: &Path) -> Result<Option<Vec<u8>>>;
@@ -200,6 +224,10 @@ macro_rules! forward_host {
 
             fn query(&mut self, argv: &[&str]) -> Result<Output> {
                 (**self).query(argv)
+            }
+
+            fn follow(&mut self, argv: &[&str], watch: &mut dyn Watch) -> Result<Output> {
+                (**self).follow(argv, watch)
             }
 
             fn read(&mut self, path: &Path) -> Result<Option<Vec<u8>>> {
