@@ -69,10 +69,13 @@ pub mod ids {
         id: "auth.required",
         code: ExitCode::AuthRequired,
         summary: "Privileges are missing; retrying after obtaining them may succeed",
-        details: &[DetailField::optional(
-            "action",
-            "The privileged action that was refused",
-        )],
+        details: &[
+            DetailField::optional("action", "The privileged action that was refused"),
+            DetailField::optional(
+                "reason",
+                "`no_agent`: nobody could be asked; `refused`: a person was asked and did not confirm",
+            ),
+        ],
     };
 
     pub const MODULE_UNSUPPORTED: ErrorSpec = ErrorSpec {

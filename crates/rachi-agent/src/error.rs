@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{ErrorSpec, ExitCode, ids};
+use crate::{ErrorCatalog, ErrorSpec, ExitCode, ids};
 
 /// An error of the agent contract: a declared id, a human message and details.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,6 +42,26 @@ impl AgentError {
     pub fn internal(cause: impl fmt::Display) -> Self {
         let cause = cause.to_string();
         Self::new(ids::INTERNAL, cause.clone()).detail("cause", cause)
+    }
+
+    /// The error an envelope that crossed a process boundary stands for. The
+    /// details are kept as they came, so a newer sender's extra fields survive.
+    /// An id the `catalog` does not know is `internal.error` that names it.
+    pub fn from_envelope(envelope: ErrorEnvelope, catalog: &ErrorCatalog) -> Self {
+        let ErrorBody {
+            id,
+            message,
+            details,
+            ..
+        } = envelope.error;
+        match catalog.get(&id) {
+            Some(spec) => Self {
+                spec: *spec,
+                message,
+                details,
+            },
+            None => Self::internal(format!("{message} [unknown error id {id}]")),
+        }
     }
 
     pub fn invalid_input(message: impl Into<String>) -> Self {
@@ -140,6 +160,25 @@ mod tests {
     #[should_panic(expected = "is not declared")]
     fn undeclared_detail_is_refused() {
         let _ = AgentError::new(ids::MODULE_DEFERRED, "later").detail("colour", "red");
+    }
+
+    #[test]
+    fn an_envelope_becomes_the_same_error_again() {
+        let error = AgentError::new(ids::MODULE_UNSUPPORTED, "gone")
+            .detail("module", "fs.mem")
+            .detail("cap", "snapshot.send");
+        let back = AgentError::from_envelope(error.envelope(), &ErrorCatalog::core());
+        assert_eq!(back, error);
+    }
+
+    #[test]
+    fn an_envelope_with_an_unknown_id_is_internal_and_names_it() {
+        let mut envelope = AgentError::internal("x").envelope();
+        envelope.error.id = "other.thing".to_owned();
+        envelope.error.message = "boom".to_owned();
+        let error = AgentError::from_envelope(envelope, &ErrorCatalog::core());
+        assert_eq!(error.id(), "internal.error");
+        assert_eq!(error.message(), "boom [unknown error id other.thing]");
     }
 
     #[test]

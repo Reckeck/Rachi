@@ -19,6 +19,11 @@ expression: schema
           "description": "The privileged action that was refused",
           "name": "action",
           "required": false
+        },
+        {
+          "description": "`no_agent`: nobody could be asked; `refused`: a person was asked and did not confirm",
+          "name": "reason",
+          "required": false
         }
       ],
       "id": "auth.required",
