@@ -296,12 +296,13 @@ fn an_old_version_somebody_else_requests_stays() {
 }
 
 #[test]
-fn a_removal_leaves_the_configuration_then_the_disk() {
+fn a_removal_leaves_the_configuration_then_the_versions_it_held() {
     let machine = Scripted::new()
         .then(LS_GLOBAL, vec![configured(), empty()])
         .then(LS_INSTALLED, vec![on_disk(), empty()])
+        .reply(LS_ALL, empty())
         .reply(USE, recorded("use-remove", 0))
-        .reply(UNINSTALL, recorded("uninstall-all", 0));
+        .reply(UNINSTALL, recorded("uninstall-old", 0));
     let mut seen = Vec::new();
     machine
         .backend()
@@ -311,37 +312,36 @@ fn a_removal_leaves_the_configuration_then_the_disk() {
         )
         .unwrap();
     insta::assert_debug_snapshot!(machine.log());
+    assert!(!machine.ran(&format!("{UNINSTALL} --all")));
     assert_eq!(
-        seen,
-        [
-            Progress::of(Phase::Remove).package(HELLO).counted(0, 1),
-            Progress::of(Phase::Remove).package(HELLO).counted(1, 1),
-        ]
+        seen[0],
+        Progress::of(Phase::Remove).package(HELLO).counted(0, 1)
     );
 }
 
 #[test]
-fn a_version_left_on_the_disk_is_removed_too() {
+fn a_version_another_configuration_requests_survives() {
+    let other = r#"{"http:hello":[{"version":"1.0.0","requested_version":"1.0.0","installed":true,"active":true,"source":{"type":"mise.toml","path":"/work/project/mise.toml"}}]}"#;
     let machine = Scripted::new()
-        .reply(LS_GLOBAL, empty())
-        .then(
-            LS_INSTALLED,
-            vec![recorded("ls-installed-after-remove", 0), empty()],
-        )
-        .reply(USE, recorded("use-remove-unknown", 0))
-        .reply(UNINSTALL, recorded("uninstall-all", 0));
+        .then(LS_GLOBAL, vec![configured(), empty()])
+        .reply(LS_INSTALLED, on_disk())
+        .reply(LS_ALL, typed(0, other, ""))
+        .reply(USE, recorded("use-remove", 0));
     machine
         .backend()
         .remove(&[package(HELLO)], &mut job())
         .unwrap();
-    assert!(machine.ran(&format!("{UNINSTALL} --all {HELLO}")));
+    assert!(machine.ran(USE));
+    assert!(!machine.ran(UNINSTALL));
 }
 
 #[test]
-fn removing_what_is_absent_runs_nothing_that_changes() {
+fn a_tool_only_on_the_disk_or_only_in_another_configuration_is_left_alone() {
+    let other = r#"{"http:hello":[{"version":"1.0.0","requested_version":"1.0.0","installed":true,"active":true,"source":{"type":"mise.toml","path":"/work/project/mise.toml"}}]}"#;
     let machine = Scripted::new()
         .reply(LS_GLOBAL, empty())
-        .reply(LS_INSTALLED, empty());
+        .reply(LS_INSTALLED, recorded("ls-installed-after-remove", 0))
+        .reply(LS_ALL, typed(0, other, ""));
     machine
         .backend()
         .remove(&[package(HELLO)], &mut job())
@@ -350,18 +350,37 @@ fn removing_what_is_absent_runs_nothing_that_changes() {
 }
 
 #[test]
-fn a_removal_that_the_lists_do_not_show_is_no_success() {
+fn removing_twice_is_a_no_op_the_second_time() {
+    let machine = Scripted::new()
+        .then(LS_GLOBAL, vec![configured(), empty(), empty(), empty()])
+        .reply(LS_INSTALLED, on_disk())
+        .reply(LS_ALL, empty())
+        .reply(USE, recorded("use-remove", 0))
+        .reply(UNINSTALL, recorded("uninstall-old", 0));
+    let mut backend = machine.backend();
+    backend.remove(&[package(HELLO)], &mut job()).unwrap();
+    let ran = machine.log().len();
+    backend.remove(&[package(HELLO)], &mut job()).unwrap();
+    let again = machine.log()[ran..].to_vec();
+    assert!(again.iter().all(|line| line.contains(" ls ")), "{again:?}");
+}
+
+#[test]
+fn a_removal_that_the_list_does_not_show_is_no_success() {
     let machine = Scripted::new()
         .reply(LS_GLOBAL, configured())
         .reply(LS_INSTALLED, on_disk())
+        .reply(LS_ALL, empty())
         .reply(USE, recorded("use-remove", 0))
-        .reply(UNINSTALL, recorded("uninstall-all", 0));
+        .reply(UNINSTALL, recorded("uninstall-old", 0));
     let error = machine
         .backend()
         .remove(&[package(HELLO)], &mut job())
         .unwrap_err();
     assert!(
-        error.message().contains("still configured or installed"),
+        error
+            .message()
+            .contains("still in the global configuration"),
         "{}",
         error.message()
     );

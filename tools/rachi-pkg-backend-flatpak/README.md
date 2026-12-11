@@ -24,7 +24,7 @@ user installation only (`--user`) and refuses to run as root.
 | `list_updates` | `remote-ls --user --updates -- <remote>` for each remote an installed application came from |
 
 Decisions: the version of an application is the first 12 characters of its commit (the `active` column), the same as
-the `commit` column of `remote-ls --updates`; `requested` is the branch. `remote` is a setting (`flathub` when none);
+the `commit` column of `remote-ls --updates`; `requested` is the branch. `remote` is the only setting (`flathub` when none), any other key is refused with `input.invalid`;
 a remote that is not configured is an error that names `flatpak remote-add --user --if-not-exists`, nothing is added.
 A dry run resolves the names and runs no changing command. `remove` also takes away the unused runtimes (E3).
 

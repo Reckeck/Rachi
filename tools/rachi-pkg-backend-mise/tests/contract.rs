@@ -122,10 +122,6 @@ impl Model {
                     stderr: printed.into_bytes(),
                 })
             }
-            "uninstall" if flag("--all") => {
-                self.on_disk.remove(arguments[0]);
-                quiet()
-            }
             "uninstall" => {
                 let (tool, version) = Self::split(arguments[0]);
                 self.on_disk.get_mut(tool)?.retain(|known| Some(known.as_str()) != version);

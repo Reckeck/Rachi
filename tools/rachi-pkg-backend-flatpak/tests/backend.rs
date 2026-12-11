@@ -402,6 +402,10 @@ fn a_value_that_could_be_an_option_is_refused_before_anything_runs() {
             "{remote}"
         );
     }
+    let package = common::package(HELLO).with_setting("branch", "stable");
+    let error = backend.install(&[package], &mut job()).unwrap_err();
+    assert_eq!(error.id(), "input.invalid");
+    assert!(error.message().contains("`branch`"), "{}", error.message());
     let package = common::package(HELLO).with_setting("remote", 7);
     assert!(backend.install(&[package], &mut job()).is_err());
     for text in ["-q", "", "two\nlines"] {

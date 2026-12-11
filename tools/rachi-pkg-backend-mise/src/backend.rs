@@ -64,8 +64,8 @@ impl Snapshot {
         })
     }
 
-    fn knows(&self, tool: &str) -> bool {
-        self.global.contains_key(tool) || self.installed.contains_key(tool)
+    fn configured(&self, tool: &str) -> bool {
+        self.global.contains_key(tool)
     }
 }
 
@@ -344,12 +344,16 @@ impl<H: Host> PkgBackend for MiseBackend<H> {
         self.prune_replaced(&specs, &before, job)
     }
 
+    /// Takes the tool out of the global configuration and off the disk only
+    /// the versions that configuration held and no other visible
+    /// configuration requests. A tool the global configuration does not hold
+    /// is not this backend's.
     fn remove(&mut self, packages: &[PkgRef], job: &mut Job<'_>) -> Result<()> {
         let specs = specs_of(packages)?;
         let before = self.snapshot()?;
         let present: Vec<&Spec> = specs
             .iter()
-            .filter(|spec| before.knows(&spec.tool))
+            .filter(|spec| before.configured(&spec.tool))
             .collect();
         if job.dry_run() || present.is_empty() {
             return Ok(());
@@ -368,17 +372,35 @@ impl<H: Host> PkgBackend for MiseBackend<H> {
                 &before,
                 &[],
             )?;
-            self.change(
-                &command::uninstall_all(&spec.tool),
-                job,
-                (Phase::Remove, total),
-                &before,
-                &[],
-            )?;
+            let held = before.global.get(&spec.tool).into_iter().flatten();
+            let versions: Vec<(&str, Option<&str>)> = held
+                .filter(|entry| entry.installed)
+                .filter_map(|entry| {
+                    let path = entry
+                        .source
+                        .as_ref()
+                        .and_then(|source| source.path.as_deref());
+                    Some((entry.version.as_deref()?, path))
+                })
+                .collect();
+            if versions.is_empty() {
+                continue;
+            }
+            let requests = listing::parse_tools(&self.read(&command::list_requests(), &[])?)?;
+            for (version, global_path) in versions {
+                if requested_elsewhere(&requests, &spec.tool, version, global_path) {
+                    continue;
+                }
+                let line = command::uninstall_version(&spec.tool, version);
+                self.change(&line, job, (Phase::Remove, total), &before, &[])?;
+            }
         }
         self.confirm(&before, |after| {
-            let left = present.iter().find(|spec| after.knows(&spec.tool))?;
-            Some(format!("{} is still configured or installed", left.tool))
+            let left = present.iter().find(|spec| after.configured(&spec.tool))?;
+            Some(format!(
+                "{} is still in the global configuration",
+                left.tool
+            ))
         })
     }
 

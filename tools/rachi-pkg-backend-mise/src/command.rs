@@ -55,11 +55,6 @@ pub fn unuse(tool: &str) -> Vec<String> {
     with(&["use", "--global", "--remove"], [tool.to_owned()])
 }
 
-/// Takes every version of the tool off the disk.
-pub fn uninstall_all(tool: &str) -> Vec<String> {
-    with(&["uninstall", "--all"], [tool.to_owned()])
-}
-
 pub fn uninstall_version(tool: &str, version: &str) -> Vec<String> {
     with(&["uninstall"], [format!("{tool}@{version}")])
 }

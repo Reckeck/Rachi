@@ -6,7 +6,8 @@ expression: machine.log()
     "env LC_ALL=C MISE_YES=1 mise ls --global --json",
     "env LC_ALL=C MISE_YES=1 mise ls --installed --json",
     "env LC_ALL=C MISE_YES=1 mise use --global --remove http:hello",
-    "env LC_ALL=C MISE_YES=1 mise uninstall --all http:hello",
+    "env LC_ALL=C MISE_YES=1 mise ls --json",
+    "env LC_ALL=C MISE_YES=1 mise uninstall http:hello@1.0.0",
     "env LC_ALL=C MISE_YES=1 mise ls --global --json",
     "env LC_ALL=C MISE_YES=1 mise ls --installed --json",
 ]

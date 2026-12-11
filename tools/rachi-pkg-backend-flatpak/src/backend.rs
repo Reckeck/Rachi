@@ -29,6 +29,13 @@ struct Target {
 
 impl Target {
     fn parse(package: &PkgRef) -> Result<Self> {
+        if let Some(unknown) = package.settings.keys().find(|key| key.as_str() != "remote") {
+            return Err(AgentError::invalid_input(format!(
+                "`{unknown}` is not a setting of a flatpak application"
+            ))
+            .detail("value", unknown.as_str())
+            .detail("expected", "remote"));
+        }
         let remote = match package.settings.get("remote") {
             None => DEFAULT_REMOTE,
             Some(Value::String(remote)) => remote,
