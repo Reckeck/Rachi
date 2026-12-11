@@ -72,6 +72,22 @@ a run on BIOS, and `core-secureboot` with the keys enrolled in its firmware. `ra
 puts the contract test binary of `rachi-snap` there; `rachi` runs as the guest agent does, a
 service of root without `HOME`.
 
+`scripts/vmtest-pkg.sh <image.iso> <pkg-fixtures.img>` runs the scenarios of `tests/pkg.rs`: packages through
+`rachi pkg`, its daemon as a unit of the user, the privileged helper and the real polkit. The guest has no network;
+its packages come from the disk `scripts/pkg-fixtures.sh` makes, attached read only. The machine is called `pkg` and
+is kept as those of `tests/core.rs` are.
+
+| Scenario | Shows |
+|---|---|
+| `pkg_pacman_tx` | a package installed, updated and removed, each in a transaction; a dry run changes nothing; the helper ends by itself |
+| `pkg_sync_idempotent` | a second `sync` changes nothing, with `--prune` too; only `--prune` removes |
+| `polkit_pkg_denied` | nobody to ask: code 3 and nothing changed; in a terminal the password decides |
+| `pkg_backend_crash_mid_install` | a backend process dies, the daemon goes on; the package manager is killed, the root is rolled back |
+| `pkg_reboot_guard` | until the restart after a rollback neither `pacman` nor `rachi` changes packages |
+| `pkg_module_disabled_sync` | a section of a module that is off is a warning; `--via` it is code 6, an unknown one 2 |
+| `module_enable_tx` | the user's module without root; the system's only as root, taken back by a rollback |
+| `pkg_all_backends` | `pacman`, `flatpak`, `mise` and `oci` each install and remove a package that works |
+
 ## Power cuts
 
 `tx_rollback_power_cut` stops `rachi tx rollback` between two steps from outside; the product

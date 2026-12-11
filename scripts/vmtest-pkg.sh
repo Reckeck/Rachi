@@ -21,7 +21,8 @@ cd "$(dirname "$0")/.."
 ovmf_dir="${VMTEST_OVMF_DIR:-/usr/share/edk2/x64}"
 export VMTEST_OVMF_CODE="$ovmf_dir/OVMF_CODE.4m.fd" VMTEST_OVMF_VARS="$ovmf_dir/OVMF_VARS.4m.fd"
 # The release build: it has none of the hidden test switches.
-cargo build -q --release -p rachi -p rachi-pkgd
+cargo build -q --release -p rachi -p rachi-pkgd -p rachi-pkg-backend-flatpak \
+    -p rachi-pkg-backend-mise -p rachi-pkg-backend-oci -p rachi-pkg-backend-mem
 VMTEST_PROGRAMS="$(realpath "${CARGO_TARGET_DIR:-target}/release")"
 export VMTEST_PROGRAMS
 

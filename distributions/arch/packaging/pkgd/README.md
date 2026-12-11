@@ -14,5 +14,5 @@ its own directory.
 The service manager makes the listening socket, so the credentials a client reads from its connection may name the
 service manager. A client that needs the process of the daemon (an agent that asks for a password) asks `pkg.daemon`.
 
-**Nothing installs these files yet**, and they were never run under a service manager: the VM scenarios of the package
-milestone do that.
+**Nothing installs these files yet**: the VM scenarios of the packages (`crates/rachi-vmtest/tests/pkg.rs`) copy them
+into the guest, where the socket starts the daemon on the first call. Every place is listed in [files.toml](../files.toml).

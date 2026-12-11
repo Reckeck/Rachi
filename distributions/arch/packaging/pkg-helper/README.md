@@ -22,4 +22,4 @@ system packages without a question. Whether to ask every time instead is the mai
 ## Check
 
 `cargo test -p rachi-pkgd --test helper_files` compares the names in these files with those in the code. That the bus,
-polkit and systemd accept the files is for a VM to show.
+polkit and systemd accept them is shown by the VM scenarios `pkg_pacman_tx` and `polkit_pkg_denied`.

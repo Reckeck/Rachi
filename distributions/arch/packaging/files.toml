@@ -1,0 +1,58 @@
+# Where the files of this distribution layer go in an installed system. Paths
+# are relative to distributions/arch. There is no package of them yet: the VM
+# scenarios put them in their places by this list, and a package will.
+
+[[file]]
+from = "packaging/modules/pkg/flatpak.toml"
+to = "/usr/share/rachi/modules/pkg/flatpak.toml"
+mode = "644"
+
+[[file]]
+from = "packaging/modules/pkg/mise.toml"
+to = "/usr/share/rachi/modules/pkg/mise.toml"
+mode = "644"
+
+[[file]]
+from = "packaging/modules/pkg/oci.toml"
+to = "/usr/share/rachi/modules/pkg/oci.toml"
+mode = "644"
+
+[[file]]
+from = "packaging/pkgd/rachi-pkgd.socket"
+to = "/usr/lib/systemd/user/rachi-pkgd.socket"
+mode = "644"
+
+[[file]]
+from = "packaging/pkgd/rachi-pkgd.service"
+to = "/usr/lib/systemd/user/rachi-pkgd.service"
+mode = "644"
+
+[[file]]
+from = "packaging/pkg-helper/rachi-pkg-helper.service"
+to = "/usr/lib/systemd/system/rachi-pkg-helper.service"
+mode = "644"
+
+[[file]]
+from = "packaging/pkg-helper/dev.rachios.Pkg1.service"
+to = "/usr/share/dbus-1/system-services/dev.rachios.Pkg1.service"
+mode = "644"
+
+[[file]]
+from = "packaging/pkg-helper/dev.rachios.Pkg1.conf"
+to = "/usr/share/dbus-1/system.d/dev.rachios.Pkg1.conf"
+mode = "644"
+
+[[file]]
+from = "packaging/pkg-helper/org.rachi.pkg.policy"
+to = "/usr/share/polkit-1/actions/org.rachi.pkg.policy"
+mode = "644"
+
+[[file]]
+from = "hooks/00-rachi-guard.hook"
+to = "/usr/share/libalpm/hooks/00-rachi-guard.hook"
+mode = "644"
+
+[[file]]
+from = "hooks/pacman-guard"
+to = "/usr/share/rachi/hooks/pacman-guard"
+mode = "755"

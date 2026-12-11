@@ -73,6 +73,9 @@ jobs:
               VMTEST_FIRMWARE=bios scripts/vmtest-core.sh out/*.iso;
               VMTEST_FIRMWARES= VMTEST_INSTALL_FIRMWARE=bios
               scripts/vmtest-live.sh out/*.iso out/screenshots install_hibernate_resume'
+          - name: packages on an installed system
+            prepare: scripts/pkg-fixtures.sh
+            script: scripts/vmtest-pkg.sh out/*.iso out/pkg-fixtures.img
     steps:
       - name: Checkout
         run: |
@@ -101,6 +104,11 @@ jobs:
           sudo modprobe vgem
           sudo chmod 0666 /dev/dri/renderD*
           ls -l /dev/dri
+
+      # On the runner itself: it starts containers of its own.
+      - name: Make what the scenarios need
+        if: matrix.prepare
+        run: ${{ matrix.prepare }}
 
       - name: Run the scenarios
         run: |

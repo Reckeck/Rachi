@@ -44,11 +44,11 @@ transcript as snapshots, validation, every failure, and the cases of `rachi_pkg_
 `mise outdated --json` for a registry tool, reduced from a read-only run on the development machine, with the tool,
 the versions and the paths replaced.
 
-## Not run for real
+## What was run for real, and what was not
 
-No changing `mise` command was run here: only `--version`, `--help`, `ls --global --json`, `outdated --json` and
-`ls` of an unknown name were read. To try in a VM: `uninstall <tool>@<version>` right after `use --global --remove` (E3 recorded `uninstall <tool>@<version>` only after a change of version, and `use --remove` and `uninstall --all` separately), a version requested by a project configuration surviving a remove, the whole install, change of version and removal with the `http`
-backend and a `file://` archive (as E3 did, but through this process and not as root), `upgrade` for a registry tool
-(never run), several tools in one `use` (never run: the backend relies on `mise` leaving the configuration alone
-when one of them fails), `use --dry-run` for a tool the registry does not know, and the text for no space (from
-knowledge).
+In a VM without a network, as an ordinary user (`pkg_all_backends` of `crates/rachi-vmtest`): an installation with the
+`http` backend from a `file://` archive with its checksum, `mise exec` of the tool, and its removal.
+
+Not run: a change of version, a version requested by a project configuration surviving a remove, `upgrade` for a
+registry tool, several tools in one `use` (the backend relies on `mise` leaving the configuration alone when one of
+them fails), `use --dry-run` for a tool the registry does not know, and the text for no space (from knowledge).

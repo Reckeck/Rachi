@@ -18,3 +18,7 @@ tests = ["vm:vmtest_selfcheck_bios", "vm:vmtest_selfcheck_uefi"]
 [[map]]
 paths = ["scripts/vmtest-core.sh"]
 tests = ["vm:doctor_clean", "vm:doctor_fix_stray_image", "vm:tx_rollback_root", "vm:fs_contract_btrfs", "vm:tx_rollback_power_cut", "vm:tx_rollback_secure_boot", "vm:tx_rollback_other_kernel", "vm:bios_loader_refuses_a_damaged_side_file"]
+
+[[map]]
+paths = ["scripts/vmtest-pkg.sh", "scripts/pkg-fixtures.sh", "distributions/arch/packaging/**", "distributions/arch/hooks/**"]
+tests = ["vm:pkg_pacman_tx", "vm:pkg_sync_idempotent", "vm:polkit_pkg_denied", "vm:pkg_backend_crash_mid_install", "vm:pkg_reboot_guard", "vm:pkg_module_disabled_sync", "vm:module_enable_tx", "vm:pkg_all_backends"]

@@ -38,10 +38,10 @@ The tests run over the recordings of experiment E3 (`tests/fixtures`) and a fake
 transcript as snapshots, validation, every failure, and the cases of `rachi_pkg_core::contract` over a small model of
 `flatpak` (`tests/contract.rs`).
 
-## Not run for real
+## What was run for real, and what was not
 
-Nothing here was run against a changing `flatpak` on a real machine: only `--version`, `--help`, `remotes` and
-`info` of a missing id were read. To try in a VM: a real install, update and removal of an application from a remote
-(progress lines and the unused-runtime step on real data), `search` (its columns come from `--help` only, the test
-repository had no appstream data), the texts for no network and no space (from knowledge, not recorded), and a run
-as an ordinary user with a session.
+In a VM without a network, as an ordinary user (`pkg_all_backends` of `crates/rachi-vmtest`): an application and its
+runtime installed from a `file://` remote, the application run, and both removed.
+
+Not run: an update, `search` (its columns come from `--help` only, the test repository has no appstream data), and the
+texts for no network and no space (from knowledge, not recorded).

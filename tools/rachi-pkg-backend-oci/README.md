@@ -35,11 +35,16 @@ Image=<image>
 Pull=never
 Volume=<volume-name>:<path>                      (one per path the image declares)
 
+[Quadlet]
+DefaultDependencies=false
+
 [Install]
 WantedBy=default.target
 ```
 
-`Pull=never`: the installation fetches the image, the start of the service never does.
+`Pull=never`: the installation fetches the image, the start of the service never does. So the service need not wait
+for the network either: with quadlet's default dependencies a machine without one waited 90 s for
+`podman-user-wait-network-online.service` (seen in the VM), at the installation and at every login.
 
 Volumes: the unit quadlet generates ends with `podman rm -v`, which deletes the anonymous volumes of a container at
 every stop. So after the image is present the backend reads `podman image inspect --format '{{json .Config.Volumes}}'
@@ -84,19 +89,9 @@ cancelled run is `pkg.failed`.
   (0 and 1), `rmi` (and its exit 1 for an absent image), `run --pull never` with `image not known`, and the
   generator `quadlet --user --dryrun` on a file of this shape. The recordings used by the tests are in
   `tests/fixtures`.
+- Real, in a VM without a network (`pkg_all_backends` of `crates/rachi-vmtest`, `podman 6.2.1`, an ordinary user with
+  the default storage): an image that was loaded before is installed as a service under `systemd --user`, the service
+  is active, and the removal takes it away.
 - Not run anywhere yet: `podman pull` (and its failure texts: the classification of no network, no space and
-  unknown image on a pull is from knowledge of podman), `podman manifest inspect docker://`, `podman image inspect --format '{{json .Config.Volumes}}'` (the field is from the OCI image configuration; the man page does not show it), every `systemctl --user`
-  command, a quadlet service under a real `systemd --user`, whether `podman-user-wait-network-online.service`
-  delays the start without a network, and rootless podman with the default storage as an ordinary user.
-  They are to be tried in a VM.
-- The tests drive the backend over `FakeHost` and a small model of `podman` and `systemctl --user`
-  (`tests/common/model.rs`), nothing of the volume handling ran on a real podman: the transcripts and the file are snapshots, and the shared contract
-  (`rachi_pkg_core::contract::CASES`) runs over the model. The model is what the author expects of the tools, not a
-  recording.
-
-## Check
-
-```
-cargo test -p rachi-pkg-backend-oci
-cargo clippy -p rachi-pkg-backend-oci --all-targets -- -D warnings
-```
+  unknown image on a pull is from knowledge of podman), `podman manifest inspect docker://`, an update, and what a
+  named volume holds after a reinstallation.
