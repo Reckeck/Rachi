@@ -22,7 +22,7 @@ engine.
 | `protocol` | `Handshake`, `Call` with `Method`, `Answer` with `Event`, `error_of`, `schemas()`: JSON lines over the standard streams, with the codec of `rachi-ipc` | written |
 | `serve` | the loop of a backend process: one call after the other, a cancel heard during a call | written |
 | `process` | `ProcessBackend`: a backend that is another process, with `Patience` (the limits of waiting) | written |
-| `mem` | `MemBackend`: a source and a machine in memory, with failures and delays on order | written |
+| `mem` | `MemBackend`: a source and a machine in memory, with failures and delays on order; `Snapshot` of both as data | written |
 | `engine` | `Engine`: reads and changes over the enabled backends; `Control`, the results (`Change`, `Answered`, `Compared`, `Planned`, `EngineError`), `schemas()`; the port `SystemSteps` with `SystemOp` and `SystemOutcome` | written |
 | `contract` | `Fixture` and `CASES`: what every backend passes | written |
 

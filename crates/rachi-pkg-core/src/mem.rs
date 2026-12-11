@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use rachi_agent::AgentError;
@@ -18,18 +19,30 @@ use crate::backend::{Job, PkgBackend, Result};
 use crate::errors;
 use crate::types::{BackendId, Phase, PkgInfo, PkgRef, PkgUpdate, Progress};
 
-#[derive(Clone, Debug)]
-struct Offer {
-    version: String,
-    description: String,
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Offer {
+    pub version: String,
+    pub description: String,
 }
 
 /// What the machine holds of an installed package.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Installed {
-    version: String,
-    requested: Option<String>,
-    settings: Map<String, Value>,
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Installed {
+    pub version: String,
+    #[serde(default)]
+    pub requested: Option<String>,
+    #[serde(default)]
+    pub settings: Map<String, Value>,
+}
+
+/// The source and the machine as plain data: a process that keeps them in a
+/// file lets the next process see what the last one did.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Snapshot {
+    #[serde(default)]
+    pub offers: BTreeMap<String, Offer>,
+    #[serde(default)]
+    pub installed: BTreeMap<String, Installed>,
 }
 
 impl Installed {
@@ -124,6 +137,22 @@ impl MemBackend {
     /// Every changed package takes this long.
     pub fn slow_down(&self, delay: Duration) {
         self.state().delay = delay;
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        let state = self.state();
+        Snapshot {
+            offers: state.offers.clone(),
+            installed: state.installed.clone(),
+        }
+    }
+
+    /// Replaces what the source offers and what is installed; the failures
+    /// and delays on order stay.
+    pub fn restore(&self, snapshot: Snapshot) {
+        let mut state = self.state();
+        state.offers = snapshot.offers;
+        state.installed = snapshot.installed;
     }
 
     fn state(&self) -> MutexGuard<'_, State> {

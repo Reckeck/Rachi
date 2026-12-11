@@ -877,11 +877,9 @@ name = "rachi-pkg-backend-mem"
 version = "0.0.0"
 dependencies = [
  "clap",
- "insta",
  "rachi-agent",
- "rachi-host",
+ "rachi-caps",
  "rachi-pkg-core",
- "serde",
  "serde_json",
  "tempfile",
 ]
