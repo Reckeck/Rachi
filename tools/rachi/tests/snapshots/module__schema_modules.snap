@@ -1,0 +1,754 @@
+---
+source: tools/rachi/tests/module.rs
+expression: schema
+---
+{
+  "commands": {
+    "info": {
+      "$defs": {
+        "Finding": {
+          "description": "Something wrong with a manifest.",
+          "properties": {
+            "evidence": {
+              "description": "The value that is wrong, or what the parser said.",
+              "type": "string"
+            },
+            "id": {
+              "$ref": "#/$defs/FindingId"
+            }
+          },
+          "required": [
+            "id",
+            "evidence"
+          ],
+          "type": "object"
+        },
+        "FindingId": {
+          "oneOf": [
+            {
+              "enum": [
+                "module.manifest_unknown_kind"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "module.manifest_invalid",
+              "description": "The file is not a manifest at all.",
+              "type": "string"
+            },
+            {
+              "const": "module.manifest_unknown_cap",
+              "description": "A capability that is not in the registry for the module's kind.",
+              "type": "string"
+            },
+            {
+              "const": "module.manifest_bad_name",
+              "description": "`id`, `requires` or `conflicts` holds something that is not a name.",
+              "type": "string"
+            },
+            {
+              "const": "module.manifest_misplaced",
+              "description": "The file name or the directory disagrees with the `kind` and `id` inside.",
+              "type": "string"
+            },
+            {
+              "const": "module.manifest_duplicate",
+              "description": "Another manifest declares the same address.",
+              "type": "string"
+            }
+          ]
+        },
+        "Manifest": {
+          "description": "What a module says about itself, as its package ships it.",
+          "properties": {
+            "caps": {
+              "default": [],
+              "description": "Names from the registry of capabilities.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "conflicts": {
+              "default": [],
+              "description": "Modules that cannot be enabled together with this one.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "contract": {
+              "description": "The version of the kind's contract the module was written for.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "The implementation: the `<id>` of `<kind>.<id>`.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "One of the kinds; kept as written so that an unknown one is a\nfinding and not a file that cannot be read.",
+              "type": "string"
+            },
+            "polkit_actions": {
+              "default": [],
+              "description": "The polkit actions the module asks for.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "requires": {
+              "default": [],
+              "description": "Modules, as `<kind>.<id>`, that must be enabled with this one.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "section_schema": {
+              "description": "The JSON Schema of the section the module adds to a configuration\nfile; for a package backend, its section of the package manifest."
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "contract"
+          ],
+          "type": "object"
+        },
+        "Scope": {
+          "description": "Whose list a module is in, and so whether enabling it needs root.",
+          "oneOf": [
+            {
+              "const": "system",
+              "description": "`/etc/rachi/modules.toml`: changes the machine, so root.",
+              "type": "string"
+            },
+            {
+              "const": "user",
+              "description": "`~/.config/rachi/modules.toml`: no root.",
+              "type": "string"
+            }
+          ]
+        },
+        "SetFinding": {
+          "description": "Something wrong with the modules taken together.",
+          "properties": {
+            "evidence": {
+              "description": "The other module, or the way round a cycle.",
+              "type": "string"
+            },
+            "id": {
+              "$ref": "#/$defs/SetFindingId"
+            },
+            "module": {
+              "description": "The module the finding is about, `<kind>.<id>`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "module",
+            "evidence"
+          ],
+          "type": "object"
+        },
+        "SetFindingId": {
+          "oneOf": [
+            {
+              "const": "module.requires_missing",
+              "description": "`requires` names a module nobody installed.",
+              "type": "string"
+            },
+            {
+              "const": "module.requires_cycle",
+              "description": "`requires` leads back to the module itself.",
+              "type": "string"
+            },
+            {
+              "const": "module.enabled_missing",
+              "description": "A module of the enabled lists is not installed.",
+              "type": "string"
+            },
+            {
+              "const": "module.conflict",
+              "description": "Two enabled modules, one of which declares the other a conflict.",
+              "type": "string"
+            },
+            {
+              "const": "module.requires_disabled",
+              "description": "An enabled module whose requirement is not enabled.",
+              "type": "string"
+            },
+            {
+              "const": "module.enabled_invalid",
+              "description": "An enabled module whose manifest has findings.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What `rachi module info --json` prints.",
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "conflicts_with": {
+          "description": "The modules it conflicts with: those it declares and those that declare it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "enabled_in": {
+          "items": {
+            "$ref": "#/$defs/Scope"
+          },
+          "type": "array"
+        },
+        "findings": {
+          "description": "The findings of the manifest and of its place.",
+          "items": {
+            "$ref": "#/$defs/Finding"
+          },
+          "type": "array"
+        },
+        "manifest": {
+          "$ref": "#/$defs/Manifest"
+        },
+        "path": {
+          "type": "string"
+        },
+        "required_by": {
+          "description": "The installed modules whose `requires` names it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "set_findings": {
+          "description": "The findings over the set that are about this module.",
+          "items": {
+            "$ref": "#/$defs/SetFinding"
+          },
+          "type": "array"
+        },
+        "user_list_read": {
+          "description": "Whether the user's list was read; without a home only the system's is.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "address",
+        "path",
+        "manifest",
+        "enabled",
+        "enabled_in",
+        "user_list_read",
+        "findings",
+        "set_findings",
+        "required_by",
+        "conflicts_with"
+      ],
+      "title": "Described",
+      "type": "object"
+    },
+    "list": {
+      "$defs": {
+        "Broken": {
+          "description": "A file or directory that gave no manifest.",
+          "properties": {
+            "finding": {
+              "$ref": "#/$defs/Finding"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "finding"
+          ],
+          "type": "object"
+        },
+        "Finding": {
+          "description": "Something wrong with a manifest.",
+          "properties": {
+            "evidence": {
+              "description": "The value that is wrong, or what the parser said.",
+              "type": "string"
+            },
+            "id": {
+              "$ref": "#/$defs/FindingId"
+            }
+          },
+          "required": [
+            "id",
+            "evidence"
+          ],
+          "type": "object"
+        },
+        "FindingId": {
+          "oneOf": [
+            {
+              "enum": [
+                "module.manifest_unknown_kind"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "module.manifest_invalid",
+              "description": "The file is not a manifest at all.",
+              "type": "string"
+            },
+            {
+              "const": "module.manifest_unknown_cap",
+              "description": "A capability that is not in the registry for the module's kind.",
+              "type": "string"
+            },
+            {
+              "const": "module.manifest_bad_name",
+              "description": "`id`, `requires` or `conflicts` holds something that is not a name.",
+              "type": "string"
+            },
+            {
+              "const": "module.manifest_misplaced",
+              "description": "The file name or the directory disagrees with the `kind` and `id` inside.",
+              "type": "string"
+            },
+            {
+              "const": "module.manifest_duplicate",
+              "description": "Another manifest declares the same address.",
+              "type": "string"
+            }
+          ]
+        },
+        "Listed": {
+          "description": "An installed module in the list.",
+          "properties": {
+            "address": {
+              "description": "`<kind>.<id>`",
+              "type": "string"
+            },
+            "caps": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "contract": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "enabled_in": {
+              "description": "The lists that name it: the system's, the user's, or both.",
+              "items": {
+                "$ref": "#/$defs/Scope"
+              },
+              "type": "array"
+            },
+            "findings": {
+              "items": {
+                "$ref": "#/$defs/Finding"
+              },
+              "type": "array"
+            },
+            "path": {
+              "description": "The manifest's file, relative to the modules directory.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "address",
+            "path",
+            "contract",
+            "caps",
+            "enabled",
+            "enabled_in",
+            "findings"
+          ],
+          "type": "object"
+        },
+        "Missing": {
+          "description": "A module an enabled list names and no manifest declares.",
+          "properties": {
+            "address": {
+              "type": "string"
+            },
+            "enabled_in": {
+              "items": {
+                "$ref": "#/$defs/Scope"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "address",
+            "enabled_in"
+          ],
+          "type": "object"
+        },
+        "Scope": {
+          "description": "Whose list a module is in, and so whether enabling it needs root.",
+          "oneOf": [
+            {
+              "const": "system",
+              "description": "`/etc/rachi/modules.toml`: changes the machine, so root.",
+              "type": "string"
+            },
+            {
+              "const": "user",
+              "description": "`~/.config/rachi/modules.toml`: no root.",
+              "type": "string"
+            }
+          ]
+        },
+        "SetFinding": {
+          "description": "Something wrong with the modules taken together.",
+          "properties": {
+            "evidence": {
+              "description": "The other module, or the way round a cycle.",
+              "type": "string"
+            },
+            "id": {
+              "$ref": "#/$defs/SetFindingId"
+            },
+            "module": {
+              "description": "The module the finding is about, `<kind>.<id>`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "module",
+            "evidence"
+          ],
+          "type": "object"
+        },
+        "SetFindingId": {
+          "oneOf": [
+            {
+              "const": "module.requires_missing",
+              "description": "`requires` names a module nobody installed.",
+              "type": "string"
+            },
+            {
+              "const": "module.requires_cycle",
+              "description": "`requires` leads back to the module itself.",
+              "type": "string"
+            },
+            {
+              "const": "module.enabled_missing",
+              "description": "A module of the enabled lists is not installed.",
+              "type": "string"
+            },
+            {
+              "const": "module.conflict",
+              "description": "Two enabled modules, one of which declares the other a conflict.",
+              "type": "string"
+            },
+            {
+              "const": "module.requires_disabled",
+              "description": "An enabled module whose requirement is not enabled.",
+              "type": "string"
+            },
+            {
+              "const": "module.enabled_invalid",
+              "description": "An enabled module whose manifest has findings.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What `rachi module list --json` prints.",
+      "properties": {
+        "broken": {
+          "description": "Files that gave no manifest.",
+          "items": {
+            "$ref": "#/$defs/Broken"
+          },
+          "type": "array"
+        },
+        "findings": {
+          "description": "What is wrong with the modules taken together.",
+          "items": {
+            "$ref": "#/$defs/SetFinding"
+          },
+          "type": "array"
+        },
+        "missing": {
+          "description": "Enabled and not installed, by address.",
+          "items": {
+            "$ref": "#/$defs/Missing"
+          },
+          "type": "array"
+        },
+        "modules": {
+          "description": "Installed modules, by address.",
+          "items": {
+            "$ref": "#/$defs/Listed"
+          },
+          "type": "array"
+        },
+        "user_list_read": {
+          "description": "Whether the user's list was read; without a home only the system's is.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "user_list_read",
+        "modules",
+        "missing",
+        "broken",
+        "findings"
+      ],
+      "title": "Listing",
+      "type": "object"
+    }
+  },
+  "findings": {
+    "$defs": {
+      "SetFinding": {
+        "description": "Something wrong with the modules taken together.",
+        "properties": {
+          "evidence": {
+            "description": "The other module, or the way round a cycle.",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/SetFindingId"
+          },
+          "module": {
+            "description": "The module the finding is about, `<kind>.<id>`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "module",
+          "evidence"
+        ],
+        "type": "object"
+      },
+      "SetFindingId": {
+        "oneOf": [
+          {
+            "const": "module.requires_missing",
+            "description": "`requires` names a module nobody installed.",
+            "type": "string"
+          },
+          {
+            "const": "module.requires_cycle",
+            "description": "`requires` leads back to the module itself.",
+            "type": "string"
+          },
+          {
+            "const": "module.enabled_missing",
+            "description": "A module of the enabled lists is not installed.",
+            "type": "string"
+          },
+          {
+            "const": "module.conflict",
+            "description": "Two enabled modules, one of which declares the other a conflict.",
+            "type": "string"
+          },
+          {
+            "const": "module.requires_disabled",
+            "description": "An enabled module whose requirement is not enabled.",
+            "type": "string"
+          },
+          {
+            "const": "module.enabled_invalid",
+            "description": "An enabled module whose manifest has findings.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "items": {
+      "$ref": "#/$defs/SetFinding"
+    },
+    "title": "Array_of_SetFinding",
+    "type": "array"
+  },
+  "manifest": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "What a module says about itself, as its package ships it.",
+    "properties": {
+      "caps": {
+        "default": [],
+        "description": "Names from the registry of capabilities.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "conflicts": {
+        "default": [],
+        "description": "Modules that cannot be enabled together with this one.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "contract": {
+        "description": "The version of the kind's contract the module was written for.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "id": {
+        "description": "The implementation: the `<id>` of `<kind>.<id>`.",
+        "type": "string"
+      },
+      "kind": {
+        "description": "One of the kinds; kept as written so that an unknown one is a\nfinding and not a file that cannot be read.",
+        "type": "string"
+      },
+      "polkit_actions": {
+        "default": [],
+        "description": "The polkit actions the module asks for.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "requires": {
+        "default": [],
+        "description": "Modules, as `<kind>.<id>`, that must be enabled with this one.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "section_schema": {
+        "description": "The JSON Schema of the section the module adds to a configuration\nfile; for a package backend, its section of the package manifest."
+      }
+    },
+    "required": [
+      "id",
+      "kind",
+      "contract"
+    ],
+    "title": "Manifest",
+    "type": "object"
+  },
+  "plan": {
+    "$defs": {
+      "Change": {
+        "enum": [
+          "enable",
+          "disable"
+        ],
+        "type": "string"
+      },
+      "DataFate": {
+        "description": "What happens to the data a module keeps (the apps of `pkg.flatpak`).",
+        "oneOf": [
+          {
+            "const": "none",
+            "description": "The module has none, or the plan is not a disable.",
+            "type": "string"
+          },
+          {
+            "const": "kept",
+            "description": "It stays where it is; the default.",
+            "type": "string"
+          },
+          {
+            "const": "removed",
+            "description": "It goes with the module, because it was asked for.",
+            "type": "string"
+          }
+        ]
+      },
+      "Scope": {
+        "description": "Whose list a module is in, and so whether enabling it needs root.",
+        "oneOf": [
+          {
+            "const": "system",
+            "description": "`/etc/rachi/modules.toml`: changes the machine, so root.",
+            "type": "string"
+          },
+          {
+            "const": "user",
+            "description": "`~/.config/rachi/modules.toml`: no root.",
+            "type": "string"
+          }
+        ]
+      },
+      "Step": {
+        "description": "One change of one list.",
+        "properties": {
+          "change": {
+            "$ref": "#/$defs/Change"
+          },
+          "module": {
+            "type": "string"
+          },
+          "polkit_action": {
+            "description": "The polkit action it asks for; none for the user's steps.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "$ref": "#/$defs/Scope",
+            "description": "The list it changes."
+          },
+          "transaction": {
+            "description": "Whether it must run inside a transaction: the system's steps do.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "module",
+          "change",
+          "scope",
+          "transaction"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "change": {
+        "$ref": "#/$defs/Change"
+      },
+      "data": {
+        "$ref": "#/$defs/DataFate"
+      },
+      "module": {
+        "type": "string"
+      },
+      "steps": {
+        "description": "In the order to run them; empty when there is nothing to do.",
+        "items": {
+          "$ref": "#/$defs/Step"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "module",
+      "change",
+      "steps",
+      "data"
+    ],
+    "title": "Plan",
+    "type": "object"
+  }
+}

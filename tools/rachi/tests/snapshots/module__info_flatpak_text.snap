@@ -1,0 +1,12 @@
+---
+source: tools/rachi/tests/module.rs
+expression: "plain(&sandbox.rachi_plain(&[\"module\", \"info\", \"pkg.flatpak\"]))"
+---
+pkg.flatpak  (pkg/flatpak.toml)
+contract:  1
+caps:  pkg.search
+enabled:  user
+requires:  -
+required by:  pkg.mise
+conflicts with:  pkg.aur
+polkit actions:  -

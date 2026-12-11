@@ -1,0 +1,13 @@
+---
+source: tools/rachi/tests/module.rs
+expression: "plain(&sandbox.rachi_plain(&[\"module\", \"list\"]))"
+---
+MODULE     ENABLED  CAPS         FINDINGS
+pkg.aur    no       -            -
+pkg.odd    no       pkg.nothing  module.manifest_unknown_cap
+pkg.other  no       -            module.manifest_misplaced
+
+files that are not manifests:
+  README  module.manifest_unknown_kind  README
+  gaming  module.manifest_unknown_kind  gaming
+  pkg/bad.toml  module.manifest_invalid  unclosed array, expected `]`

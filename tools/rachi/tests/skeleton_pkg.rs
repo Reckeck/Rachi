@@ -35,9 +35,9 @@ fn a_deferred_command_leaves_the_system_as_it_was() {
 }
 
 #[test]
-fn module_info_names_the_module_it_was_asked_about() {
+fn module_disable_names_the_module_it_was_asked_about() {
     let sandbox = Sandbox::new();
-    let output = sandbox.rachi(&["module", "info", "pkg.mise"]);
+    let output = sandbox.rachi(&["module", "disable", "pkg.mise"]);
     let refusal = assert_json_error(&output, &catalog(), "module.deferred");
     assert_eq!(refusal.error.details["module"], "pkg.mise");
 }

@@ -1,0 +1,47 @@
+---
+source: tools/rachi/tests/module.rs
+expression: listing
+---
+{
+  "broken": [],
+  "findings": [
+    {
+      "evidence": "",
+      "id": "module.enabled_missing",
+      "module": "fs.btrfs"
+    },
+    {
+      "evidence": "",
+      "id": "module.enabled_missing",
+      "module": "pkg.gone"
+    }
+  ],
+  "missing": [
+    {
+      "address": "fs.btrfs",
+      "enabled_in": [
+        "system"
+      ]
+    },
+    {
+      "address": "pkg.gone",
+      "enabled_in": [
+        "user"
+      ]
+    }
+  ],
+  "modules": [
+    {
+      "address": "pkg.aur",
+      "caps": [],
+      "contract": 1,
+      "enabled": true,
+      "enabled_in": [
+        "user"
+      ],
+      "findings": [],
+      "path": "pkg/aur.toml"
+    }
+  ],
+  "user_list_read": true
+}

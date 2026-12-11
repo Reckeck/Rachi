@@ -80,6 +80,21 @@ impl Sandbox {
         fs::write(file, text).unwrap();
     }
 
+    /// The `modules.toml` of the user's list.
+    pub fn write_user_modules(&self, text: &str) {
+        let file = self
+            .directory
+            .path()
+            .join("home/.config/rachi/modules.toml");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+
+    /// The home directory the sandbox gives the user.
+    pub fn home(&self) -> PathBuf {
+        self.directory.path().join("home")
+    }
+
     pub fn state_file(&self) -> PathBuf {
         self.root().join("var/lib/rachi/tx/current.json")
     }
@@ -133,4 +148,5 @@ pub fn catalog() -> ErrorCatalog {
         .with(rachi_config::ERRORS)
         .with(rachi_snap::errors::ALL)
         .with(rachi_tx::errors::ALL)
+        .with(rachi_module::errors::ALL)
 }

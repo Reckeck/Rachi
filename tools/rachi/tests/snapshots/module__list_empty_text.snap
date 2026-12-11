@@ -1,0 +1,5 @@
+---
+source: tools/rachi/tests/module.rs
+expression: "plain(&sandbox.rachi_plain(&[\"module\", \"list\"]))"
+---
+no modules are installed

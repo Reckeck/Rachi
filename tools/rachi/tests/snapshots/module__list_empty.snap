@@ -1,0 +1,11 @@
+---
+source: tools/rachi/tests/module.rs
+expression: "list_json(&sandbox, &[])"
+---
+{
+  "broken": [],
+  "findings": [],
+  "missing": [],
+  "modules": [],
+  "user_list_read": true
+}

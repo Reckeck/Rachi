@@ -1,0 +1,39 @@
+---
+source: tools/rachi/tests/module.rs
+expression: info
+---
+{
+  "address": "pkg.mise",
+  "conflicts_with": [],
+  "enabled": true,
+  "enabled_in": [
+    "user"
+  ],
+  "findings": [],
+  "manifest": {
+    "caps": [],
+    "conflicts": [],
+    "contract": 1,
+    "id": "mise",
+    "kind": "pkg",
+    "polkit_actions": [],
+    "requires": [
+      "pkg.flatpak"
+    ]
+  },
+  "path": "pkg/mise.toml",
+  "required_by": [],
+  "set_findings": [
+    {
+      "evidence": "pkg.flatpak",
+      "id": "module.requires_missing",
+      "module": "pkg.mise"
+    },
+    {
+      "evidence": "pkg.flatpak",
+      "id": "module.requires_disabled",
+      "module": "pkg.mise"
+    }
+  ],
+  "user_list_read": true
+}

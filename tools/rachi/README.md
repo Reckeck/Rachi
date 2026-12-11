@@ -26,11 +26,11 @@ only; the logic lives in the `rachi-*` crates so that other front ends share it.
 | `rachi pkg remove <package>… [--via <id>] [--dry-run]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
 | `rachi pkg update [--via <id>] [--dry-run]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
 | `rachi pkg sync [--prune] [--via <id>] [--dry-run]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
-| `rachi module list` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
-| `rachi module info <kind>.<id>` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
+| `rachi module list [--kind <kind>]` | lists every installed module (`rachi-module`): address, the list that enables it (`system`, `user`, both or `no`), capabilities, the findings of its manifest; then the modules an enabled list names that are not installed, the files that are no manifest, and the findings over the whole set. Sorted by address. Findings do not change the exit code: telling them is `doctor`'s job. Without a home directory only the system's list is read, and the output says so (`user_list_read`) | 0, 2, 4 | no | nothing |
+| `rachi module info <kind>.<id>` | prints the manifest of one module, the lists that enable it, its findings (own and over the set), the installed modules that require it and the ones it conflicts with (declared on either side). An address that is not `<kind>.<id>` is `input.invalid`, one nobody installed is `module.not_installed` | 0, 2, 4 | no | nothing |
 | `rachi module enable <kind>.<id> [--dry-run]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
 | `rachi module disable <kind>.<id> [--dry-run]` | **not written yet**: answers `module.deferred` | 2, 6 | no | nothing |
-| `rachi schema errors\|state\|doctor\|tx\|config` | prints a JSON Schema: the exit codes and every error id with the fields of its `details`, or what the command prints (for `tx` the state file too, for `config` every configuration file) | 0, 2 | no | nothing |
+| `rachi schema errors\|state\|doctor\|tx\|config\|modules` | prints a JSON Schema: the exit codes and every error id with the fields of its `details`, or what the command prints (for `tx` the state file too, for `config` every configuration file, for `modules` the manifest, `list`, `info`, the findings over the set and the plan of `enable`/`disable`) | 0, 2 | no | nothing |
 
 All take `--json`. Under `--dry-run` a command changes nothing and gives the same refusals.
 
@@ -51,14 +51,16 @@ What stands behind a code:
 | 1 | any | `internal.error`: the snapshots cannot be read, the user's configuration has no place (neither `HOME` nor `XDG_CONFIG_HOME`, and the local user database names no home for the user) |
 | 2 | any | `input.invalid`: an unknown flag, a missing argument, a value outside the list, `--root` without `--fs mem` |
 | 2 | `config get`, `config set`, `config reset` | `config.unknown_key` |
+| 2 | `module info` | `module.not_installed`: no installed manifest declares it; `input.invalid`: not a `<kind>.<id>` |
 | 2 | `tx rollback` | `tx.unknown`: no transaction with this id; `input.invalid`: not an id at all |
 | 3 | `tx begin`, `tx commit`, `tx rollback`, `doctor --fix` | `auth.required`: not root |
 | 4 | `doctor` | no error: the report, with a finding that is a warning or worse |
 | 4 | `config validate`, `config diff` | no error: the issues, the differences |
+| 4 | `module list`, `module info` | `module.config_invalid`: a `modules.toml` cannot be read; it is left as it is |
 | 4 | `config get`, `config diff`, `tx commit` | `config.invalid`: the user's file cannot be trusted; the transaction stays open |
 | 5 | `tx begin`, `tx commit`, `tx rollback` | `system.snapshot_boot`: the system is booted from a snapshot |
 | 6 | `tx begin --home` | `module.unsupported`: the home directories are not snapshotted on this system |
-| 6 | `pkg …`, `module …` | `module.deferred`: the skeleton of milestone M5; the arguments are parsed and nothing else happens |
+| 6 | `pkg …`, `module enable`, `module disable` | `module.deferred`: the skeleton of milestone M5; the arguments are parsed and nothing else happens |
 
 The table lists what `tests/contract.rs` proves.
 
@@ -121,7 +123,7 @@ build, `--fs mem` (`src/sandbox.rs`), and refuse with `input.invalid` without it
 every code every subcommand can give in such a system, each refusal one `error` object with
 an id of the catalogue. The subcommands are read from the binary's help, so a new one without
 rows fails the test, and so does a row of the table above whose codes differ. `tests/tx.rs` runs the full circle on it, the refusals,
-`--dry-run`, and eight `tx begin` at once of which exactly one may win; `tests/doctor.rs` the
+`--dry-run`, and eight `tx begin` at once of which exactly one may win; `tests/module.rs` the modules (snapshots of JSON and text for an empty system, several modules, broken files, an enabled module that is not installed; the refusals; no home directory); `tests/doctor.rs` the
 clean system, a transaction left open by another boot, and the two repairs of `--fix`.
 
 ## Check
@@ -130,6 +132,6 @@ clean system, a transaction left open by another boot, and the two repairs of `-
 cargo test -p rachi
 ```
 
-The snapshots of `schema errors`, `schema state`, `schema config`, `schema tx` and `schema
-doctor` are in `tests/snapshots`:
+The snapshots of `schema errors`, `schema state`, `schema config`, `schema tx`, `schema
+doctor` and `schema modules` are in `tests/snapshots`:
 a renamed or lost id or field shows up in review.

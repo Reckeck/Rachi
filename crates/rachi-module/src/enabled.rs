@@ -181,6 +181,15 @@ impl Enabled {
         })
     }
 
+    /// For a process that has no user: the system's list, and an empty user
+    /// list that belongs to no file, so nothing can be written to it.
+    pub fn system_only(host: &mut impl Host, system: &SystemPaths) -> Result<Self, AgentError> {
+        Ok(Self {
+            system: ModulesFile::read(host, &system.modules_config())?,
+            user: ModulesFile::empty(Path::new("")),
+        })
+    }
+
     pub fn file(&self, scope: Scope) -> &ModulesFile {
         match scope {
             Scope::System => &self.system,

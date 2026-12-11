@@ -1,0 +1,9 @@
+---
+source: tools/rachi/tests/module.rs
+expression: "plain(&sandbox.rachi_plain(&[\"module\", \"list\"]))"
+---
+MODULE       ENABLED  CAPS                      FINDINGS
+fs.btrfs     system   snapshot.boot             -
+pkg.aur      no       pkg.search, pkg.rollback  -
+pkg.flatpak  user     pkg.search                -
+pkg.mise     no       -                         -

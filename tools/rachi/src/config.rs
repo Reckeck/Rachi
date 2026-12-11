@@ -48,7 +48,7 @@ struct Differences {
 }
 
 /// A system service has no `HOME`; the user it runs as still has a home.
-fn home_in_user_database(environment: &Environment) -> Option<PathBuf> {
+pub(crate) fn home_in_user_database(environment: &Environment) -> Option<PathBuf> {
     let mut host = environment.reader();
     let database = host.read(&environment.system.user_database()).ok()??;
     rachi_paths::home_in_database(&String::from_utf8_lossy(&database), host.effective_uid())

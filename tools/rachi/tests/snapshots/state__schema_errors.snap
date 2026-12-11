@@ -88,6 +88,40 @@ expression: schema
       "summary": "The command failed for a reason that has no id of its own"
     },
     {
+      "code": 4,
+      "details": [
+        {
+          "description": "The file",
+          "name": "path",
+          "required": true
+        },
+        {
+          "description": "What is wrong with it",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "id": "module.config_invalid",
+      "summary": "A modules.toml cannot be read; the file is left as it is"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "Module id, <kind>.<id>",
+          "name": "module",
+          "required": true
+        },
+        {
+          "description": "The module it conflicts with",
+          "name": "with",
+          "required": true
+        }
+      ],
+      "id": "module.conflict",
+      "summary": "The module conflicts with one that is enabled or would be enabled with it"
+    },
+    {
       "code": 6,
       "details": [
         {
@@ -98,6 +132,91 @@ expression: schema
       ],
       "id": "module.deferred",
       "summary": "The module is known but its implementation is deferred"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "Module id, <kind>.<id>",
+          "name": "module",
+          "required": true
+        },
+        {
+          "description": "The ids of the findings",
+          "name": "findings",
+          "required": true
+        }
+      ],
+      "id": "module.has_findings",
+      "summary": "The manifest of the module has findings; such a module is not enabled"
+    },
+    {
+      "code": 2,
+      "details": [
+        {
+          "description": "Module id, <kind>.<id>",
+          "name": "module",
+          "required": true
+        },
+        {
+          "description": "The module that needs it, when it is a requirement",
+          "name": "required_by",
+          "required": false
+        }
+      ],
+      "id": "module.not_installed",
+      "summary": "No installed manifest declares this module"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "Module id, <kind>.<id>",
+          "name": "module",
+          "required": true
+        },
+        {
+          "description": "Why it stays",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "id": "module.protected",
+      "summary": "The module cannot be disabled: the system needs it"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "Module id, <kind>.<id>",
+          "name": "module",
+          "required": true
+        },
+        {
+          "description": "The enabled modules that require it",
+          "name": "required_by",
+          "required": true
+        }
+      ],
+      "id": "module.required_by",
+      "summary": "Another enabled module requires this one"
+    },
+    {
+      "code": 1,
+      "details": [
+        {
+          "description": "Module id, <kind>.<id>",
+          "name": "module",
+          "required": true
+        },
+        {
+          "description": "The modules on the way round, in order",
+          "name": "cycle",
+          "required": true
+        }
+      ],
+      "id": "module.requires_cycle",
+      "summary": "The requirements of the module lead back to it"
     },
     {
       "code": 6,

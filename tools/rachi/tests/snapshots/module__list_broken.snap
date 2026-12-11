@@ -1,0 +1,73 @@
+---
+source: tools/rachi/tests/module.rs
+expression: listing
+---
+{
+  "broken": [
+    {
+      "finding": {
+        "evidence": "README",
+        "id": "module.manifest_unknown_kind"
+      },
+      "path": "README"
+    },
+    {
+      "finding": {
+        "evidence": "gaming",
+        "id": "module.manifest_unknown_kind"
+      },
+      "path": "gaming"
+    },
+    {
+      "finding": {
+        "evidence": "unclosed array, expected `]`",
+        "id": "module.manifest_invalid"
+      },
+      "path": "pkg/bad.toml"
+    }
+  ],
+  "findings": [],
+  "missing": [],
+  "modules": [
+    {
+      "address": "pkg.aur",
+      "caps": [],
+      "contract": 1,
+      "enabled": false,
+      "enabled_in": [],
+      "findings": [],
+      "path": "pkg/aur.toml"
+    },
+    {
+      "address": "pkg.odd",
+      "caps": [
+        "pkg.nothing"
+      ],
+      "contract": 1,
+      "enabled": false,
+      "enabled_in": [],
+      "findings": [
+        {
+          "evidence": "pkg.nothing",
+          "id": "module.manifest_unknown_cap"
+        }
+      ],
+      "path": "pkg/odd.toml"
+    },
+    {
+      "address": "pkg.other",
+      "caps": [],
+      "contract": 1,
+      "enabled": false,
+      "enabled_in": [],
+      "findings": [
+        {
+          "evidence": "pkg/misplaced.toml declares pkg.other",
+          "id": "module.manifest_misplaced"
+        }
+      ],
+      "path": "pkg/misplaced.toml"
+    }
+  ],
+  "user_list_read": true
+}

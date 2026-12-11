@@ -1,0 +1,14 @@
+---
+source: tools/rachi/tests/module.rs
+expression: "plain(&sandbox.rachi_plain(&[\"module\", \"list\"]))"
+---
+MODULE   ENABLED  CAPS  FINDINGS
+pkg.aur  user     -     -
+
+enabled but not installed:
+  fs.btrfs  (in the system list)
+  pkg.gone  (in the user list)
+
+findings over the set:
+  module.enabled_missing  fs.btrfs
+  module.enabled_missing  pkg.gone

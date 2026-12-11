@@ -137,6 +137,25 @@ fn both_lists_are_read_and_merged_without_repeats() {
 }
 
 #[test]
+fn without_a_user_only_the_system_s_list_is_read() {
+    let mut host = FakeHost::new()
+        .with_file(
+            system().modules_config(),
+            "schema = 1\nenabled = [\"wm.niri\"]\n",
+        )
+        .with_file(
+            user().modules_config(),
+            "schema = 1\nenabled = [\"pkg.box\"]\n",
+        );
+    let enabled = Enabled::system_only(&mut host, &system()).unwrap();
+    assert_eq!(
+        enabled.addresses().into_iter().collect::<Vec<_>>(),
+        ["wm.niri"]
+    );
+    assert!(enabled.file(Scope::User).modules().is_empty());
+}
+
+#[test]
 fn a_denied_read_is_an_authorisation_error() {
     let mut host = FakeHost::new().with_file(path(), "");
     host.set_root_only(system().config_dir());

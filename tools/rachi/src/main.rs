@@ -172,6 +172,7 @@ enum SchemaName {
     Doctor,
     Tx,
     Config,
+    Modules,
 }
 
 fn schema(name: SchemaName) -> Result<Report<Value>, AgentError> {
@@ -181,6 +182,7 @@ fn schema(name: SchemaName) -> Result<Report<Value>, AgentError> {
         SchemaName::Doctor => doctor::schema(),
         SchemaName::Tx => tx::schema(),
         SchemaName::Config => config::schema(),
+        SchemaName::Modules => module::schema(),
     }?;
     Ok(Report::ok(document, ""))
 }
@@ -198,7 +200,7 @@ fn main() -> ExitCode {
         Command::Tx { command } => emit(tx::run(command, &environment), json),
         Command::Config { command } => emit(config::run(command, &environment), json),
         Command::Pkg { command } => emit(pkg::run(command), json),
-        Command::Module { command } => emit(module::run(command), json),
+        Command::Module { command } => emit(module::run(command, &environment), json),
         Command::Schema { name } => match schema(*name) {
             Ok(report) => emit(Ok(report), true),
             failed => emit(failed, json),

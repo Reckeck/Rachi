@@ -1,0 +1,34 @@
+---
+source: tools/rachi/tests/module.rs
+expression: info
+---
+{
+  "address": "pkg.flatpak",
+  "conflicts_with": [
+    "pkg.aur"
+  ],
+  "enabled": true,
+  "enabled_in": [
+    "user"
+  ],
+  "findings": [],
+  "manifest": {
+    "caps": [
+      "pkg.search"
+    ],
+    "conflicts": [
+      "pkg.aur"
+    ],
+    "contract": 1,
+    "id": "flatpak",
+    "kind": "pkg",
+    "polkit_actions": [],
+    "requires": []
+  },
+  "path": "pkg/flatpak.toml",
+  "required_by": [
+    "pkg.mise"
+  ],
+  "set_findings": [],
+  "user_list_read": true
+}

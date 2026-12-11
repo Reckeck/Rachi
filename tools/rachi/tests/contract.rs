@@ -86,6 +86,17 @@ const fn refuses(command: &'static str, code: u8, id: &'static str) -> Row {
 
 fn untouched(_sandbox: &Sandbox) {}
 
+fn a_module_is_installed(sandbox: &Sandbox) {
+    sandbox.put(
+        "usr/share/rachi/modules/pkg/flatpak.toml",
+        "id = \"flatpak\"\nkind = \"pkg\"\ncontract = 1\n",
+    );
+}
+
+fn a_modules_list_nobody_can_read(sandbox: &Sandbox) {
+    sandbox.put("etc/rachi/modules.toml", "enabled = 3\n");
+}
+
 fn open_transaction(sandbox: &Sandbox) {
     assert_json_ok(&sandbox.rachi(&["tx", "begin"]), ExitCode::Ok);
 }
@@ -230,10 +241,18 @@ const TABLE: &[Row] = &[
     refuses("pkg update", 6, "module.deferred"),
     refuses("pkg sync", 2, "input.invalid").with(&["everything"]),
     refuses("pkg sync", 6, "module.deferred").with(&["--prune"]),
+    gives("module list", 0),
+    gives("module list", 0).on(a_module_is_installed),
     refuses("module list", 2, "input.invalid").with(&["everything"]),
-    refuses("module list", 6, "module.deferred"),
+    refuses("module list", 4, "module.config_invalid").on(a_modules_list_nobody_can_read),
+    gives("module info", 0)
+        .with(&["pkg.flatpak"])
+        .on(a_module_is_installed),
     refuses("module info", 2, "input.invalid"),
-    refuses("module info", 6, "module.deferred").with(&["pkg.flatpak"]),
+    refuses("module info", 4, "module.config_invalid")
+        .with(&["pkg.flatpak"])
+        .on(a_modules_list_nobody_can_read),
+    refuses("module info", 2, "module.not_installed").with(&["pkg.flatpak"]),
     refuses("module enable", 2, "input.invalid"),
     refuses("module enable", 6, "module.deferred").with(&["pkg.flatpak"]),
     refuses("module disable", 2, "input.invalid"),
@@ -327,7 +346,7 @@ fn the_table_has_every_subcommand_and_no_other() {
 /// A command whose implementation is deferred has no success to show yet:
 /// its rows are the refusal `module.deferred` and invalid input. A group
 /// leaves this list in the change that writes its first command.
-const DEFERRED_GROUPS: &[&str] = &["pkg ", "module "];
+const DEFERRED_GROUPS: &[&str] = &["pkg ", "module enable", "module disable"];
 
 fn is_deferred(command: &str) -> bool {
     DEFERRED_GROUPS

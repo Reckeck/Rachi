@@ -1,0 +1,14 @@
+---
+source: tools/rachi/tests/module.rs
+expression: "plain(&sandbox.rachi_plain(&[\"module\", \"info\", \"pkg.mise\"]))"
+---
+pkg.mise  (pkg/mise.toml)
+contract:  1
+caps:  -
+enabled:  user
+requires:  pkg.flatpak
+required by:  -
+conflicts with:  -
+polkit actions:  -
+finding  module.requires_missing  pkg.mise  pkg.flatpak
+finding  module.requires_disabled  pkg.mise  pkg.flatpak
