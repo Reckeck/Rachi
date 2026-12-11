@@ -4,7 +4,6 @@
 //! what stands behind it (the helper with its transaction and its polkit
 //! question) lives in another crate. Only the words are here.
 
-use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use schemars::JsonSchema;
@@ -23,35 +22,51 @@ pub enum SystemOp {
     Remove {
         names: Vec<String>,
     },
-    /// No names: every package that has an update.
-    Update {
-        names: Vec<String>,
-    },
+    /// The whole system: single packages are not upgraded alone.
+    Update,
     /// Packages built elsewhere and installed from files.
     InstallFiles {
-        files: Vec<PathBuf>,
+        files: Vec<String>,
     },
 }
 
-/// What a call of the port did, as far as it can tell.
+/// What a call of the port did.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SystemOutcome {
-    /// Whether the set of installed packages is another one now.
     pub changed: bool,
-    /// The transaction the change ran in, when there was one.
+    /// What became of the packages, for a person to read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub what: Option<String>,
+    /// The transaction that holds the change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tx: Option<String>,
-    /// Whether a failed change was taken back by rolling the transaction back.
-    pub rolled_back: bool,
-    /// Whether the change takes effect only after a restart.
-    pub reboot: bool,
+    /// The transaction was open before and still is: whoever opened it
+    /// decides.
+    pub joined: bool,
 }
 
-/// What the helper would do, worked out without the right to do it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SystemPackage {
+    pub name: String,
+    pub version: String,
+}
+
+/// What an operation would do, worked out without the right to do it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SystemPlan {
-    /// The exact packages that would be installed, removed or updated.
-    pub targets: Vec<String>,
+    pub install: Vec<SystemPackage>,
+    pub remove: Vec<SystemPackage>,
+    /// Installed already as a dependency, and now asked for.
+    pub mark: Vec<String>,
+    /// `false` for an update: the databases are refreshed first, and only
+    /// then is it known what there is to upgrade.
+    pub complete: bool,
+}
+
+impl SystemPlan {
+    pub fn is_empty(&self) -> bool {
+        self.complete && self.install.is_empty() && self.remove.is_empty() && self.mark.is_empty()
+    }
 }
 
 pub trait SystemSteps {

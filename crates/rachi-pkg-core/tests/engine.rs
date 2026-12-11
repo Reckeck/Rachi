@@ -1051,7 +1051,7 @@ fn the_system_port_speaks_json_and_can_be_a_trait_object() {
         SystemOp::Remove {
             names: vec!["a".into()],
         },
-        SystemOp::Update { names: vec![] },
+        SystemOp::Update,
         SystemOp::InstallFiles {
             files: vec!["/tmp/a.pkg.tar.zst".into()],
         },
@@ -1065,9 +1065,9 @@ fn the_system_port_speaks_json_and_can_be_a_trait_object() {
     assert_eq!(back, ops);
     let outcome = SystemOutcome {
         changed: true,
+        what: Some("installed a".into()),
         tx: Some("7f".into()),
-        rolled_back: false,
-        reboot: true,
+        joined: false,
     };
     assert_eq!(
         serde_json::from_value::<SystemOutcome>(serde_json::to_value(&outcome).unwrap()).unwrap(),
@@ -1089,7 +1089,7 @@ fn the_system_port_speaks_json_and_can_be_a_trait_object() {
         }
     }
     let mut port: Box<dyn SystemSteps> = Box::new(Nothing);
-    assert!(port.plan(&ops[0]).unwrap().targets.is_empty());
+    assert!(!port.plan(&ops[0]).unwrap().complete);
     let schemas: BTreeMap<&str, Value> = BTreeMap::from([
         ("op", rachi_agent::output_schema::<SystemOp>()),
         ("outcome", rachi_agent::output_schema::<SystemOutcome>()),

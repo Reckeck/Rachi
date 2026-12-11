@@ -10,8 +10,9 @@ use std::process::Command;
 use rachi_agent::AgentError;
 use rachi_host::RealHost;
 use rachi_paths::SystemPaths;
+use rachi_pkg_core::engine::{SystemOp, SystemOutcome};
 use rachi_pkg_core::types::{Phase, Progress};
-use rachi_pkgd::helper::core::{Core, Operation, Outcome};
+use rachi_pkgd::helper::core::Core;
 use rachi_snap::MemSnapshotFs;
 use rachi_tx::{Condition, Transactions, TxRecordState, Who};
 
@@ -100,16 +101,16 @@ impl World {
         Transactions::new(&self.fs, RealHost, &self.paths)
     }
 
-    fn apply(&self, operation: &Operation) -> Result<Outcome, AgentError> {
+    fn apply(&self, operation: &SystemOp) -> Result<SystemOutcome, AgentError> {
         self.watched(operation, &mut |_| {}, &|| false)
     }
 
     fn watched(
         &self,
-        operation: &Operation,
+        operation: &SystemOp,
         progress: &mut dyn FnMut(Progress),
         stop: &dyn Fn() -> bool,
-    ) -> Result<Outcome, AgentError> {
+    ) -> Result<SystemOutcome, AgentError> {
         Core::new(&self.fs, RealHost, &self.paths).apply(operation, Who::User, progress, stop)
     }
 
@@ -140,14 +141,14 @@ fn installed(name: &str) -> Option<String> {
         .map(|(_, version)| version.to_owned())
 }
 
-fn install(names: &[&str]) -> Operation {
-    Operation::Install {
+fn install(names: &[&str]) -> SystemOp {
+    SystemOp::Install {
         names: names.iter().map(|name| (*name).to_owned()).collect(),
     }
 }
 
-fn remove(names: &[&str]) -> Operation {
-    Operation::Remove {
+fn remove(names: &[&str]) -> SystemOp {
+    SystemOp::Remove {
         names: names.iter().map(|name| (*name).to_owned()).collect(),
     }
 }
@@ -214,7 +215,7 @@ fn installs_and_is_idempotent(world: &World) {
 
     assert_eq!(
         world.apply(&install(&["rt-tool"])).unwrap(),
-        Outcome::default()
+        SystemOutcome::default()
     );
     assert_eq!(world.count(), 1);
 
@@ -223,7 +224,7 @@ fn installs_and_is_idempotent(world: &World) {
     assert!(shell("pacman -Qqe").lines().any(|name| name == "rt-lib"));
     assert_eq!(
         world.apply(&install(&["rt-lib"])).unwrap(),
-        Outcome::default()
+        SystemOutcome::default()
     );
     world.is_settled();
 }
@@ -286,10 +287,13 @@ fn a_locked_database_is_busy(world: &World) {
 
 fn updates(world: &World) {
     let count = world.count();
-    assert_eq!(world.apply(&Operation::Update).unwrap(), Outcome::default());
+    assert_eq!(
+        world.apply(&SystemOp::Update).unwrap(),
+        SystemOutcome::default()
+    );
     assert_eq!(world.count(), count);
     offer("rt-lib", "2.0-1", "");
-    let outcome = world.apply(&Operation::Update).unwrap();
+    let outcome = world.apply(&SystemOp::Update).unwrap();
     assert_eq!(outcome.what.unwrap(), "rt-lib 1.0-1 became 2.0-1");
     assert_eq!(world.last_state(), Some(TxRecordState::Committed));
 }

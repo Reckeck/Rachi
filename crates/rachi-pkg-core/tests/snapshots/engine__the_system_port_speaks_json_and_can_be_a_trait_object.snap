@@ -46,22 +46,15 @@ expression: schemas
         "type": "object"
       },
       {
-        "description": "No names: every package that has an update.",
+        "description": "The whole system: single packages are not upgraded alone.",
         "properties": {
-          "names": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
           "op": {
             "const": "update",
             "type": "string"
           }
         },
         "required": [
-          "op",
-          "names"
+          "op"
         ],
         "type": "object"
       },
@@ -90,22 +83,24 @@ expression: schemas
   },
   "outcome": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "description": "What a call of the port did, as far as it can tell.",
+    "description": "What a call of the port did.",
     "properties": {
       "changed": {
-        "description": "Whether the set of installed packages is another one now.",
         "type": "boolean"
       },
-      "reboot": {
-        "description": "Whether the change takes effect only after a restart.",
-        "type": "boolean"
-      },
-      "rolled_back": {
-        "description": "Whether a failed change was taken back by rolling the transaction back.",
+      "joined": {
+        "description": "The transaction was open before and still is: whoever opened it\ndecides.",
         "type": "boolean"
       },
       "tx": {
-        "description": "The transaction the change ran in, when there was one.",
+        "description": "The transaction that holds the change.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "what": {
+        "description": "What became of the packages, for a person to read.",
         "type": [
           "string",
           "null"
@@ -114,26 +109,61 @@ expression: schemas
     },
     "required": [
       "changed",
-      "rolled_back",
-      "reboot"
+      "joined"
     ],
     "title": "SystemOutcome",
     "type": "object"
   },
   "plan": {
+    "$defs": {
+      "SystemPackage": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version"
+        ],
+        "type": "object"
+      }
+    },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "description": "What the helper would do, worked out without the right to do it.",
+    "description": "What an operation would do, worked out without the right to do it.",
     "properties": {
-      "targets": {
-        "description": "The exact packages that would be installed, removed or updated.",
+      "complete": {
+        "description": "`false` for an update: the databases are refreshed first, and only\nthen is it known what there is to upgrade.",
+        "type": "boolean"
+      },
+      "install": {
+        "items": {
+          "$ref": "#/$defs/SystemPackage"
+        },
+        "type": "array"
+      },
+      "mark": {
+        "description": "Installed already as a dependency, and now asked for.",
         "items": {
           "type": "string"
+        },
+        "type": "array"
+      },
+      "remove": {
+        "items": {
+          "$ref": "#/$defs/SystemPackage"
         },
         "type": "array"
       }
     },
     "required": [
-      "targets"
+      "install",
+      "remove",
+      "mark",
+      "complete"
     ],
     "title": "SystemPlan",
     "type": "object"

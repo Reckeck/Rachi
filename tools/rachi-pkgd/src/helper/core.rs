@@ -5,12 +5,11 @@
 use rachi_agent::{AgentError, ids};
 use rachi_host::{Host, HostError};
 use rachi_paths::SystemPaths;
+use rachi_pkg_core::engine::{SystemOp, SystemOutcome, SystemPackage, SystemPlan};
 use rachi_pkg_core::errors::failed;
 use rachi_pkg_core::types::{BackendId, Progress};
 use rachi_snap::{RollbackOutcome, SnapshotFs};
 use rachi_tx::{Condition, NoChecks, Transactions, TxId, Who};
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
 
 use crate::pacman::change::{self, Change, Failure, ProgressWatch, Verdict};
 use crate::pacman::query;
@@ -18,64 +17,6 @@ use crate::pacman::query;
 const SETTINGS: &str = "etc/pacman.conf";
 /// How many packages the description of a transaction names.
 const NAMED: usize = 5;
-
-/// What the helper is asked to do.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "op", rename_all = "snake_case")]
-pub enum Operation {
-    Install {
-        names: Vec<String>,
-    },
-    Remove {
-        names: Vec<String>,
-    },
-    /// The whole system: single packages are not upgraded alone.
-    Update,
-    /// Files that were built for this user. Refused until the files are
-    /// taken over from the user in a way nobody can change them after.
-    InstallFiles {
-        files: Vec<String>,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Package {
-    pub name: String,
-    pub version: String,
-}
-
-/// What an operation would do.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Planned {
-    pub install: Vec<Package>,
-    pub remove: Vec<Package>,
-    /// Installed already as a dependency, and now asked for.
-    pub mark: Vec<String>,
-    /// `false` for an update: the databases are refreshed first, and only
-    /// then is it known what there is to upgrade.
-    pub complete: bool,
-}
-
-impl Planned {
-    pub fn is_empty(&self) -> bool {
-        self.complete && self.install.is_empty() && self.remove.is_empty() && self.mark.is_empty()
-    }
-}
-
-/// What an operation did.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Outcome {
-    pub changed: bool,
-    /// What became of the packages, for a person to read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub what: Option<String>,
-    /// The transaction that holds the change.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tx: Option<String>,
-    /// The transaction was open before and still is: whoever opened it
-    /// decides.
-    pub joined: bool,
-}
 
 /// The transaction an operation runs in.
 enum Held {
@@ -110,12 +51,12 @@ impl<'fs, H: Host + Clone> Core<'fs, H> {
 
     /// What `operation` would do. Changes nothing and refuses what the tool
     /// would refuse: a name nobody has, a package others need.
-    pub fn plan(&mut self, operation: &Operation) -> Result<Planned, AgentError> {
+    pub fn plan(&mut self, operation: &SystemOp) -> Result<SystemPlan, AgentError> {
         match operation {
-            Operation::Install { names } => self.plan_install(&words(names)),
-            Operation::Remove { names } => self.plan_remove(&words(names)),
-            Operation::Update => self.plan_update(),
-            Operation::InstallFiles { .. } => Err(AgentError::new(
+            SystemOp::Install { names } => self.plan_install(&words(names)),
+            SystemOp::Remove { names } => self.plan_remove(&words(names)),
+            SystemOp::Update => self.plan_update(),
+            SystemOp::InstallFiles { .. } => Err(AgentError::new(
                 ids::MODULE_DEFERRED,
                 "installing package files is not written yet",
             )
@@ -128,16 +69,16 @@ impl<'fs, H: Host + Clone> Core<'fs, H> {
     /// up when nothing changed and rolled back when a failure left changes.
     pub fn apply(
         &mut self,
-        operation: &Operation,
+        operation: &SystemOp,
         who: Who,
         progress: &mut dyn FnMut(Progress),
         stop: &dyn Fn() -> bool,
-    ) -> Result<Outcome, AgentError> {
+    ) -> Result<SystemOutcome, AgentError> {
         self.refuse_unsafe_settings()?;
         self.transactions.guard_mutation()?;
         let planned = self.plan(operation)?;
         if planned.is_empty() {
-            return Ok(Outcome::default());
+            return Ok(SystemOutcome::default());
         }
         if stop() {
             return Err(failed(&pacman(), "cancelled", false));
@@ -148,14 +89,12 @@ impl<'fs, H: Host + Clone> Core<'fs, H> {
             .then(|| (planned.install.len() + planned.remove.len()) as u64);
         let mut watch = ProgressWatch::new(total, progress, stop);
         let change = match operation {
-            Operation::Install { names } => {
+            SystemOp::Install { names } => {
                 change::install(&mut self.host, &words(names), &mut watch)
             }
-            Operation::Remove { names } => {
-                change::remove(&mut self.host, &words(names), &mut watch)
-            }
-            Operation::Update => change::update(&mut self.host, &mut watch),
-            Operation::InstallFiles { files } => {
+            SystemOp::Remove { names } => change::remove(&mut self.host, &words(names), &mut watch),
+            SystemOp::Update => change::update(&mut self.host, &mut watch),
+            SystemOp::InstallFiles { files } => {
                 change::install_files(&mut self.host, &words(files), &mut watch)
             }
         };
@@ -172,13 +111,13 @@ impl<'fs, H: Host + Clone> Core<'fs, H> {
         }
     }
 
-    fn settle(&self, held: &Held, change: Change) -> Result<Outcome, AgentError> {
+    fn settle(&self, held: &Held, change: Change) -> Result<SystemOutcome, AgentError> {
         match change {
             Ok(done) => match done.verdict {
                 Verdict::Changed { what } => self.keep(held, what),
                 Verdict::NothingChanged => {
                     self.give_up(held)?;
-                    Ok(Outcome::default())
+                    Ok(SystemOutcome::default())
                 }
             },
             Err(failure) => {
@@ -194,7 +133,7 @@ impl<'fs, H: Host + Clone> Core<'fs, H> {
         }
     }
 
-    fn keep(&self, held: &Held, what: String) -> Result<Outcome, AgentError> {
+    fn keep(&self, held: &Held, what: String) -> Result<SystemOutcome, AgentError> {
         if let Held::Own(id) = held {
             self.transactions.commit(&NoChecks).map_err(|error| {
                 failed(
@@ -209,7 +148,7 @@ impl<'fs, H: Host + Clone> Core<'fs, H> {
                 .detail("tx", id.as_str())
             })?;
         }
-        Ok(Outcome {
+        Ok(SystemOutcome {
             changed: true,
             what: Some(what),
             tx: Some(held.id().to_string()),
@@ -246,14 +185,14 @@ impl<'fs, H: Host + Clone> Core<'fs, H> {
         change::settings_refusal(&text).map_or(Ok(()), Err)
     }
 
-    fn plan_install(&mut self, names: &[&str]) -> Result<Planned, AgentError> {
+    fn plan_install(&mut self, names: &[&str]) -> Result<SystemPlan, AgentError> {
         let targets = query::parse_plan(&self.ask(&query::plan_install_command(names)?)?)?;
         let state = change::observe(&mut self.host)?;
-        Ok(Planned {
+        Ok(SystemPlan {
             install: targets
                 .into_iter()
                 .filter(|target| !state.has(&target.name, &target.version))
-                .map(|target| Package {
+                .map(|target| SystemPackage {
                     name: target.name,
                     version: target.version,
                 })
@@ -264,36 +203,36 @@ impl<'fs, H: Host + Clone> Core<'fs, H> {
                 .map(str::to_owned)
                 .collect(),
             complete: true,
-            ..Planned::default()
+            ..SystemPlan::default()
         })
     }
 
-    fn plan_remove(&mut self, names: &[&str]) -> Result<Planned, AgentError> {
+    fn plan_remove(&mut self, names: &[&str]) -> Result<SystemPlan, AgentError> {
         let targets = query::parse_removal_plan(&self.ask(&query::plan_remove_command(names)?)?)?;
-        Ok(Planned {
+        Ok(SystemPlan {
             remove: targets
                 .into_iter()
-                .map(|target| Package {
+                .map(|target| SystemPackage {
                     name: target.name,
                     version: target.version,
                 })
                 .collect(),
             complete: true,
-            ..Planned::default()
+            ..SystemPlan::default()
         })
     }
 
-    fn plan_update(&mut self) -> Result<Planned, AgentError> {
+    fn plan_update(&mut self) -> Result<SystemPlan, AgentError> {
         let targets = query::parse_plan(&self.ask(&query::plan_upgrade_command(None)?)?)?;
-        Ok(Planned {
+        Ok(SystemPlan {
             install: targets
                 .into_iter()
-                .map(|target| Package {
+                .map(|target| SystemPackage {
                     name: target.name,
                     version: target.version,
                 })
                 .collect(),
-            ..Planned::default()
+            ..SystemPlan::default()
         })
     }
 
@@ -341,12 +280,12 @@ fn words(names: &[String]) -> Vec<&str> {
     names.iter().map(String::as_str).collect()
 }
 
-fn described(operation: &Operation) -> String {
+fn described(operation: &SystemOp) -> String {
     let (verb, names) = match operation {
-        Operation::Install { names } => ("install", names.as_slice()),
-        Operation::Remove { names } => ("remove", names.as_slice()),
-        Operation::Update => return "pkg: update".to_owned(),
-        Operation::InstallFiles { files } => ("install files", files.as_slice()),
+        SystemOp::Install { names } => ("install", names.as_slice()),
+        SystemOp::Remove { names } => ("remove", names.as_slice()),
+        SystemOp::Update => return "pkg: update".to_owned(),
+        SystemOp::InstallFiles { files } => ("install files", files.as_slice()),
     };
     let named = names
         .iter()

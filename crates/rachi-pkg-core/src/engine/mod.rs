@@ -40,7 +40,7 @@ pub use report::{
     Answered, Change, Compared, Done, EngineError, Event, Failure, Planned, Unavailable, Verb,
     schemas,
 };
-pub use system::{SystemOp, SystemOutcome, SystemPlan, SystemSteps};
+pub use system::{SystemOp, SystemOutcome, SystemPackage, SystemPlan, SystemSteps};
 
 use crate::backend::{PkgBackend, Result};
 use crate::diff::{self, Diff};

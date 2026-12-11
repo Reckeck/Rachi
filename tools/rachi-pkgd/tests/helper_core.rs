@@ -6,7 +6,8 @@ use std::rc::Rc;
 use rachi_agent::AgentError;
 use rachi_host::{FakeHost, Output};
 use rachi_paths::SystemPaths;
-use rachi_pkgd::helper::core::{Core, Operation, Outcome, Planned};
+use rachi_pkg_core::engine::{SystemOp, SystemOutcome, SystemPlan};
+use rachi_pkgd::helper::core::Core;
 use rachi_snap::MemSnapshotFs;
 use rachi_tx::{Condition, NoChecks, Transactions, TxRecordState, Who};
 
@@ -52,19 +53,19 @@ impl World {
         Transactions::new(&self.fs, self.host.clone(), &self.paths)
     }
 
-    fn plan(&self, operation: &Operation) -> Result<Planned, AgentError> {
+    fn plan(&self, operation: &SystemOp) -> Result<SystemPlan, AgentError> {
         Core::new(&self.fs, self.host.clone(), &self.paths).plan(operation)
     }
 
-    fn apply(&self, operation: &Operation) -> Result<Outcome, AgentError> {
+    fn apply(&self, operation: &SystemOp) -> Result<SystemOutcome, AgentError> {
         self.apply_until(operation, &|| false)
     }
 
     fn apply_until(
         &self,
-        operation: &Operation,
+        operation: &SystemOp,
         stop: &dyn Fn() -> bool,
-    ) -> Result<Outcome, AgentError> {
+    ) -> Result<SystemOutcome, AgentError> {
         Core::new(&self.fs, self.host.clone(), &self.paths).apply(
             operation,
             Who::User,
@@ -100,14 +101,14 @@ impl World {
     }
 }
 
-fn install(names: &[&str]) -> Operation {
-    Operation::Install {
+fn install(names: &[&str]) -> SystemOp {
+    SystemOp::Install {
         names: names.iter().map(|name| (*name).to_owned()).collect(),
     }
 }
 
-fn remove(names: &[&str]) -> Operation {
-    Operation::Remove {
+fn remove(names: &[&str]) -> SystemOp {
+    SystemOp::Remove {
         names: names.iter().map(|name| (*name).to_owned()).collect(),
     }
 }
@@ -140,7 +141,7 @@ fn what_is_there_already_opens_no_transaction() {
     assert!(world.plan(&install(&["base"])).unwrap().is_empty());
     assert_eq!(
         world.apply(&install(&["base"])).unwrap(),
-        Outcome::default()
+        SystemOutcome::default()
     );
     world.nothing_was_opened();
 }
@@ -153,7 +154,10 @@ fn a_dependency_that_is_asked_for_is_marked_so() {
     assert_eq!(outcome.what.unwrap(), "lib was marked as asked for");
     assert!(world.packages.borrow().installed["lib"].explicit);
     assert_eq!(world.states(), [TxRecordState::Committed]);
-    assert_eq!(world.apply(&install(&["lib"])).unwrap(), Outcome::default());
+    assert_eq!(
+        world.apply(&install(&["lib"])).unwrap(),
+        SystemOutcome::default()
+    );
 }
 
 #[test]
@@ -166,7 +170,7 @@ fn a_refusal_comes_before_any_transaction() {
     let needed = world.apply(&remove(&["lib"])).unwrap_err();
     assert_eq!(needed.id(), "pkg.failed");
     assert_eq!(needed.details()["changed"], false);
-    let files = Operation::InstallFiles {
+    let files = SystemOp::InstallFiles {
         files: vec!["/x/y-1-1-any.pkg.tar.zst".to_owned()],
     };
     assert_eq!(world.apply(&files).unwrap_err().id(), "module.deferred");
@@ -290,12 +294,15 @@ fn an_open_transaction_is_joined_and_never_decided() {
 #[test]
 fn an_update_with_nothing_to_bring_leaves_no_trace() {
     let world = World::new();
-    assert!(!world.plan(&Operation::Update).unwrap().is_empty());
-    assert_eq!(world.apply(&Operation::Update).unwrap(), Outcome::default());
+    assert!(!world.plan(&SystemOp::Update).unwrap().is_empty());
+    assert_eq!(
+        world.apply(&SystemOp::Update).unwrap(),
+        SystemOutcome::default()
+    );
     assert!(world.states().is_empty());
 
     world.packages.borrow_mut().offer("lib", "2-1", &[]);
-    let outcome = world.apply(&Operation::Update).unwrap();
+    let outcome = world.apply(&SystemOp::Update).unwrap();
     assert_eq!(outcome.what.unwrap(), "lib 1-1 became 2-1");
     assert!(!world.packages.borrow().installed["lib"].explicit);
     assert_eq!(world.states(), [TxRecordState::Committed]);
