@@ -1,0 +1,25 @@
+#!/bin/sh
+# Run by the package manager before it changes anything (00-rachi-guard.hook).
+# Exit 1 cancels the transaction; the reason goes to stderr.
+#
+# Why: after a rollback the running system still writes into the root that
+# is being left, and the hooks of a package would rebuild the boot image the
+# rollback has just put in place. A system booted from a snapshot is in the
+# same position.
+#
+# usage: pacman-guard [flags-dir]
+#   flags-dir  where the flags are looked for; given by tests only.
+
+flags=${1:-/run/rachi}
+
+if [ -e "$flags/reboot-pending" ]; then
+    echo "rachi: a rollback waits for a restart; restart the machine, then change packages" >&2
+    exit 1
+fi
+
+if [ -e "$flags/snapboot" ]; then
+    echo "rachi: the system is booted from a snapshot; restart into the system itself, then change packages" >&2
+    exit 1
+fi
+
+exit 0

@@ -1,0 +1,16 @@
+# Refuses a change of packages while the system waits for a restart: after a
+# rollback of the root, and while it is booted from a snapshot. See README.md.
+# The name starts with 00 so that it runs before every hook that rebuilds a
+# boot image.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Checking that the system does not wait for a restart
+When = PreTransaction
+Exec = /usr/share/rachi/hooks/pacman-guard
+AbortOnFail
