@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use crate::agent::AgentClient;
 use crate::error::{Result, VmError};
 use crate::keys;
-use crate::machine::{Agent, FirmwareKind, Hypervisor, Machine, MachineSpec};
-use crate::qemu::{Accel, Boot, Firmware, Graphics, MachineConfig};
+use crate::machine::{Agent, FirmwareKind, Hypervisor, Machine, MachineSpec, require_file};
+use crate::qemu::{Accel, Boot, Firmware, Graphics, MachineConfig, READ_ONLY_DISK_GUEST_PATH};
 use crate::qmp::Qmp;
 
 const IMAGE_TOOL: &str = "qemu-img";
@@ -70,6 +70,12 @@ impl QemuMachine {
         self.folder().join("drive")
     }
 
+    /// Remembers the read-only disk between starts. The image is the host's:
+    /// the folder holds only its name, and deleting the machine leaves it.
+    fn read_only_record(&self) -> PathBuf {
+        self.folder().join("read-only-disk")
+    }
+
     fn saved_firmware(&self, label: &str) -> PathBuf {
         self.folder().join(format!("OVMF_VARS.{label}.fd"))
     }
@@ -90,6 +96,13 @@ impl QemuMachine {
         })
     }
 
+    fn read_only_image(&self) -> Option<PathBuf> {
+        self.spec.read_only_disk.clone().or_else(|| {
+            let recorded = fs::read_to_string(self.read_only_record()).ok()?;
+            Some(PathBuf::from(recorded.trim_end_matches('\n')))
+        })
+    }
+
     fn config(&self) -> MachineConfig {
         let boot = self.image().map_or(Boot::Firmware, Boot::Cdrom);
         let mut config = MachineConfig::new(boot, self.folder());
@@ -101,6 +114,7 @@ impl QemuMachine {
             Graphics::Framebuffer
         };
         config.disk = Some(self.disk());
+        config.read_only_disk = self.read_only_image();
         config.volatile_disk = self.spec.qemu.volatile_disk;
         config.window = self.spec.window;
         config.keep_uefi_vars = true;
@@ -214,9 +228,16 @@ impl Machine for QemuMachine {
         if self.is_running()? {
             return Ok(());
         }
+        if let Some(image) = self.read_only_image() {
+            require_file(&image, "the read-only disk")?;
+        }
         let folder = self.folder();
         fs::create_dir_all(&folder)
             .map_err(VmError::io(format!("creating {}", folder.display())))?;
+        if let Some(image) = &self.spec.read_only_disk {
+            fs::write(self.read_only_record(), shown(image))
+                .map_err(VmError::io("recording the read-only disk"))?;
+        }
         if let Some(image) = &self.spec.image {
             fs::write(self.drive_record(), shown(image))
                 .map_err(VmError::io("recording what is in the drive"))?;
@@ -326,6 +347,10 @@ impl Machine for QemuMachine {
 
     fn guest_disk(&self) -> &'static str {
         "/dev/disk/by-id/virtio-target"
+    }
+
+    fn guest_read_only_disk(&self) -> Option<&'static str> {
+        self.read_only_image().map(|_| READ_ONLY_DISK_GUEST_PATH)
     }
 
     fn agent(&mut self, timeout: Duration) -> Result<Agent> {
@@ -492,6 +517,59 @@ mod tests {
         machine.eject_image().unwrap();
         assert!(!machine.plan().concat().contains("media=cdrom"));
         assert!(!folder.join("drive").exists());
+    }
+
+    #[test]
+    fn the_read_only_disk_is_remembered_and_left_when_the_machine_goes() {
+        let directory = tempfile::tempdir().unwrap();
+        let image = directory.path().join("packages.img");
+        fs::write(&image, "fixtures").unwrap();
+        let mut asked = spec(directory.path());
+        asked.read_only_disk = Some(image.clone());
+        let machine = QemuMachine::new(asked);
+        assert!(
+            machine
+                .plan()
+                .concat()
+                .contains("id=fixtures,format=raw,readonly=on")
+        );
+        assert_eq!(
+            machine.guest_read_only_disk(),
+            Some("/dev/disk/by-id/virtio-fixtures")
+        );
+
+        let folder = directory.path().join("test");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("read-only-disk"), shown(&image)).unwrap();
+        let mut later = QemuMachine::new(spec(directory.path()));
+        assert!(
+            later
+                .plan()
+                .concat()
+                .contains("packages.img,if=none,id=fixtures")
+        );
+        later.delete().unwrap();
+        assert_eq!(fs::read(&image).unwrap(), b"fixtures");
+    }
+
+    #[test]
+    fn a_machine_without_the_disk_has_no_path_for_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let machine = QemuMachine::new(spec(directory.path()));
+        assert_eq!(machine.guest_read_only_disk(), None);
+        assert!(!machine.plan().concat().contains("fixtures"));
+    }
+
+    #[test]
+    fn a_missing_read_only_disk_is_an_error_before_anything_is_made() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut asked = spec(directory.path());
+        asked.read_only_disk = Some(directory.path().join("absent.img"));
+        let mut machine = QemuMachine::new(asked);
+        let error = machine.start().unwrap_err().to_string();
+        assert!(error.contains("the read-only disk"), "{error}");
+        assert!(error.contains("absent.img"), "{error}");
+        assert!(!directory.path().join("test").exists());
     }
 
     #[test]

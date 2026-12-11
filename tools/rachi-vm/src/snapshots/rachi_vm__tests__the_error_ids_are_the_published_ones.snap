@@ -122,6 +122,23 @@ expression: "errors_schema(&errors::catalog())"
     },
     {
       "code": 2,
+      "details": [
+        {
+          "description": "The firmware the machine was made with",
+          "name": "recorded",
+          "required": true
+        },
+        {
+          "description": "The firmware that was asked for",
+          "name": "asked",
+          "required": true
+        }
+      ],
+      "id": "vm.firmware_mismatch",
+      "summary": "--firmware contradicts the firmware the machine was made with"
+    },
+    {
+      "code": 2,
       "details": [],
       "id": "vm.firmware_required",
       "summary": "QEMU needs the directory of the UEFI firmware: --firmware-dir or RACHI_VM_FIRMWARE_DIR"

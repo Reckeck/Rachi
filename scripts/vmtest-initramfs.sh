@@ -36,11 +36,11 @@ ldd "$agent" | awk '$2 == "=>" && $3 ~ /^\// { print $3 } $1 ~ /^\// { print $1 
         cp -L "$library" "$stage$library"
     done
 
-# Modules for the virtio-serial port, in load order, decompressed: busybox
+# Modules for the virtio-serial port and the virtio disk of the read-only disk check, in load order, decompressed: busybox
 # insmod reads plain .ko only. Built-in ones are simply absent from the list.
 : > "$stage/lib/modules/order"
 modprobe --dirname "${modules_root%/lib/modules}" --set-version "$kernel_version" \
-        --show-depends --all virtio_pci virtio_console 2>/dev/null \
+        --show-depends --all virtio_pci virtio_console virtio_blk 2>/dev/null \
     | awk '$1 == "insmod" { print $2 }' | awk '!seen[$0]++' \
     | while read -r module; do
         name="$(basename "$module")"

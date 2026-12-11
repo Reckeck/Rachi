@@ -58,6 +58,9 @@ pub struct MachineConfig {
     /// A disk next to what the machine boots from, as with a live medium and
     /// the disk it installs on. In the guest: `/dev/disk/by-id/virtio-target`.
     pub disk: Option<PathBuf>,
+    /// A raw image the guest gets as a second disk, read-only. In the guest:
+    /// [`READ_ONLY_DISK_GUEST_PATH`], wherever it stands among the disks.
+    pub read_only_disk: Option<PathBuf>,
     /// Flushes of the guest stop at the host's page cache (`cache=unsafe`).
     pub volatile_disk: bool,
     /// Show the machine in a window instead of rendering off-screen.
@@ -74,6 +77,10 @@ pub struct MachineConfig {
     pub qmp_connect_timeout: Duration,
 }
 
+/// Where the guest finds [`MachineConfig::read_only_disk`]: the serial of its
+/// virtio device, so that the order of the disks does not matter.
+pub const READ_ONLY_DISK_GUEST_PATH: &str = "/dev/disk/by-id/virtio-fixtures";
+
 /// Doubles commas, QEMU's escape inside comma-separated option strings.
 fn escape(path: &Path) -> String {
     path.to_string_lossy().replace(',', ",,")
@@ -89,6 +96,7 @@ impl MachineConfig {
             accel: Accel::Kvm,
             graphics: Graphics::Framebuffer,
             disk: None,
+            read_only_disk: None,
             volatile_disk: false,
             window: false,
             keep_uefi_vars: false,
@@ -168,6 +176,16 @@ impl MachineConfig {
                 "-device",
                 "virtio-blk-pci,drive=target,serial=target,bootindex=1",
             ]);
+        }
+        if let Some(disk) = &self.read_only_disk {
+            push(&[
+                "-drive",
+                &format!(
+                    "file={},if=none,id=fixtures,format=raw,readonly=on",
+                    escape(disk)
+                ),
+            ]);
+            push(&["-device", "virtio-blk-pci,drive=fixtures,serial=fixtures"]);
         }
         push(&[
             "-qmp",
@@ -390,6 +408,41 @@ mod tests {
         assert!(text(&config).contains(&drive.to_owned()));
         config.volatile_disk = true;
         assert!(text(&config).contains(&format!("{drive},cache=unsafe")));
+    }
+
+    #[test]
+    fn a_read_only_disk_is_a_second_raw_drive_found_by_its_serial() {
+        let mut config = cdrom_config();
+        config.disk = Some(PathBuf::from("disk/target.qcow2"));
+        assert!(
+            !text(&config)
+                .iter()
+                .any(|argument| argument.contains("fixtures"))
+        );
+
+        config.read_only_disk = Some(PathBuf::from("fix,tures/packages.img"));
+        let arguments = text(&config);
+        let drive = arguments
+            .iter()
+            .position(|argument| argument.contains("id=fixtures"))
+            .unwrap();
+        assert_eq!(arguments[drive - 1], "-drive");
+        assert_eq!(
+            arguments[drive],
+            "file=fix,,tures/packages.img,if=none,id=fixtures,format=raw,readonly=on"
+        );
+        assert_eq!(
+            arguments[drive + 2],
+            "virtio-blk-pci,drive=fixtures,serial=fixtures"
+        );
+        let system = arguments
+            .iter()
+            .position(|argument| argument.contains("serial=target"))
+            .unwrap();
+        assert!(system < drive, "the system disk is declared first");
+        assert!(arguments[system].ends_with("bootindex=1"));
+        assert!(!arguments[drive + 2].contains("bootindex"));
+        assert!(READ_ONLY_DISK_GUEST_PATH.ends_with("virtio-fixtures"));
     }
 
     #[test]

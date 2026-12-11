@@ -3,6 +3,7 @@
 //! that was asked for.
 
 mod errors;
+mod remembered;
 
 use std::fs::OpenOptions;
 use std::path::PathBuf;
@@ -51,15 +52,11 @@ struct Cli {
     /// Directory the machines live in; the machine's own folder is <dir>/<name>
     #[arg(long, global = true, env = "RACHI_VM_DIR")]
     dir: Option<PathBuf>,
-    /// What starts the machine; say it with every command for that machine
-    #[arg(
-        long,
-        global = true,
-        value_enum,
-        env = "RACHI_VM_FIRMWARE",
-        default_value = "uefi"
-    )]
-    firmware: Firmware,
+    /// What starts the machine (uefi unless the machine was made with another).
+    /// A machine keeps the firmware it was first started with; a later command
+    /// need not say it, and another one is refused
+    #[arg(long, global = true, value_enum, env = "RACHI_VM_FIRMWARE")]
+    firmware: Option<Firmware>,
     /// QEMU with UEFI only: the directory with the firmware (OVMF_CODE.4m.fd,
     /// OVMF_CODE.secboot.4m.fd, OVMF_VARS.4m.fd)
     #[arg(long, global = true, env = "RACHI_VM_FIRMWARE_DIR")]
@@ -108,6 +105,11 @@ struct Hardware {
     /// Image to put into the drive (an .iso); it stays there until `eject`
     #[arg(long)]
     image: Option<PathBuf>,
+    /// A raw image file of the host to attach as a second disk, read-only: never
+    /// written or copied, left when the machine is deleted. The guest finds it
+    /// at the path `guest_read_only_disk` names. QEMU only; the machine keeps it
+    #[arg(long)]
+    read_only_disk: Option<PathBuf>,
     /// Show the machine in a window
     #[arg(long)]
     window: bool,
@@ -242,6 +244,8 @@ struct VmOutput {
     running: Option<bool>,
     /// The machine's disk as the guest sees it.
     guest_disk: String,
+    /// The read-only disk as the guest sees it, when the machine has one.
+    guest_read_only_disk: Option<String>,
     /// A file the command wrote: a screenshot.
     file: Option<String>,
     /// Text the command read: the console's tail, a guest command's output.
@@ -260,12 +264,16 @@ fn spec(cli: &Cli, hardware: Option<&Hardware>) -> Result<MachineSpec, AgentErro
     spec.detached = true;
     if let Some(hardware) = hardware {
         spec.image.clone_from(&hardware.image);
+        spec.read_only_disk.clone_from(&hardware.read_only_disk);
         spec.window = hardware.window;
         spec.memory_mb = hardware.memory_mb;
         spec.cpus = hardware.cpus;
         spec.disk_gb = hardware.disk_gb;
     }
-    spec.firmware = cli.firmware.into();
+    spec.firmware = remembered::firmware(
+        &spec.directory.join(&cli.name),
+        cli.firmware.map(FirmwareKind::from),
+    )?;
     if matches!(cli.hypervisor, Kind::Qemu) {
         if spec.firmware.is_uefi() {
             let firmware = cli.firmware_dir.clone().ok_or_else(|| {
@@ -513,7 +521,9 @@ fn run(cli: &Cli) -> Result<Report<VmOutput>, AgentError> {
         Command::Start { hardware } | Command::Check { hardware, .. } => Some(hardware),
         _ => None,
     };
-    let mut target = machine(cli.hypervisor.into(), spec(cli, hardware)?);
+    let spec = spec(cli, hardware)?;
+    let (folder, firmware) = (spec.directory.join(&cli.name), spec.firmware);
+    let mut target = machine(cli.hypervisor.into(), spec);
     let dry_run = cli.dry_run.dry_run;
     let mut result = if dry_run {
         let mut planned = done("Nothing is run.");
@@ -531,11 +541,16 @@ fn run(cli: &Cli) -> Result<Report<VmOutput>, AgentError> {
         }
         planned
     } else {
-        act(cli, target.as_mut(), &mut sleep)?
+        let acted = act(cli, target.as_mut(), &mut sleep)?;
+        if hardware.is_some() {
+            remembered::remember_firmware(&folder, firmware)?;
+        }
+        acted
     };
     result.output.machine.clone_from(&cli.name);
     result.output.hypervisor = target.hypervisor().name().to_owned();
     result.output.guest_disk = target.guest_disk().to_owned();
+    result.output.guest_read_only_disk = target.guest_read_only_disk().map(str::to_owned);
     result.output.dry_run = dry_run;
     let mut text = result.text;
     if let Some(shown) = &result.output.text {
@@ -617,6 +632,9 @@ mod tests {
         }
         fn guest_disk(&self) -> &'static str {
             "disk"
+        }
+        fn guest_read_only_disk(&self) -> Option<&'static str> {
+            None
         }
         fn agent(&mut self, _timeout: Duration) -> rachi_vmtest::Result<Agent> {
             Err(VmError::Unsupported("no agent".into()))
@@ -751,6 +769,65 @@ mod tests {
         let commands = run(&request).unwrap().data.commands.join("\n");
         assert!(commands.contains("qemu-system-x86_64"));
         assert!(!commands.contains("pflash"));
+    }
+
+    #[test]
+    fn a_read_only_disk_is_offered_at_its_stable_path() {
+        let request = cli(&["--dry-run", "start", "--read-only-disk", "fixtures.img"]);
+        let mut request = request;
+        request.firmware_dir = Some("firmware".into());
+        let report = run(&request).unwrap();
+        let commands = report.data.commands.join("\n");
+        assert!(commands.contains("/fixtures.img,if=none,id=fixtures,format=raw,readonly=on"));
+        assert_eq!(
+            report.data.guest_read_only_disk.as_deref(),
+            Some("/dev/disk/by-id/virtio-fixtures")
+        );
+        assert_eq!(report.data.guest_disk, "/dev/disk/by-id/virtio-target");
+
+        let plain = planned_start(&["--dry-run", "start"]);
+        assert!(!plain.contains("fixtures"));
+    }
+
+    #[test]
+    fn virtualbox_has_no_path_for_a_read_only_disk() {
+        let request = cli(&["--hypervisor", "virtualbox", "--dry-run", "status"]);
+        assert_eq!(run(&request).unwrap().data.guest_read_only_disk, None);
+    }
+
+    #[test]
+    fn a_later_command_uses_the_firmware_of_the_machines_folder() {
+        let machines = tempfile::tempdir().unwrap();
+        let folder = machines.path().join("rachios-test");
+        std::fs::create_dir(&folder).unwrap();
+        remembered::remember_firmware(&folder, FirmwareKind::Bios).unwrap();
+        let directory = machines.path().to_string_lossy().into_owned();
+
+        let mut later = Cli::parse_from(["rachi-vm", "--dir", &directory, "--dry-run", "start"]);
+        later.firmware_dir = None;
+        assert!(
+            !run(&later)
+                .unwrap()
+                .data
+                .commands
+                .join("\n")
+                .contains("pflash")
+        );
+
+        let mut contradicting = Cli::parse_from([
+            "rachi-vm",
+            "--dir",
+            &directory,
+            "--firmware",
+            "uefi",
+            "--dry-run",
+            "start",
+        ]);
+        contradicting.firmware_dir = Some("firmware".into());
+        assert_eq!(
+            run(&contradicting).err().unwrap().id(),
+            "vm.firmware_mismatch"
+        );
     }
 
     #[test]

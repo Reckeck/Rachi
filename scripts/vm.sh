@@ -13,8 +13,8 @@
 # first call starts the container, later calls run inside it, `down` ends it.
 # The container sees the repository, the machines' directory and, when there
 # is one, the Wayland socket of the host session (for --window). An image
-# given with --image must therefore be inside the repository or the machines'
-# directory. VirtualBox needs none of this: there rachi-vm runs on the host.
+# given with --image or --read-only-disk must therefore be inside the repository
+# or the machines' directory. VirtualBox needs none of this: there rachi-vm runs on the host.
 set -euo pipefail
 
 container="rachios-vm"
@@ -57,13 +57,14 @@ inside() {
 
 arguments=()
 while [ $# -gt 0 ]; do
-    if [ "$1" = --image ]; then
-        arguments+=(--image "$(inside "${2:?--image needs a path}")")
-        shift 2
-    else
-        arguments+=("$1")
-        shift
-    fi
+    case "$1" in
+        --image | --read-only-disk)
+            arguments+=("$1" "$(inside "${2:?$1 needs a path}")")
+            shift 2 ;;
+        *)
+            arguments+=("$1")
+            shift ;;
+    esac
 done
 
 exec podman exec --workdir /work "$container" cargo run --quiet -p rachi-vm -- "${arguments[@]}"

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use crate::agent::AgentClient;
 use crate::error::{Result, VmError};
 use crate::keys;
-use crate::machine::{Agent, Hypervisor, Machine, MachineSpec};
+use crate::machine::{Agent, Hypervisor, Machine, MachineSpec, require_file};
 
 pub const TOOL: &str = "VBoxManage";
 const DISK_CONTROLLER: &str = "SATA";
@@ -314,6 +314,14 @@ impl Machine for VirtualBoxMachine {
     }
 
     fn start(&mut self) -> Result<()> {
+        if let Some(image) = &self.spec.read_only_disk {
+            require_file(image, "the read-only disk")?;
+            return Err(VmError::Unsupported(
+                "VirtualBox cannot attach a raw image read-only without converting it \
+                 into a medium of its own (a copy that can be written); use QEMU"
+                    .to_owned(),
+            ));
+        }
         let state = self.state();
         if state.as_deref() == Some("running") {
             return Ok(());
@@ -369,6 +377,10 @@ impl Machine for VirtualBoxMachine {
 
     fn guest_disk(&self) -> &'static str {
         "/dev/sda"
+    }
+
+    fn guest_read_only_disk(&self) -> Option<&'static str> {
+        None
     }
 
     fn agent(&mut self, timeout: Duration) -> Result<Agent> {
@@ -595,6 +607,28 @@ mod tests {
         assert!(!directory.path().join("test/typed").exists());
         assert!(commands[2].ends_with("--medium emptydrive"));
         assert_eq!(commands[3], "VBoxManage snapshot test take clean");
+    }
+
+    #[test]
+    fn a_read_only_disk_is_refused_before_any_command_runs() {
+        let directory = tempfile::tempdir().unwrap();
+        let image = directory.path().join("packages.img");
+        fs::write(&image, "").unwrap();
+        let (mut machine, commands) = machine(directory.path(), None, None);
+        machine.spec.read_only_disk = Some(image);
+        let error = machine.start().unwrap_err();
+        assert!(matches!(error, VmError::Unsupported(_)), "{error}");
+        assert!(commands.borrow().is_empty());
+        assert_eq!(machine.guest_read_only_disk(), None);
+    }
+
+    #[test]
+    fn a_missing_read_only_disk_is_named_before_the_refusal() {
+        let (mut machine, commands) = machine(Path::new("/machines"), None, None);
+        machine.spec.read_only_disk = Some("/machines/absent.img".into());
+        let error = machine.start().unwrap_err().to_string();
+        assert!(error.contains("/machines/absent.img"), "{error}");
+        assert!(commands.borrow().is_empty());
     }
 
     #[test]

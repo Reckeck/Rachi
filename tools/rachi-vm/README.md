@@ -9,7 +9,7 @@ rachi-vm --hypervisor qemu|virtualbox --dir <machines> <command>
 
 | Command | Does |
 |---|---|
-| `start [--image <iso>] [--window] [--memory-mb --cpus --disk-gb]` | starts the machine; it and its disk are made first if they are missing |
+| `start [--image <iso>] [--read-only-disk <raw>] [--window] [--memory-mb --cpus --disk-gb]` | starts the machine; it and its disk are made first if they are missing |
 | `stop` | cuts the power |
 | `status` | says whether it is running |
 | `eject` | takes the image out of the drive: the next start boots the disk |
@@ -31,10 +31,22 @@ where the machines live, each in `<dir>/<name>/`; `--name` defaults to `rachios-
 own commands.
 
 `--firmware uefi|uefi-secure-boot|bios` (or `RACHI_VM_FIRMWARE`, `uefi` by default) says what
-starts the machine. It is not stored with the machine: say it with every command for a
-machine that is not plain UEFI (`start`, `snapshot` and `restore` depend on it). `bios` is
+starts the machine. The machine keeps the firmware it was first started with (the file
+`firmware` in its folder, written when `start` or `check` has run): a later command need not
+say it, and a contradicting `--firmware` is refused (`vm.firmware_mismatch`); delete the
+machine to make it again. `bios` is
 SeaBIOS in QEMU and the legacy BIOS in VirtualBox; `uefi-secure-boot` is QEMU's Secure Boot
 build of OVMF, in Setup Mode on a new machine, and plain UEFI in VirtualBox.
+
+`--read-only-disk <raw-image>` (on `start` and `check`) attaches a raw image file of the host
+as a second disk, read-only: the hypervisor never writes it, nothing copies it, snapshots
+leave it out and `delete` leaves the file. The first disk stays the one the machine boots from
+and keeps its path. QEMU only: its path in the guest is `/dev/disk/by-id/virtio-fixtures`
+(the output's `guest_read_only_disk`), whatever the order of the disks. A missing file is an
+error before anything is made. QEMU machines remember the image (the file `read-only-disk` in
+the machine's folder), so a later `start` without the option attaches it again. VirtualBox
+refuses (`vm.unsupported`): it cannot attach a raw image read-only without converting it into
+a medium of its own, a copy that can be written; a `--dry-run` there does not show the refusal.
 
 ## How it is built
 
@@ -49,6 +61,7 @@ got. See [`crates/rachi-vmtest`](../../crates/rachi-vmtest/README.md).
 | Runs | in the development container: `scripts/vm.sh <arguments>` or `mise run vm -- <arguments>` | on the host, directly |
 | Needs | for UEFI, `--firmware-dir` / `RACHI_VM_FIRMWARE_DIR` (the launcher sets it); nothing for `--firmware bios` | VirtualBox installed, `vboxdrv` loaded |
 | Guest disk | `/dev/disk/by-id/virtio-target` | `/dev/sda` |
+| `--read-only-disk` | `/dev/disk/by-id/virtio-fixtures` | refused |
 | `exec`, `put`, `get` | yes, on images built with the test agent; over virtio-serial | yes, on images built with the test agent; over the second serial port (`agent.sock` in the machine's folder), one client at a time |
 | `screenshot` | firmware and console screens; a compositor's picture is taken in the guest | yes |
 | `snapshot` | machine must be off | any time |

@@ -10,7 +10,7 @@ guest what happened; `tools/rachi-vm` is the same interface as a command.
 |---|---|
 | `Machine` | the interface: `start`, `power_off`, `cut_power`, `wait_off`, `eject_image`, `agent`, `console`, `screenshot`, `press`, `type_text`, `snapshot`, `restore`, `delete`, `plan` |
 | `machine(hypervisor, spec)` | the factory: the one place that knows which adapters exist |
-| `MachineSpec` | the machine, described once for every hypervisor: its firmware, one disk, a drive, memory, CPUs. `firmware` is a `FirmwareKind`: `Uefi`, `UefiSecureBoot` (QEMU only; VirtualBox gives plain UEFI) or `Bios` (SeaBIOS in QEMU). `QemuHost` holds what QEMU needs for it: the UEFI code and variable store files (none for the BIOS), and `volatile_disk`, which says the disk is a throw-away |
+| `MachineSpec` | the machine, described once for every hypervisor: its firmware, one disk, optionally a second read-only one (`read_only_disk`: a raw host file, attached read-only, never copied or saved; QEMU gives it the serial `fixtures`, so the guest finds it at `Machine::guest_read_only_disk`, `/dev/disk/by-id/virtio-fixtures`; the VirtualBox adapter refuses to start with one, as it cannot attach a raw image read-only without a writable converted copy), a drive, memory, CPUs. `firmware` is a `FirmwareKind`: `Uefi`, `UefiSecureBoot` (QEMU only; VirtualBox gives plain UEFI) or `Bios` (SeaBIOS in QEMU). `QemuHost` holds what QEMU needs for it: the UEFI code and variable store files (none for the BIOS), and `volatile_disk`, which says the disk is a throw-away |
 | `qemu_machine::QemuMachine` | adapter: a QEMU process driven over QMP, found again through its socket |
 | `virtualbox::VirtualBoxMachine` | adapter: `VBoxManage` commands, behind the `Tool` trait so tests record them; the agent's channel is the second serial port, a socket `agent.sock` in the machine's folder |
 | `keys` | key names shared by both, and their scancodes |
@@ -25,7 +25,7 @@ A new hypervisor is a new adapter and one more arm in the factory; scenarios do 
 
 | Test | Checks |
 |---|---|
-| `tests/selfcheck.rs` | the harness itself: a kernel and an initramfs with the agent, on BIOS and UEFI |
+| `tests/selfcheck.rs` | the harness itself: a kernel and an initramfs with the agent, on BIOS and UEFI; the guest also sees the read-only disk: its serial, `ro` set, its content, a write refused, the host file unchanged (the initramfs has no udev, so the by-id path itself is not looked at) |
 | `tests/live.rs` | the live image boots to a niri session with a picture on the screen, on the firmware it was started with |
 | `tests/install.rs` `install_erase_uefi` | the installer puts a system on an empty disk from the test answers; it boots from the disk to a niri session, on the planned subvolumes, with no failed unit |
 | `tests/install.rs` `install_erase_bios` | on SeaBIOS, whatever the run is on: the table is the loader's partition, `RACHI_BOOT` and the root; with the image taken out the machine starts from its disk through Limine; the kernel and the initramfs are files on the vfat `/boot`; `/proc/cmdline` is the menu entry's line, the spare menu is the same file, `resume_offset` is the swap file's; the record says `firmware = "bios"`; `rachi state` (built from the working copy, `VMTEST_RACHI`) says the scheme is `bios` and `rachi doctor` has no critical finding |

@@ -12,7 +12,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use crate::agent::AgentClient;
-use crate::error::Result;
+use crate::error::{Result, VmError};
 use crate::qemu_machine::QemuMachine;
 use crate::virtualbox::{SystemTool, VirtualBoxMachine};
 
@@ -131,6 +131,12 @@ pub struct MachineSpec {
     /// A live medium to put in the drive at the next start. It stays there
     /// until [`Machine::eject_image`]; with an empty drive the disk boots.
     pub image: Option<PathBuf>,
+    /// A raw image file of the host that the guest gets as a second disk,
+    /// read-only: never written, never copied, not part of a saved state,
+    /// not removed with the machine. The first disk stays the one the machine
+    /// boots from. VirtualBox cannot attach a raw image read-only without a
+    /// conversion, so its machine refuses to start with one.
+    pub read_only_disk: Option<PathBuf>,
     /// Show the machine in a window.
     pub window: bool,
     /// Give the guest a 3D-capable video card, which a Wayland compositor
@@ -154,6 +160,7 @@ impl MachineSpec {
             disk_gb: 64,
             firmware: FirmwareKind::default(),
             image: None,
+            read_only_disk: None,
             window: false,
             accelerated_3d: true,
             detached: false,
@@ -196,6 +203,11 @@ pub trait Machine {
     /// The path of the machine's disk as the guest sees it.
     fn guest_disk(&self) -> &'static str;
 
+    /// The path of the read-only disk as the guest sees it, when the machine
+    /// has one and the hypervisor can attach it. It does not depend on the
+    /// order of the disks.
+    fn guest_read_only_disk(&self) -> Option<&'static str>;
+
     /// Connects to the agent in the guest, waiting for it to come up.
     fn agent(&mut self, timeout: Duration) -> Result<Agent>;
 
@@ -222,6 +234,16 @@ pub trait Machine {
     fn delete(&mut self) -> Result<()>;
 }
 
+/// Fails before a machine starts when a file it was told to use is missing.
+pub(crate) fn require_file(path: &Path, what: &str) -> Result<()> {
+    if path.is_file() {
+        return Ok(());
+    }
+    Err(VmError::io(format!("{what} {}", path.display()))(
+        std::io::Error::new(std::io::ErrorKind::NotFound, "no such file"),
+    ))
+}
+
 /// A hypervisor resolves relative paths against its own directory.
 fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
@@ -231,6 +253,7 @@ fn absolute(path: &Path) -> PathBuf {
 pub fn machine(hypervisor: Hypervisor, mut spec: MachineSpec) -> Box<dyn Machine> {
     spec.directory = absolute(&spec.directory);
     spec.image = spec.image.as_deref().map(absolute);
+    spec.read_only_disk = spec.read_only_disk.as_deref().map(absolute);
     match hypervisor {
         Hypervisor::Qemu => Box::new(QemuMachine::new(spec)),
         Hypervisor::VirtualBox => Box::new(VirtualBoxMachine::new(spec, Box::new(SystemTool))),

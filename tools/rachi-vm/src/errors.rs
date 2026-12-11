@@ -17,6 +17,16 @@ pub const FIRMWARE_REQUIRED: ErrorSpec = ErrorSpec {
     details: &[],
 };
 
+pub const FIRMWARE_MISMATCH: ErrorSpec = ErrorSpec {
+    id: "vm.firmware_mismatch",
+    code: ExitCode::InvalidInput,
+    summary: "--firmware contradicts the firmware the machine was made with",
+    details: &[
+        DetailField::required("recorded", "The firmware the machine was made with"),
+        DetailField::required("asked", "The firmware that was asked for"),
+    ],
+};
+
 pub const UNSUPPORTED: ErrorSpec = ErrorSpec {
     id: "vm.unsupported",
     code: ExitCode::Unsupported,
@@ -60,6 +70,7 @@ pub fn catalog() -> ErrorCatalog {
     ErrorCatalog::core().with(&[
         DIRECTORY_REQUIRED,
         FIRMWARE_REQUIRED,
+        FIRMWARE_MISMATCH,
         UNSUPPORTED,
         FAILED,
         TIMED_OUT,
