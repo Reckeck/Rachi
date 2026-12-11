@@ -35,7 +35,8 @@ and, where there is one, a fix. It is what `rachi doctor` runs.
 | `boot.fallback_config` | warning | only where the layout has a spare configuration (BIOS): it is not there, or differs from the main one | no |
 | `boot.resume_offset` | warning | the kernel command line of the next start (the `.cmdline` section of the unified kernel image, or the entries of `limine.conf`) has a `resume_offset=` that is not the offset of a swap file in use (`btrfs inspect-internal map-swapfile -r`, as root only); without the argument or without a swap file in use nothing is compared | no |
 | `boot.side_files` | info | where the boot loader starts a kernel and an initramfs: files `<name>.rollback-<hexadecimal id>` beside them or beside the configuration while the snapshot layer has no rollback half done (`SnapshotFs::unsettled`); one finding per file. The side image of a unified kernel image is `rollback.stray_image` | no |
-| `journal.errors` | warning | the journal of this boot holds messages of priority `err` or worse; one finding with the count and the five noisiest sources | no |
+| `journal.errors` | warning | the journal of this boot holds messages of priority `err` or worse; one finding with the count and the five noisiest sources; messages of `journal.harmless` are not counted | no |
+| `journal.harmless` | info | the kernel itself logged, as an error, a message on the short list of those known to mean no problem (`HARMLESS` in `checks/journal.rs`, each with its reason); the whole message has to match | no |
 | `doctor.check_failed` | warning | a check could not look (its command failed or answered nonsense) | no |
 | `doctor.fix_failed` | warning | an automatic repair was tried and did not work; the original finding stays | no |
 

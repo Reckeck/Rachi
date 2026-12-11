@@ -771,6 +771,44 @@ fn errors_in_the_journal_of_this_boot_are_one_warning_that_names_their_sources()
     assert_eq!(system.look(&Journal), []);
 }
 
+#[test]
+fn a_kernel_message_known_to_be_harmless_is_told_apart_and_only_when_the_kernel_logged_it() {
+    const TEXT: &str = "virt/tdx: TDX not supported by the host platform";
+    let entry = |transport: &str, message: &str| {
+        format!(
+            r#"{{"PRIORITY":"3","_TRANSPORT":"{transport}","SYSLOG_IDENTIFIER":"kernel","MESSAGE":"{message}"}}"#
+        )
+    };
+    let system = System::new();
+    let look = |lines: &[String]| {
+        system
+            .host
+            .reply("journalctl", Output::ok(lines.join("\n")));
+        system.look(&Journal)
+    };
+
+    let alone = only(look(&[entry("kernel", TEXT), entry("kernel", TEXT)]));
+    assert_eq!(alone.id, "journal.harmless");
+    assert_eq!(alone.severity, Severity::Info);
+    assert!(alone.evidence.contains(TEXT), "{}", alone.evidence);
+    assert_eq!(alone.fix, None);
+
+    let beside = look(&[entry("kernel", TEXT), entry("kernel", "a disk is lost")]);
+    let ids: Vec<&str> = beside.iter().map(|finding| finding.id).collect();
+    assert_eq!(ids, ["journal.harmless", "journal.errors"]);
+    assert_eq!(
+        beside[1].evidence,
+        "1 error messages in the journal since boot: kernel (1)"
+    );
+
+    for other in [
+        entry("syslog", TEXT),
+        entry("kernel", &format!("{TEXT}, and more")),
+    ] {
+        assert_eq!(only(look(&[other])).id, "journal.errors");
+    }
+}
+
 struct OnBtrfs {
     machine: rachi_snap::btrfs::model::Machine,
     fs: rachi_snap::btrfs::Btrfs<FakeHost>,
